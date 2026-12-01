@@ -1,12 +1,24 @@
-// Mirrors the serde shapes in src-tauri/src/{map,command}.rs.
+// Mirrors the serde shapes in src-tauri/src/{map,command,edges}.rs.
 
 export const CHUNK_SIZE = 32;
 
-export type TileId = number;
-export type Tile = TileId | null;
+export type TerrainId = number;
 export type LayerId = number;
+export type LibraryId = string;
 export type TileCoord = [number, number];
 export type ChunkCoord = [number, number];
+
+export interface Terrain {
+  id: TerrainId;
+  name: string;
+  atlas: LibraryId | null;
+  /** 0xRRGGBB, used when there is no atlas. */
+  color: number;
+  blocks_light: boolean;
+  blocks_move: boolean;
+  /** Grouping for pickers, e.g. "natural", "city", "house". */
+  tag: string;
+}
 
 export interface Layer {
   id: LayerId;
@@ -14,7 +26,9 @@ export interface Layer {
   visible: boolean;
   opacity: number;
   gm_only: boolean;
-  tiles: [ChunkCoord, Tile[]][];
+  /** Draw priority, index 0 = bottom. */
+  terrains: Terrain[];
+  tiles: [ChunkCoord, (TerrainId | null)[]][];
 }
 
 export interface MapData {
@@ -24,19 +38,29 @@ export interface MapData {
 
 export interface Cell {
   pos: TileCoord;
-  old: Tile;
-  new: Tile;
+  old: TerrainId | null;
+  new: TerrainId | null;
 }
 
 export type Command =
-  | { type: "PaintTiles"; layer: LayerId; cells: Cell[] }
+  | { type: "PaintCells"; layer: LayerId; cells: Cell[] }
   | { type: "AddLayer"; index: number; layer: Layer }
   | { type: "RemoveLayer"; index: number; layer: Layer }
-  | { type: "ReorderLayer"; from: number; to: number };
+  | { type: "ReorderLayer"; from: number; to: number }
+  | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain };
+
+/** Segment between grid vertices that blocks light and/or movement. */
+export interface Edge {
+  a: [number, number];
+  b: [number, number];
+  blocks_light: boolean;
+  blocks_move: boolean;
+}
 
 export const chunkKey = (cx: number, cy: number) => `${cx},${cy}`;
+export const parseKey = (key: string) => key.split(",").map(Number) as [number, number];
 
-/** Tile coord → chunk coord + row-major index. Floor/mod keep negatives correct. */
+/** Cell coord → chunk coord + row-major index. Floor/mod keep negatives correct. */
 export function splitTile(x: number, y: number) {
   const cx = Math.floor(x / CHUNK_SIZE);
   const cy = Math.floor(y / CHUNK_SIZE);

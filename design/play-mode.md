@@ -48,7 +48,7 @@ sequenceDiagram
 | Decision | Why |
 |---|---|
 | Only the drop is sent, not every drag frame | Less traffic; others see the final move. *(Live drag ghost is an open question.)* |
-| Wall check on the straight segment from → to | Stops players walking through walls; full pathfinding not needed for prototype. |
+| Wall check: straight segment from → to against `blocks_move` edges ([walls.md](walls.md)) | Stops players walking through walls; full pathfinding not needed for prototype. |
 
 ## Open questions
 

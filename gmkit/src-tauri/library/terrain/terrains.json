@@ -1,0 +1,8 @@
+[
+  { "id": "water", "name": "Water", "file": "water.png", "tag": "natural", "color": "#2f6fb5" },
+  { "id": "sand", "name": "Sand", "file": "sand.png", "tag": "natural", "color": "#d8c07a" },
+  { "id": "grass", "name": "Grass", "file": "grass.png", "tag": "natural", "color": "#4f9a48" },
+  { "id": "cobble", "name": "Cobble", "file": "cobble.png", "tag": "city", "color": "#6b665f" },
+  { "id": "stone-floor", "name": "Stone floor", "file": "stone-floor.png", "tag": "house", "color": "#8a8d91" },
+  { "id": "wall", "name": "Wall", "file": "wall.png", "tag": "house", "color": "#3b3430", "blocks_light": true, "blocks_move": true }
+]

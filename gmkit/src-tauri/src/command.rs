@@ -1,37 +1,42 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Layer, LayerId, Map, TileCoord, TileId};
+use crate::map::{Layer, LayerId, Map, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cell {
     pub pos: TileCoord,
-    pub old: Option<TileId>,
-    pub new: Option<TileId>,
+    pub old: Option<TerrainId>,
+    pub new: Option<TerrainId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Command {
-    PaintTiles { layer: LayerId, cells: Vec<Cell> },
+    PaintCells { layer: LayerId, cells: Vec<Cell> },
     AddLayer { index: usize, layer: Layer },
     RemoveLayer { index: usize, layer: Layer },
     ReorderLayer { from: usize, to: usize },
+    /// Replaces the terrain with `new.id` in a layer (e.g. to assign an atlas).
+    EditTerrain { layer: LayerId, old: Terrain, new: Terrain },
 }
 
 impl Command {
     /// Validates a command from a view and fills in authoritative old state
-    /// (old tile values, removed layer contents, new layer id).
+    /// (old cell values, removed layer contents, old terrain, new layer id).
     /// Returns `None` when the command would change nothing.
     pub fn prepare(self, map: &mut Map) -> Result<Option<Self>, String> {
         let count = map.layers.len();
         let cmd = match self {
-            Self::PaintTiles { layer, cells } => {
+            Self::PaintCells { layer, cells } => {
                 let target = map.layer(layer).ok_or("unknown layer")?;
                 let mut index: HashMap<TileCoord, usize> = HashMap::new();
                 let mut merged: Vec<Cell> = Vec::with_capacity(cells.len());
                 for Cell { pos, new, .. } in cells {
+                    if let Some(id) = new {
+                        target.terrain(id).ok_or("unknown terrain")?;
+                    }
                     match index.get(&pos) {
                         Some(&i) => merged[i].new = new,
                         None => {
@@ -44,7 +49,7 @@ impl Command {
                 if merged.is_empty() {
                     return Ok(None);
                 }
-                Self::PaintTiles { layer, cells: merged }
+                Self::PaintCells { layer, cells: merged }
             }
             Self::AddLayer { index, mut layer } => {
                 if index > count {
@@ -67,6 +72,13 @@ impl Command {
                 }
                 Self::ReorderLayer { from, to }
             }
+            Self::EditTerrain { layer, new, .. } => {
+                let old = map.layer(layer).ok_or("unknown layer")?.terrain(new.id).ok_or("unknown terrain")?.clone();
+                if old == new {
+                    return Ok(None);
+                }
+                Self::EditTerrain { layer, old, new }
+            }
         };
         Ok(Some(cmd))
     }
@@ -74,7 +86,7 @@ impl Command {
     /// Applies a prepared command. Infallible: `prepare` already validated it.
     pub fn apply(&self, map: &mut Map) {
         match self {
-            Self::PaintTiles { layer, cells } => {
+            Self::PaintCells { layer, cells } => {
                 let layer = map.layer_mut(*layer).expect("prepared command");
                 for c in cells {
                     layer.set(c.pos, c.new);
@@ -88,19 +100,25 @@ impl Command {
                 let layer = map.layers.remove(*from);
                 map.layers.insert(*to, layer);
             }
+            Self::EditTerrain { layer, new, .. } => {
+                let layer = map.layer_mut(*layer).expect("prepared command");
+                let slot = layer.terrains.iter_mut().find(|t| t.id == new.id).expect("prepared command");
+                *slot = new.clone();
+            }
         }
     }
 
     /// The command that undoes this one. Undo is applying the inverse.
     pub fn inverse(&self) -> Self {
         match self.clone() {
-            Self::PaintTiles { layer, cells } => Self::PaintTiles {
+            Self::PaintCells { layer, cells } => Self::PaintCells {
                 layer,
                 cells: cells.into_iter().map(|c| Cell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
             Self::AddLayer { index, layer } => Self::RemoveLayer { index, layer },
             Self::RemoveLayer { index, layer } => Self::AddLayer { index, layer },
             Self::ReorderLayer { from, to } => Self::ReorderLayer { from: to, to: from },
+            Self::EditTerrain { layer, old, new } => Self::EditTerrain { layer, old: new, new: old },
         }
     }
 }

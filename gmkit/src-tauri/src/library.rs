@@ -1,0 +1,225 @@
+//! Image library shared by all maps. See design/library.md.
+//!
+//! Two sources: built-in images shipped with the app (`src-tauri/library/`,
+//! read-only) and images the user imports into the app data folder (id =
+//! content hash). Built-in terrains are listed in `terrain/terrains.json`;
+//! built-in props are every PNG in `props/`.
+
+use crate::map::{LibraryId, Terrain};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::{fs, path::Path, path::PathBuf};
+
+const INDEX_FILE: &str = "library.ron";
+const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
+/// A terrain atlas is a 4×4 sheet of 32×32 sprites.
+const ATLAS_PX: u32 = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum AssetKind {
+    TerrainAtlas,
+    Prop,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LibraryEntry {
+    pub name: String,
+    pub kind: AssetKind,
+    pub file: String,
+    #[serde(default)]
+    pub tag: String,
+}
+
+/// One entry of `terrain/terrains.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TerrainDef {
+    /// Stable slug; the library id is `builtin:terrain/<id>`.
+    id: String,
+    name: String,
+    /// PNG next to the manifest.
+    file: String,
+    #[serde(default)]
+    tag: String,
+    /// `#rrggbb`, shown while the atlas is missing.
+    color: Option<String>,
+    #[serde(default)]
+    blocks_light: bool,
+    #[serde(default)]
+    blocks_move: bool,
+}
+
+pub struct Library {
+    dir: PathBuf,
+    entries: BTreeMap<LibraryId, LibraryEntry>,
+    /// Built-in entries; `file` is an absolute path into the app's resources.
+    builtin: BTreeMap<LibraryId, LibraryEntry>,
+    /// Manifest terrains in order (bottom to top): the stack for new layers.
+    terrains: Vec<Terrain>,
+}
+
+impl Library {
+    /// `dir`: user library (created if missing). `builtin_dir`: shipped images, may be absent.
+    pub fn open(dir: PathBuf, builtin_dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let entries = match fs::read_to_string(dir.join(INDEX_FILE)) {
+            Ok(text) => ron::from_str(&text).map_err(|e| e.to_string())?,
+            Err(_) => BTreeMap::new(),
+        };
+        let mut builtin = BTreeMap::new();
+        let terrains = load_manifest(builtin_dir, &mut builtin)?;
+        if let Ok(files) = fs::read_dir(builtin_dir.join("props")) {
+            for path in files.flatten().map(|f| f.path()) {
+                if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("png")) {
+                    continue;
+                }
+                let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+                let file = path.to_string_lossy().into_owned();
+                let entry = LibraryEntry { name: name.clone(), kind: AssetKind::Prop, file, tag: String::new() };
+                builtin.insert(format!("builtin:props/{name}"), entry);
+            }
+        }
+        Ok(Self { dir, entries, builtin, terrains })
+    }
+
+    pub fn default_terrains(&self) -> Vec<Terrain> {
+        self.terrains.clone()
+    }
+
+    pub fn entries(&self) -> BTreeMap<LibraryId, LibraryEntry> {
+        self.builtin.iter().chain(&self.entries).map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    /// Copies a PNG into the library. Importing the same image again returns the same id.
+    pub fn import(&mut self, path: &Path, kind: AssetKind) -> Result<LibraryId, String> {
+        let bytes = fs::read(path).map_err(|e| e.to_string())?;
+        let (w, h) = png_size(&bytes).ok_or("not a PNG file")?;
+        if kind == AssetKind::TerrainAtlas && (w, h) != (ATLAS_PX, ATLAS_PX) {
+            return Err(format!("terrain atlas must be {ATLAS_PX}×{ATLAS_PX} px (4×4 tiles of 32), got {w}×{h}"));
+        }
+        let id = format!("{:x}", Sha256::digest(&bytes));
+        if self.entries.contains_key(&id) {
+            return Ok(id);
+        }
+        let file = format!("{id}.png");
+        fs::write(self.dir.join(&file), &bytes).map_err(|e| e.to_string())?;
+        let name = path.file_stem().map_or("image".into(), |s| s.to_string_lossy().into_owned());
+        self.entries.insert(id.clone(), LibraryEntry { name, kind, file, tag: String::new() });
+        self.save_index()?;
+        Ok(id)
+    }
+
+    pub fn read(&self, id: &str) -> Result<Vec<u8>, String> {
+        let path = match (self.builtin.get(id), self.entries.get(id)) {
+            (Some(e), _) => PathBuf::from(&e.file),
+            (None, Some(e)) => self.dir.join(&e.file),
+            (None, None) => return Err(format!("{id} is not in the library")),
+        };
+        fs::read(path).map_err(|e| e.to_string())
+    }
+
+    fn save_index(&self) -> Result<(), String> {
+        let text = ron::ser::to_string_pretty(&self.entries, Default::default()).map_err(|e| e.to_string())?;
+        let tmp = self.dir.join(format!("{INDEX_FILE}.tmp"));
+        fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, self.dir.join(INDEX_FILE)).map_err(|e| e.to_string())
+    }
+}
+
+/// Reads the terrain manifest into library entries and the default terrain stack.
+/// A missing manifest means no built-in terrains.
+fn load_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<Vec<Terrain>, String> {
+    let path = builtin_dir.join(TERRAIN_MANIFEST);
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(Vec::new()) };
+    let defs: Vec<TerrainDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut terrains = Vec::with_capacity(defs.len());
+    for (index, d) in defs.into_iter().enumerate() {
+        let bad = |why: &str| format!("{}: terrain \"{}\" {why}", path.display(), d.id);
+        if d.id.is_empty() || !d.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+            return Err(bad("id must be lowercase letters, digits and dashes"));
+        }
+        let id = format!("builtin:terrain/{}", d.id);
+        if out.contains_key(&id) {
+            return Err(bad("is listed twice"));
+        }
+        let color = match &d.color {
+            Some(hex) => u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| bad("has a bad color"))?,
+            None => 0x808080,
+        };
+        let file = path.parent().unwrap().join(&d.file).to_string_lossy().into_owned();
+        let entry = LibraryEntry { name: d.name.clone(), kind: AssetKind::TerrainAtlas, file, tag: d.tag.clone() };
+        out.insert(id.clone(), entry);
+        terrains.push(Terrain {
+            id: index as u16,
+            name: d.name,
+            atlas: Some(id),
+            color,
+            blocks_light: d.blocks_light,
+            blocks_move: d.blocks_move,
+            tag: d.tag,
+        });
+    }
+    Ok(terrains)
+}
+
+/// Width and height from a PNG's IHDR chunk.
+fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || &bytes[..8] != SIGNATURE || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let be = |i: usize| u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap());
+    Some((be(16), be(20)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png_header(w: u32, h: u32) -> Vec<u8> {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        b.extend(w.to_be_bytes());
+        b.extend(h.to_be_bytes());
+        b
+    }
+
+    #[test]
+    fn shipped_manifest_is_valid() {
+        let lib = Library::open(std::env::temp_dir().join("gmkit-test-lib-shipped"), Path::new("library")).unwrap();
+        assert!(!lib.default_terrains().is_empty());
+    }
+
+    #[test]
+    fn import_dedupes_and_validates() {
+        let root = std::env::temp_dir().join("gmkit-test-library");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let good = root.join("grass.png");
+        let bad = root.join("big.png");
+        fs::write(&good, png_header(128, 128)).unwrap();
+        fs::write(&bad, png_header(256, 256)).unwrap();
+
+        fs::create_dir_all(root.join("builtin/terrain")).unwrap();
+        fs::write(root.join("builtin/terrain/grass.png"), png_header(128, 128)).unwrap();
+        let manifest = r##"[
+            { "id": "grass", "name": "Grass", "file": "grass.png", "tag": "natural", "color": "#4f9a48" },
+            { "id": "wall", "name": "Wall", "file": "wall.png", "tag": "house", "blocks_light": true, "blocks_move": true }
+        ]"##;
+        fs::write(root.join("builtin/terrain/terrains.json"), manifest).unwrap();
+
+        let mut lib = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
+        assert_eq!(lib.read("builtin:terrain/grass").unwrap(), png_header(128, 128));
+        let terrains = lib.default_terrains();
+        assert_eq!((terrains[0].color, terrains[1].id, terrains[1].blocks_move), (0x4f9a48, 1, true));
+        assert_eq!(terrains[1].tag, "house");
+        let id = lib.import(&good, AssetKind::TerrainAtlas).unwrap();
+        assert_eq!(lib.import(&good, AssetKind::TerrainAtlas).unwrap(), id);
+        assert!(lib.import(&bad, AssetKind::TerrainAtlas).is_err());
+        assert_eq!(lib.read(&id).unwrap(), png_header(128, 128));
+
+        let reopened = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
+        assert_eq!(reopened.entries()[&id].name, "grass");
+        assert_eq!(reopened.entries().len(), 3);
+    }
+}

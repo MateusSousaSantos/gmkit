@@ -3,24 +3,28 @@ import { Application } from "pixi.js";
 import { MapView } from "./MapView";
 import { api } from "../map/api";
 import type { MapMirror } from "../map/mirror";
-import type { Cell, LayerId, Tile } from "../map/types";
+import type { Cell, LayerId, TerrainId } from "../map/types";
 
 export interface Brush {
   layer: LayerId;
-  /** Tile painted by the left button; `null` erases. Right button always erases. */
-  tile: Tile;
+  /** Terrain painted by the left button; `null` erases. Right button always erases. */
+  terrain: TerrainId | null;
 }
 
 interface Props {
   mirror: MapMirror;
   brush: Brush;
+  showEdges: boolean;
 }
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
-export function MapCanvas({ mirror, brush }: Props) {
+export function MapCanvas({ mirror, brush, showEdges }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const brushRef = useRef(brush);
   brushRef.current = brush;
+  const view = useRef<MapView>(null);
+  const showEdgesRef = useRef(showEdges);
+  showEdgesRef.current = showEdges;
 
   useEffect(() => {
     const el = host.current!;
@@ -29,15 +33,24 @@ export function MapCanvas({ mirror, brush }: Props) {
     let cancelled = false;
 
     app
-      .init({ resizeTo: el, preference: "webgl", background: "#1b1d22", autoDensity: true, resolution: devicePixelRatio })
+      .init({
+        resizeTo: el,
+        preference: "webgl",
+        background: "#1b1d22",
+        autoDensity: true,
+        resolution: devicePixelRatio,
+        roundPixels: true,
+      })
       .then(() => {
         if (cancelled) return app.destroy(true);
         el.appendChild(app.canvas);
-        const view = new MapView(app, mirror);
-        const detach = attachInput(app.canvas, view, mirror, () => brushRef.current);
+        const v = (view.current = new MapView(app, mirror));
+        v.setShowEdges(showEdgesRef.current);
+        const detach = attachInput(app.canvas, v, mirror, () => brushRef.current);
         cleanup = () => {
           detach();
-          view.destroy();
+          v.destroy();
+          view.current = null;
           app.destroy(true, { children: true });
         };
       });
@@ -48,22 +61,24 @@ export function MapCanvas({ mirror, brush }: Props) {
     };
   }, [mirror]);
 
+  useEffect(() => view.current?.setShowEdges(showEdges), [showEdges]);
+
   return <div ref={host} className="map-canvas" />;
 }
 
 function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror, getBrush: () => Brush) {
   let spaceHeld = false;
   let panning = false;
-  let stroke: { layer: LayerId; tile: Tile; cells: Map<string, Cell>; last: [number, number] } | null = null;
+  let stroke: { layer: LayerId; terrain: TerrainId | null; cells: Map<string, Cell>; last: [number, number] } | null = null;
 
   // Optimistic: paint the mirror now, remember the first old value per cell for rollback.
   const paint = (x: number, y: number) => {
     const s = stroke!;
     const key = `${x},${y}`;
     const cell = s.cells.get(key);
-    if (cell) cell.new = s.tile;
-    else s.cells.set(key, { pos: [x, y], old: mirror.get(s.layer, x, y), new: s.tile });
-    mirror.set(s.layer, x, y, s.tile);
+    if (cell) cell.new = s.terrain;
+    else s.cells.set(key, { pos: [x, y], old: mirror.get(s.layer, x, y), new: s.terrain });
+    mirror.set(s.layer, x, y, s.terrain);
   };
 
   const commit = () => {
@@ -72,7 +87,7 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
     stroke = null;
     if (cells.size === 0) return;
     const list = [...cells.values()];
-    api.apply({ type: "PaintTiles", layer, cells: list }).catch((err) => {
+    api.apply({ type: "PaintCells", layer, cells: list }).catch((err) => {
       console.error("paint rejected:", err);
       for (const c of list) mirror.set(layer, c.pos[0], c.pos[1], c.old);
     });
@@ -87,7 +102,7 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
     if (e.button !== 0 && e.button !== 2) return;
     const brush = getBrush();
     const tile = view.screenToTile(e.offsetX, e.offsetY);
-    stroke = { layer: brush.layer, tile: e.button === 2 ? null : brush.tile, cells: new Map(), last: tile };
+    stroke = { layer: brush.layer, terrain: e.button === 2 ? null : brush.terrain, cells: new Map(), last: tile };
     paint(...tile);
   };
 

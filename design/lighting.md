@@ -22,8 +22,7 @@ flowchart LR
 | Lights drawn into an offscreen light texture, then multiplied | Cost scales with lights, not with tiles. Ambient sets base darkness. |
 | Radial falloff and flicker in a fragment shader | Cheap, tunable per light; flicker is a time uniform, no CPU work. |
 | Shadows from 2D visibility polygons (ray casting against occluder edges) | Crisp, grid-free shadows; standard VTT approach; runs on CPU, drawn as a mask. |
-| Occluders = wall tiles (tile flag) + props with `blocks_light` shape | Walls come for free from painting; props opt in. |
-| Occluder edges merged per chunk and cached | Recompute only when a chunk or blocking prop changes. |
+| Occluders = blocking edges from [walls.md](walls.md) + props with `blocks_light` shape | Walls come for free from painting; props opt in. |
 | Normal maps optional, off by default | Nice depth, but needs per-asset normal textures; not prototype-critical. |
 
 ## Fog of war

@@ -6,8 +6,11 @@ use std::collections::HashMap;
 pub const CHUNK_SIZE: i32 = 32;
 const CHUNK_CELLS: usize = (CHUNK_SIZE * CHUNK_SIZE) as usize;
 
-pub type TileId = u16;
+/// Unique within its layer.
+pub type TerrainId = u16;
 pub type LayerId = u32;
+/// Image id in the shared library: `builtin:<kind>/<id>` or a content hash (design/library.md).
+pub type LibraryId = String;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TileCoord(pub i32, pub i32);
@@ -24,9 +27,10 @@ impl TileCoord {
     }
 }
 
+/// The data grid: one terrain per cell. Display tiles are derived (design/dual-grid.md).
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(try_from = "Vec<Option<TileId>>", into = "Vec<Option<TileId>>")]
-pub struct Chunk(Vec<Option<TileId>>);
+#[serde(try_from = "Vec<Option<TerrainId>>", into = "Vec<Option<TerrainId>>")]
+pub struct Chunk(Vec<Option<TerrainId>>);
 
 impl Default for Chunk {
     fn default() -> Self {
@@ -34,9 +38,9 @@ impl Default for Chunk {
     }
 }
 
-impl TryFrom<Vec<Option<TileId>>> for Chunk {
+impl TryFrom<Vec<Option<TerrainId>>> for Chunk {
     type Error = String;
-    fn try_from(tiles: Vec<Option<TileId>>) -> Result<Self, String> {
+    fn try_from(tiles: Vec<Option<TerrainId>>) -> Result<Self, String> {
         match tiles.len() {
             CHUNK_CELLS => Ok(Self(tiles)),
             n => Err(format!("chunk has {n} cells, expected {CHUNK_CELLS}")),
@@ -44,10 +48,24 @@ impl TryFrom<Vec<Option<TileId>>> for Chunk {
     }
 }
 
-impl From<Chunk> for Vec<Option<TileId>> {
+impl From<Chunk> for Vec<Option<TerrainId>> {
     fn from(chunk: Chunk) -> Self {
         chunk.0
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Terrain {
+    pub id: TerrainId,
+    pub name: String,
+    pub atlas: Option<LibraryId>,
+    /// Fallback look when there is no atlas, 0xRRGGBB.
+    pub color: u32,
+    pub blocks_light: bool,
+    pub blocks_move: bool,
+    /// Grouping for pickers, e.g. "natural", "city", "house".
+    #[serde(default)]
+    pub tag: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -57,22 +75,37 @@ pub struct Layer {
     pub visible: bool,
     pub opacity: f32,
     pub gm_only: bool,
+    /// Order is draw priority, index 0 = bottom.
+    #[serde(default)]
+    pub terrains: Vec<Terrain>,
     #[serde(with = "chunk_list")]
     pub tiles: HashMap<ChunkCoord, Chunk>,
 }
 
 impl Layer {
-    pub fn new(id: LayerId, name: impl Into<String>) -> Self {
-        Self { id, name: name.into(), visible: true, opacity: 1.0, gm_only: false, tiles: HashMap::new() }
+    pub fn new(id: LayerId, name: impl Into<String>, terrains: Vec<Terrain>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            visible: true,
+            opacity: 1.0,
+            gm_only: false,
+            terrains,
+            tiles: HashMap::new(),
+        }
     }
 
-    pub fn get(&self, pos: TileCoord) -> Option<TileId> {
+    pub fn get(&self, pos: TileCoord) -> Option<TerrainId> {
         let (chunk, i) = pos.split();
         self.tiles.get(&chunk).and_then(|c| c.0[i])
     }
 
-    /// Sets a tile, creating the chunk on first paint and dropping it once empty.
-    pub fn set(&mut self, pos: TileCoord, tile: Option<TileId>) {
+    pub fn terrain(&self, id: TerrainId) -> Option<&Terrain> {
+        self.terrains.iter().find(|t| t.id == id)
+    }
+
+    /// Sets a cell, creating the chunk on first paint and dropping it once empty.
+    pub fn set(&mut self, pos: TileCoord, tile: Option<TerrainId>) {
         let (coord, i) = pos.split();
         if tile.is_none() && !self.tiles.contains_key(&coord) {
             return;
@@ -92,13 +125,12 @@ pub struct Map {
     next_layer_id: LayerId,
 }
 
-impl Default for Map {
-    fn default() -> Self {
-        Self { name: "Untitled".into(), layers: vec![Layer::new(1, "Ground")], next_layer_id: 2 }
-    }
-}
-
 impl Map {
+    /// A new map with one layer using `terrains`.
+    pub fn new(terrains: Vec<Terrain>) -> Self {
+        Self { name: "Untitled".into(), layers: vec![Layer::new(1, "Ground", terrains)], next_layer_id: 2 }
+    }
+
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
         self.layers.iter().find(|l| l.id == id)
     }
@@ -128,6 +160,22 @@ mod chunk_list {
     }
 }
 
+/// Terrains for tests: ids 0–3 are floors, 4 is a wall.
+#[cfg(test)]
+pub fn test_terrains() -> Vec<Terrain> {
+    (0..5)
+        .map(|id| Terrain {
+            id,
+            name: format!("t{id}"),
+            atlas: None,
+            color: 0,
+            blocks_light: id == 4,
+            blocks_move: id == 4,
+            tag: String::new(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,7 +188,7 @@ mod tests {
 
     #[test]
     fn empty_chunks_are_dropped() {
-        let mut layer = Layer::new(1, "a");
+        let mut layer = Layer::new(1, "a", test_terrains());
         layer.set(TileCoord(5, 5), Some(1));
         assert_eq!(layer.tiles.len(), 1);
         layer.set(TileCoord(5, 5), None);

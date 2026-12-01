@@ -42,6 +42,9 @@ flowchart LR
 | Doc | Covers |
 |---|---|
 | [map-data.md](map-data.md) | Data model, infinite chunks, save format |
+| [dual-grid.md](dual-grid.md) | Terrain tiles: data grid vs display grid, 16-tile atlases |
+| [library.md](library.md) | Shared tile/image library: built-in and imported art, ids, loading |
+| [walls.md](walls.md) | Thick wall terrains, thin wall/door segments, blocking edges |
 | [commands.md](commands.md) | Edit pipeline, undo/redo, sync messages |
 | [layers.md](layers.md) | Layer order, visibility, GM-only layers |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |

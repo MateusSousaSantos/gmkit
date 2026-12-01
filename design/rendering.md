@@ -18,7 +18,7 @@ flowchart TD
 | Decision | Why |
 |---|---|
 | One container per layer, mapped by layer id | Reorder is a child swap; opacity/visibility are container props. |
-| One container per chunk, tiles as sprites from a texture atlas | Pixi batches a whole chunk in few draw calls; a repaint rebuilds one chunk only. |
+| One container per chunk, one sub-container per terrain, sprites from that terrain's atlas | Pixi batches a whole chunk in few draw calls; a repaint touches only the 4 display tiles around the cell. See [dual-grid.md](dual-grid.md). |
 | Camera = transform on the World container | Pan/zoom is one matrix; no per-sprite updates. |
 
 ## Chunk streaming
@@ -42,9 +42,9 @@ flowchart LR
 
 - Pan: middle-drag or space+drag. Zoom: wheel, anchored on cursor.
 - Zoom range clamped (e.g. 0.1×–4×). No pan bounds, since the map is infinite.
+- One tile = 32 world px, matching the 32×32 source sprites. Textures use nearest-neighbor scaling and sprites snap to whole pixels, so pixel art stays crisp at any zoom.
 - Screen↔world conversion lives in one helper used by all tools.
 
 ## Open questions
 
-- Tile size fixed per map (e.g. 70px), or per tileset?
 - Grid: square only for prototype; hex later?

@@ -1,21 +1,31 @@
 //! Owns the map and its undo/redo history.
 
 use crate::command::Command;
-use crate::map::Map;
+use crate::map::{Map, Terrain};
 use std::{fs, path::Path};
 
 const MAP_FILE: &str = "map.ron";
 
-#[derive(Default)]
 pub struct Editor {
     pub map: Map,
+    /// Terrain stack for new layers, from the built-in manifest (design/library.md).
+    defaults: Vec<Terrain>,
     undo: Vec<Command>,
     redo: Vec<Command>,
 }
 
 impl Editor {
+    pub fn new(defaults: Vec<Terrain>) -> Self {
+        Self { map: Map::new(defaults.clone()), defaults, undo: Vec::new(), redo: Vec::new() }
+    }
+
     /// Applies a command and returns what views should apply (`None` if it was a no-op).
-    pub fn apply(&mut self, cmd: Command) -> Result<Option<Command>, String> {
+    pub fn apply(&mut self, mut cmd: Command) -> Result<Option<Command>, String> {
+        if let Command::AddLayer { layer, .. } = &mut cmd
+            && layer.terrains.is_empty()
+        {
+            layer.terrains = self.defaults.clone();
+        }
         let Some(cmd) = cmd.prepare(&mut self.map)? else { return Ok(None) };
         cmd.apply(&mut self.map);
         self.undo.push(cmd.clone());
@@ -48,10 +58,21 @@ impl Editor {
         fs::rename(&tmp, dir.join(MAP_FILE)).map_err(|e| e.to_string())
     }
 
-    /// Replaces the map with `<dir>/map.ron` and clears history.
+    /// Replaces the map with `<dir>/map.ron` and clears history. Terrains added to
+    /// the manifest since the map was saved are appended to each layer's stack.
     pub fn load(&mut self, dir: &Path) -> Result<(), String> {
         let text = fs::read_to_string(dir.join(MAP_FILE)).map_err(|e| e.to_string())?;
-        *self = Self { map: ron::from_str(&text).map_err(|e| e.to_string())?, ..Default::default() };
+        let mut map: Map = ron::from_str(&text).map_err(|e| e.to_string())?;
+        for layer in &mut map.layers {
+            for t in &self.defaults {
+                if t.atlas.is_none() || layer.terrains.iter().any(|have| have.atlas == t.atlas) {
+                    continue;
+                }
+                let id = layer.terrains.iter().map(|have| have.id + 1).max().unwrap_or(0);
+                layer.terrains.push(Terrain { id, ..t.clone() });
+            }
+        }
+        *self = Self { map, defaults: std::mem::take(&mut self.defaults), undo: Vec::new(), redo: Vec::new() };
         Ok(())
     }
 }
@@ -63,12 +84,12 @@ mod tests {
     use crate::map::TileCoord;
 
     fn paint(x: i32, tile: u16) -> Command {
-        Command::PaintTiles { layer: 1, cells: vec![Cell { pos: TileCoord(x, 0), old: None, new: Some(tile) }] }
+        Command::PaintCells { layer: 1, cells: vec![Cell { pos: TileCoord(x, 0), old: None, new: Some(tile) }] }
     }
 
     #[test]
     fn undo_redo_round_trip() {
-        let mut ed = Editor::default();
+        let mut ed = Editor::new(crate::map::test_terrains());
         ed.apply(paint(0, 1)).unwrap();
         ed.apply(paint(0, 2)).unwrap();
         let ground = |ed: &Editor| ed.map.layer(1).unwrap().get(TileCoord(0, 0));
@@ -79,17 +100,29 @@ mod tests {
         assert_eq!(ground(&ed), None);
         ed.redo();
         assert_eq!(ground(&ed), Some(1));
-        assert!(ed.apply(paint(0, 1)).unwrap().is_none(), "same tile is a no-op");
+        assert!(ed.apply(paint(0, 1)).unwrap().is_none(), "same terrain is a no-op");
+        assert!(ed.apply(paint(0, 99)).is_err(), "terrain not in the layer is rejected");
     }
 
     #[test]
     fn save_load_round_trip() {
         let dir = std::env::temp_dir().join("gmkit-test-map");
-        let mut ed = Editor::default();
+        let mut ed = Editor::new(crate::map::test_terrains());
         ed.apply(paint(-40, 3)).unwrap();
         ed.save(&dir).unwrap();
-        let mut loaded = Editor::default();
+        let mut loaded = Editor::new(crate::map::test_terrains());
         loaded.load(&dir).unwrap();
         assert_eq!(loaded.map.layer(1).unwrap().get(TileCoord(-40, 0)), Some(3));
+    }
+
+    #[test]
+    fn load_appends_new_manifest_terrains() {
+        let dir = std::env::temp_dir().join("gmkit-test-map-manifest");
+        let named = |id: usize, atlas: &str| Terrain { atlas: Some(atlas.into()), ..crate::map::test_terrains()[id].clone() };
+        Editor::new(vec![named(0, "builtin:terrain/a")]).save(&dir).unwrap();
+        let mut ed = Editor::new(vec![named(0, "builtin:terrain/a"), named(1, "builtin:terrain/b")]);
+        ed.load(&dir).unwrap();
+        let atlases: Vec<(u16, String)> = ed.map.layers[0].terrains.iter().map(|t| (t.id, t.atlas.clone().unwrap())).collect();
+        assert_eq!(atlases, [(0, "builtin:terrain/a".into()), (1, "builtin:terrain/b".into())]);
     }
 }

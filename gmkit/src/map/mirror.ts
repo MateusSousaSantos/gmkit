@@ -1,16 +1,18 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Command, Layer, LayerId, MapData, Tile } from "./types";
+import type { Command, Layer, LayerId, MapData, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles"> {
-  chunks: Map<string, Tile[]>;
+  chunks: Map<string, (TerrainId | null)[]>;
 }
 
 export interface MirrorListener {
-  /** A single cell changed. */
-  cell?(layer: LayerId, key: string, index: number, tile: Tile): void;
-  /** Layers were added, removed, reordered, toggled or the whole map was replaced. */
+  /** A single data cell changed. */
+  cell?(layer: LayerId, x: number, y: number): void;
+  /** Layers or terrains were added, removed, reordered, edited or toggled, or the map was replaced. */
   structure?(): void;
+  /** A command from Rust was applied (Rust's state now matches the mirror). */
+  applied?(): void;
 }
 
 const toMirror = ({ tiles, ...meta }: Layer): LayerMirror => ({
@@ -33,42 +35,43 @@ export class MapMirror {
 
   load(map: MapData) {
     this.layers = map.layers.map(toMirror);
-    this.notifyStructure();
+    this.notify("structure");
   }
 
-  get(layer: LayerId, x: number, y: number): Tile {
+  get(layer: LayerId | LayerMirror, x: number, y: number): TerrainId | null {
+    const l = typeof layer === "number" ? this.layer(layer) : layer;
     const { key, index } = splitTile(x, y);
-    return this.layer(layer)?.chunks.get(key)?.[index] ?? null;
+    return l?.chunks.get(key)?.[index] ?? null;
   }
 
-  set(layer: LayerId, x: number, y: number, tile: Tile) {
+  set(layer: LayerId, x: number, y: number, terrain: TerrainId | null) {
     const l = this.layer(layer);
     if (!l) return;
     const { key, index } = splitTile(x, y);
     let chunk = l.chunks.get(key);
     if (!chunk) {
-      if (tile === null) return;
+      if (terrain === null) return;
       chunk = new Array(CHUNK_SIZE * CHUNK_SIZE).fill(null);
       l.chunks.set(key, chunk);
     }
-    if (chunk[index] === tile) return;
-    chunk[index] = tile;
-    if (tile === null && chunk.every((t) => t === null)) l.chunks.delete(key);
-    this.listeners.forEach((s) => s.cell?.(layer, key, index, tile));
+    if (chunk[index] === terrain) return;
+    chunk[index] = terrain;
+    if (terrain === null && chunk.every((t) => t === null)) l.chunks.delete(key);
+    this.listeners.forEach((s) => s.cell?.(layer, x, y));
   }
 
   /** View-only state (not a command, see design/layers.md). */
   setVisible(layer: LayerId, visible: boolean) {
     const l = this.layer(layer);
     if (l) l.visible = visible;
-    this.notifyStructure();
+    this.notify("structure");
   }
 
   apply(cmd: Command) {
     switch (cmd.type) {
-      case "PaintTiles":
+      case "PaintCells":
         for (const c of cmd.cells) this.set(cmd.layer, c.pos[0], c.pos[1], c.new);
-        return;
+        break;
       case "AddLayer":
         this.layers.splice(cmd.index, 0, toMirror(cmd.layer));
         break;
@@ -78,12 +81,19 @@ export class MapMirror {
       case "ReorderLayer":
         this.layers.splice(cmd.to, 0, ...this.layers.splice(cmd.from, 1));
         break;
+      case "EditTerrain": {
+        const terrains = this.layer(cmd.layer)?.terrains;
+        const i = terrains?.findIndex((t) => t.id === cmd.new.id) ?? -1;
+        if (terrains && i >= 0) terrains[i] = cmd.new;
+        break;
+      }
     }
-    this.notifyStructure();
+    if (cmd.type !== "PaintCells") this.notify("structure");
+    this.notify("applied");
   }
 
-  private notifyStructure() {
-    this.listeners.forEach((s) => s.structure?.());
+  private notify(event: "structure" | "applied") {
+    this.listeners.forEach((s) => s[event]?.());
   }
 }
 

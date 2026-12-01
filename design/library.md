@@ -1,0 +1,97 @@
+# Tile Library
+
+All images (terrain atlases now, props later) live in one library shared by every map. Maps store only ids; they never contain image files.
+
+## Sources
+
+```
+gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, read-only
+  terrain/terrains.json        #   terrain manifest, see below
+  terrain/<file>.png           #   id builtin:terrain/<manifest id>
+  props/<slug>.png             #   id builtin:props/<slug>
+<app data>/library/            # user imports (Windows: %APPDATA%\com.msantos.gmkit\library)
+  library.ron                  #   LibraryId → { name, kind: TerrainAtlas | Prop, file }
+  <sha256>.png                 #   id = the hex hash
+```
+
+| Decision | Why |
+|---|---|
+| Built-in art is versioned with the code and bundled as Tauri resources | Default terrains look right on every install, and the art is saved and reviewed with the code. |
+| Built-in ids are names, not hashes | Redrawing `grass.png` updates every map that uses it. |
+| Terrains need a manifest entry; props are every PNG in `props/` | A terrain carries data an image can't (name, tag, walls). Props have none yet. |
+| User import ids are the content hash | Importing the same PNG twice is a no-op, and the id is the same on every machine. |
+| `library.ron` is written to a temp file, then renamed | Same crash safety as map saves. |
+
+## Terrain manifest
+
+`terrain/terrains.json` lists the built-in terrains. Adding a terrain is one entry plus its PNG; no code.
+
+```json
+[
+  { "id": "grass", "name": "Grass", "file": "grass.png", "tag": "natural", "color": "#4f9a48" },
+  { "id": "wall", "name": "Wall", "file": "wall.png", "tag": "house", "color": "#3b3430", "blocks_light": true, "blocks_move": true }
+]
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Stable slug (`a-z`, `0-9`, `-`). Library id is `builtin:terrain/<id>`. Never rename: maps reference it. |
+| `name` | yes | Shown in the toolbar. |
+| `file` | yes | PNG next to the manifest. May be missing while art is in progress. |
+| `tag` | no | Group in the toolbar, e.g. `natural`, `city`, `house`. |
+| `color` | no | `#rrggbb` fallback while the atlas is missing. Default gray. |
+| `blocks_light`, `blocks_move` | no | Makes it a wall ([walls.md](walls.md)). Default `false`. |
+
+| Decision | Why |
+|---|---|
+| Manifest order is the default draw priority, bottom to top | Same rule as layers and terrain stacks. |
+| New layers get the whole manifest as their terrain stack | Every shipped terrain is available without setup. |
+| Opening a saved map appends manifest terrains its layers lack (matched by library id) | New terrains reach old maps. They go on top; existing order and painted cells are untouched. |
+| Invalid manifest (bad JSON, unknown field, bad id or color, duplicate id) stops the app at startup with the file and reason | It is developer-maintained; failing loudly beats silently missing terrains. |
+| JSON, not RON | Easy to edit by hand or generate from art tools. |
+
+## Atlas format
+
+A terrain atlas is a 128×128 PNG: the standard 4×4 dual grid sheet of 32×32 tiles. The cell layout is in [dual-grid.md](dual-grid.md#several-terrains). Import checks the size by reading the PNG header; it does not check the layout.
+
+## Flows
+
+```mermaid
+sequenceDiagram
+  participant UI as Toolbar / MapView
+  participant R as Rust Library
+  participant D as Disk
+  Note over R,D: Startup
+  R->>D: Read terrains.json, scan props/, read library.ron
+  Note over UI,D: Import (right-click a terrain swatch)
+  UI->>R: library_import(path, TerrainAtlas)
+  R->>D: Check 128×128, hash, copy <hash>.png, update library.ron
+  R-->>UI: LibraryId
+  UI->>R: apply EditTerrain { atlas: id } (undoable)
+  Note over UI,D: Render
+  UI->>R: library_read(id)
+  R->>D: Read file
+  R-->>UI: PNG bytes
+  UI->>UI: Blob → ImageBitmap → texture → 16 tiles, cached per id
+```
+
+| Decision | Why |
+|---|---|
+| Rust is the only code that touches library files | One place for paths and checks; the webview needs no file-system permissions. |
+| Images go to the UI as raw bytes over IPC, fetched once per session | No asset protocol or scope config; each atlas is read once. |
+| A missing or broken atlas falls back to the terrain's `color` | Maps always open and paint, even before the art exists or on a machine without a user import. |
+| Importing is not undoable; assigning an atlas is | Library contents are not map history. Undoing an assignment never deletes the file. |
+
+## Tauri API
+
+| Command | Returns |
+|---|---|
+| `library_list` | Every entry, built-in and user, keyed by id |
+| `library_import(path, kind)` | The id; errors if not a PNG or a terrain atlas is not 128×128 |
+| `library_read(id)` | PNG bytes |
+
+## Open questions
+
+- A library browser to pick any entry for a terrain (today: right-click imports a file; built-ins are used by name).
+- Rename and delete for user entries, and what happens to maps that still reference a deleted id.
+- Map export: copy the user entries a map references into the export, and import them on open.

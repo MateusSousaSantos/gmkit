@@ -1,59 +1,70 @@
-import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
-import { CHUNK_SIZE } from "../map/types";
-import type { LayerId, Tile } from "../map/types";
-import type { MapMirror } from "../map/mirror";
+import { Application, Container, Graphics, Sprite, Texture, TextureSource } from "pixi.js";
+import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
+import type { LayerId, Terrain } from "../map/types";
+import type { LayerMirror, MapMirror } from "../map/mirror";
+import { api, libraryImage } from "../map/api";
+import { CORNERS, TILE_SIZE, placeholderAtlas, sliceAtlas, tileParts, tilesTouching } from "./dualgrid";
 
-export const TILE_SIZE = 64;
+// 32×32 pixel art: no smoothing when zoomed.
+TextureSource.defaultOptions.scaleMode = "nearest";
+
 const CHUNK_PX = TILE_SIZE * CHUNK_SIZE;
 const ZOOM_MIN = 0.1;
-const ZOOM_MAX = 4;
+const ZOOM_MAX = 8;
+const ZOOM_START = 2;
 /** Below this on-screen tile size the grid is hidden; it would be noise. */
 const GRID_MIN_PX = 8;
 
-/** Placeholder tiles until there is a tileset; id = index. */
-export const PLACEHOLDER_TILES = [
-  { name: "Grass", color: 0x4f9a48 },
-  { name: "Stone", color: 0x8a8d91 },
-  { name: "Water", color: 0x2f6fb5 },
-  { name: "Sand", color: 0xd8c07a },
-  { name: "Wood", color: 0x8a5a33 },
-  { name: "Lava", color: 0xd8501c },
-];
-
-/** Display objects for one 32×32 chunk. Sprites are created lazily and reused via the pool. */
+/**
+ * Display objects for one 32×32 chunk of display tiles. One sub-container per
+ * terrain priority keeps draw order and batches per atlas. Sprites are created
+ * lazily and kept when the view is pooled.
+ */
 class ChunkView {
   readonly container = new Container();
-  private sprites: (Sprite | undefined)[] = [];
+  private groups: { container: Container; sprites: (Sprite | undefined)[] }[] = [];
 
-  show(cx: number, cy: number, tiles: Tile[]) {
-    this.container.position.set(cx * CHUNK_PX, cy * CHUNK_PX);
-    for (let i = 0; i < tiles.length; i++) this.setCell(i, tiles[i]);
+  /** Display chunk (cx, cy) starts half a tile up-left of data chunk (cx, cy). */
+  place(cx: number, cy: number) {
+    this.container.position.set(cx * CHUNK_PX - TILE_SIZE / 2, cy * CHUNK_PX - TILE_SIZE / 2);
   }
 
   clear() {
-    for (const s of this.sprites) if (s) s.visible = false;
+    for (const g of this.groups) for (const s of g.sprites) if (s) s.visible = false;
   }
 
-  setCell(i: number, tile: Tile) {
-    let s = this.sprites[i];
-    if (tile === null) {
-      if (s) s.visible = false;
-      return;
+  setTile(i: number, parts: [number, number][], textures: Texture[][]) {
+    const top = parts.length ? parts[parts.length - 1][0] : -1;
+    while (this.groups.length <= top) {
+      const container = new Container();
+      this.container.addChild(container);
+      this.groups.push({ container, sprites: [] });
     }
-    if (!s) {
-      s = this.sprites[i] = new Sprite(Texture.WHITE);
-      s.setSize(TILE_SIZE);
-      s.position.set((i % CHUNK_SIZE) * TILE_SIZE, Math.floor(i / CHUNK_SIZE) * TILE_SIZE);
-      this.container.addChild(s);
-    }
-    s.tint = PLACEHOLDER_TILES[tile]?.color ?? 0xff00ff;
-    s.visible = true;
+    this.groups.forEach((g, priority) => {
+      const mask = parts.find((p) => p[0] === priority)?.[1];
+      let s = g.sprites[i];
+      if (mask === undefined) {
+        if (s) s.visible = false;
+        return;
+      }
+      if (!s) {
+        s = g.sprites[i] = new Sprite();
+        s.position.set((i % CHUNK_SIZE) * TILE_SIZE, Math.floor(i / CHUNK_SIZE) * TILE_SIZE);
+        g.container.addChild(s);
+      }
+      s.texture = textures[priority][mask];
+      s.visible = true;
+    });
   }
 }
 
 interface LayerView {
   container: Container;
   chunks: Map<string, ChunkView>;
+  /** Terrain id → priority (index in the layer's terrain stack). */
+  priority: Map<number, number>;
+  /** Per priority, 16 textures indexed by mask. */
+  textures: Texture[][];
 }
 
 /** Visible chunk range, inclusive, already including the 1-chunk margin. */
@@ -64,32 +75,41 @@ interface Range {
   y1: number;
 }
 
-/** Pixi scene for the map: camera, chunk culling, grid, hover. See design/rendering.md. */
+/** Pixi scene for the map: camera, dual grid chunks, grid, hover, edge overlay. See design/rendering.md. */
 export class MapView {
   private world = new Container();
   private layerRoot = new Container();
   private grid = new Graphics();
+  private edges = new Graphics();
   private hover = new Graphics();
   private layers = new Map<LayerId, LayerView>();
   private pool: ChunkView[] = [];
+  /** 16 textures per library atlas id or `color:<rgb>` placeholder. */
+  private atlases = new Map<string, Texture[]>();
+  private loading = new Set<string>();
   private range: Range = { x0: 0, y0: 0, x1: -1, y1: -1 };
   private dirty = true;
   private lastSize = "";
+  private showEdges = false;
+  private edgesDirty = false;
+  private edgesLoading = false;
   private unsubscribe: () => void;
 
   constructor(
     private app: Application,
     private mirror: MapMirror,
   ) {
-    this.world.addChild(this.layerRoot, this.grid, this.hover);
+    this.world.addChild(this.layerRoot, this.grid, this.edges, this.hover);
     app.stage.addChild(this.world);
+    this.world.scale.set(ZOOM_START);
     this.world.position.set(app.screen.width / 2, app.screen.height / 2);
-    this.hover.rect(0, 0, TILE_SIZE, TILE_SIZE).stroke({ width: 2, color: 0xffffff, alpha: 0.8 });
+    this.hover.rect(0, 0, TILE_SIZE, TILE_SIZE).stroke({ color: 0xffffff, alpha: 0.8, pixelLine: true });
     this.hover.visible = false;
 
     this.unsubscribe = mirror.subscribe({
-      cell: (layer, key, index, tile) => this.onCell(layer, key, index, tile),
+      cell: (layer, x, y) => this.onCell(layer, x, y),
       structure: () => this.syncLayers(),
+      applied: () => (this.edgesDirty = true),
     });
     this.syncLayers();
     app.ticker.add(this.tick);
@@ -98,6 +118,7 @@ export class MapView {
   destroy() {
     this.unsubscribe();
     this.app.ticker.remove(this.tick);
+    for (const textures of this.atlases.values()) textures[0].source.destroy();
   }
 
   // Camera ------------------------------------------------------------------
@@ -131,6 +152,41 @@ export class MapView {
     if (tile) this.hover.position.set(tile[0] * TILE_SIZE, tile[1] * TILE_SIZE);
   }
 
+  /** Debug overlay of blocking edges computed by Rust (red = both, yellow = light only, blue = move only). */
+  setShowEdges(on: boolean) {
+    this.showEdges = on;
+    this.edgesDirty = on;
+    if (!on) this.edges.clear();
+  }
+
+  // Textures ------------------------------------------------------------------
+
+  /** 16 textures for a terrain: its library atlas once loaded, a color placeholder until then. */
+  private texturesFor(t: Terrain): Texture[] {
+    const placeholder = `color:${t.color}`;
+    if (t.atlas) {
+      const ready = this.atlases.get(t.atlas);
+      if (ready) return ready;
+      if (!this.loading.has(t.atlas)) {
+        this.loading.add(t.atlas);
+        void this.loadAtlas(t.atlas);
+      }
+    }
+    let textures = this.atlases.get(placeholder);
+    if (!textures) this.atlases.set(placeholder, (textures = sliceAtlas(placeholderAtlas(t.color))));
+    return textures;
+  }
+
+  private async loadAtlas(id: string) {
+    try {
+      const bitmap = await createImageBitmap(await libraryImage(id));
+      this.atlases.set(id, sliceAtlas(Texture.from(bitmap, true)));
+      this.syncLayers();
+    } catch (err) {
+      console.warn(`atlas ${id} unavailable, using its color:`, err); // e.g. built-in art not added yet
+    }
+  }
+
   // Layers & chunks -----------------------------------------------------------
 
   private syncLayers() {
@@ -141,31 +197,45 @@ export class MapView {
       view.container.destroy();
       this.layers.delete(id);
     }
-    // Rebuild chunks too: a snapshot or re-added layer may carry new contents.
-    for (const view of this.layers.values()) {
-      view.chunks.forEach((c) => this.release(c));
-      view.chunks.clear();
-    }
     this.mirror.layers.forEach((l, i) => {
       let view = this.layers.get(l.id);
       if (!view) {
-        view = { container: new Container(), chunks: new Map() };
+        view = { container: new Container(), chunks: new Map(), priority: new Map(), textures: [] };
         this.layers.set(l.id, view);
       }
+      // Rebuild chunks: terrains, atlases or contents may have changed.
+      view.chunks.forEach((c) => this.release(c));
+      view.chunks.clear();
+      view.priority = new Map(l.terrains.map((t, p) => [t.id, p]));
+      view.textures = l.terrains.map((t) => this.texturesFor(t));
       view.container.visible = l.visible;
       view.container.alpha = l.opacity;
       this.layerRoot.addChildAt(view.container, i);
     });
     this.dirty = true;
+    this.edgesDirty = true;
   }
 
-  private onCell(layer: LayerId, key: string, index: number, tile: Tile) {
-    const view = this.layers.get(layer);
-    if (!view) return;
-    const chunk = view.chunks.get(key);
-    if (chunk) return chunk.setCell(index, tile);
-    const [cx, cy] = key.split(",").map(Number);
-    if (this.inRange(cx, cy)) this.dirty = true; // a new chunk appeared on screen
+  /** Display tile (x, y) of a layer: corner priorities → sprites. */
+  private drawTile(layer: LayerMirror, view: LayerView, chunk: ChunkView, x: number, y: number) {
+    const corners = CORNERS.map(([dx, dy]) => {
+      const t = this.mirror.get(layer, x + dx, y + dy);
+      return t === null ? -1 : (view.priority.get(t) ?? -1);
+    });
+    chunk.setTile(splitTile(x, y).index, tileParts(corners), view.textures);
+  }
+
+  private onCell(layerId: LayerId, x: number, y: number) {
+    const layer = this.mirror.layer(layerId);
+    const view = this.layers.get(layerId);
+    if (!layer || !view) return;
+    for (const [tx, ty] of tilesTouching(x, y)) {
+      const { cx, cy, key } = splitTile(tx, ty);
+      const chunk = view.chunks.get(key);
+      if (chunk) this.drawTile(layer, view, chunk, tx, ty);
+      else if (this.inRange(cx, cy)) this.dirty = true; // a new chunk appeared on screen
+    }
+    this.edgesDirty = true;
   }
 
   private inRange(cx: number, cy: number) {
@@ -179,7 +249,7 @@ export class MapView {
     this.pool.push(chunk);
   }
 
-  /** Builds views for visible chunks, pools the rest. */
+  /** Builds views for visible display chunks, pools the rest. */
   private cull() {
     const { width, height } = this.app.screen;
     const s = this.world.scale.x;
@@ -193,19 +263,25 @@ export class MapView {
     };
     for (const layer of this.mirror.layers) {
       const view = this.layers.get(layer.id)!;
-      for (const [key, chunk] of view.chunks) {
-        const [cx, cy] = key.split(",").map(Number);
-        if (!this.inRange(cx, cy) || !layer.chunks.has(key)) {
-          this.release(chunk);
-          view.chunks.delete(key);
-        }
+      // A display chunk has content if its data chunk or the one left, above or up-left exists.
+      const needed = new Set<string>();
+      for (const key of layer.chunks.keys()) {
+        const [cx, cy] = parseKey(key);
+        for (const [x, y] of tilesTouching(cx, cy)) if (this.inRange(x, y)) needed.add(chunkKey(x, y));
       }
-      for (const [key, tiles] of layer.chunks) {
+      for (const [key, chunk] of view.chunks) {
+        if (needed.has(key)) continue;
+        this.release(chunk);
+        view.chunks.delete(key);
+      }
+      for (const key of needed) {
         if (view.chunks.has(key)) continue;
-        const [cx, cy] = key.split(",").map(Number);
-        if (!this.inRange(cx, cy)) continue;
+        const [cx, cy] = parseKey(key);
         const chunk = this.pool.pop() ?? new ChunkView();
-        chunk.show(cx, cy, tiles);
+        chunk.place(cx, cy);
+        for (let i = 0; i < CHUNK_SIZE * CHUNK_SIZE; i++) {
+          this.drawTile(layer, view, chunk, cx * CHUNK_SIZE + (i % CHUNK_SIZE), cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE));
+        }
         view.container.addChild(chunk.container);
         view.chunks.set(key, chunk);
       }
@@ -226,12 +302,34 @@ export class MapView {
     g.stroke({ color: 0xffffff, alpha: 0.12, pixelLine: true });
   }
 
+  private async drawEdges() {
+    this.edgesDirty = false;
+    this.edgesLoading = true;
+    const { x0, y0, x1, y1 } = this.range;
+    try {
+      const edges = await api.blockingEdges([x0, y0], [x1, y1]);
+      const g = this.edges.clear();
+      if (!this.showEdges) return;
+      const color = (e: (typeof edges)[number]) => (e.blocks_light && e.blocks_move ? 0xff4040 : e.blocks_light ? 0xffd040 : 0x40a0ff);
+      for (const e of edges) {
+        g.moveTo(e.a[0] * TILE_SIZE, e.a[1] * TILE_SIZE)
+          .lineTo(e.b[0] * TILE_SIZE, e.b[1] * TILE_SIZE)
+          .stroke({ color: color(e), width: 2 });
+      }
+    } finally {
+      this.edgesLoading = false;
+    }
+  }
+
   private tick = () => {
     const size = `${this.app.screen.width}x${this.app.screen.height}`;
-    if (!this.dirty && size === this.lastSize) return;
-    this.dirty = false;
-    this.lastSize = size;
-    this.cull();
-    this.drawGrid();
+    if (this.dirty || size !== this.lastSize) {
+      this.dirty = false;
+      this.lastSize = size;
+      this.cull();
+      this.drawGrid();
+      this.edgesDirty = true;
+    }
+    if (this.showEdges && this.edgesDirty && !this.edgesLoading) void this.drawEdges();
   };
 }

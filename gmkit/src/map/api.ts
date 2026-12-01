@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MapMirror } from "./mirror";
-import type { Command, MapData } from "./types";
+import type { ChunkCoord, Command, Edge, LibraryId, MapData } from "./types";
 
 /** Thin wrappers over the Tauri commands in src-tauri/src/lib.rs. */
 export const api = {
@@ -10,7 +10,21 @@ export const api = {
   redo: () => invoke<void>("redo"),
   save: (dir: string) => invoke<void>("save_map", { dir }),
   load: (dir: string) => invoke<void>("load_map", { dir }),
+  blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),
+  importAtlas: (path: string) => invoke<LibraryId>("library_import", { path, kind: "TerrainAtlas" }),
 };
+
+const images = new Map<LibraryId, Promise<Blob>>();
+
+/** A library image as a Blob, fetched once per session. */
+export function libraryImage(id: LibraryId) {
+  let img = images.get(id);
+  if (!img) {
+    img = invoke<ArrayBuffer>("library_read", { id }).then((b) => new Blob([b], { type: "image/png" }));
+    images.set(id, img);
+  }
+  return img;
+}
 
 /** Loads the current map into the mirror and keeps it in sync. Returns an unsubscribe function. */
 export async function connect(mirror: MapMirror) {
