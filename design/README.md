@@ -1,0 +1,50 @@
+# GM Kit — Design Overview
+
+Desktop virtual tabletop: build maps, then run them for players on a second screen or over the network.
+
+## Stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Shell | Tauri | Small native app; Rust backend; can open multiple windows. |
+| UI | React | Panels, menus, inspectors. Reuses the existing prototype. |
+| Map canvas | PixiJS (WebGL2) | Fast 2D batching plus custom shaders for lighting. |
+| Core | Rust | Single source of truth for state, undo, save/load, server. |
+
+React and Pixi never own map state. They hold a mirror that Rust updates through events.
+
+```mermaid
+flowchart LR
+  subgraph Tauri app
+    UI[React UI] -- invoke --> Core[Rust core]
+    Canvas[Pixi canvas] -- invoke --> Core
+    Core -- events --> UI
+    Core -- events --> Canvas
+    Core <--> Disk[(Map files)]
+    Core --> Server[axum + WebSocket]
+  end
+  Server <--> Browser[Player browser<br/>React + Pixi player view]
+  Core -- events --> Second[Second window<br/>player view]
+```
+
+## Product flow
+
+```mermaid
+flowchart LR
+  Home[Homepage: list / create maps] --> Editor[Map editor: tiles, props, lighting]
+  Editor --> Play{Play mode}
+  Play --> Screen[Second screen]
+  Play --> Host[Host server]
+```
+
+## Docs
+
+| Doc | Covers |
+|---|---|
+| [map-data.md](map-data.md) | Data model, infinite chunks, save format |
+| [commands.md](commands.md) | Edit pipeline, undo/redo, sync messages |
+| [layers.md](layers.md) | Layer order, visibility, GM-only layers |
+| [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
+| [lighting.md](lighting.md) | Light pass, shadows, fog of war |
+| [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |
+| [networking.md](networking.md) | Second screen window, local server, join flow |

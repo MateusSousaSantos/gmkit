@@ -1,0 +1,82 @@
+:root {
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 14px;
+  color: #e6e6e6;
+  background: #1b1d22;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 10px;
+  background: #25282e;
+  border-bottom: 1px solid #33363d;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+button,
+select {
+  font: inherit;
+  color: inherit;
+  background: #33363d;
+  border: 1px solid #444851;
+  border-radius: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+button.on {
+  border-color: #8ab4ff;
+  background: #3a4a66;
+}
+
+.swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+.swatch.on {
+  outline: 2px solid #fff;
+}
+
+.status {
+  margin-left: auto;
+  color: #ff8a80;
+}
+
+.map-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.map-canvas canvas {
+  position: absolute;
+  inset: 0;
+}

@@ -1,0 +1,33 @@
+# Layers
+
+| Decision | Why |
+|---|---|
+| `Vec<Layer>` order is render order (index 0 = bottom) | No separate z field to keep in sync. |
+| Reorder, add, remove, rename are commands | Structural changes should be undoable. |
+| `visible` and `opacity` are view state, not commands | Toggling visibility while editing is noise in the undo history. *(Tentative.)* |
+| `gm_only` flag per layer | Secret doors, notes, traps; filtered out of every player view. |
+| Each layer holds both tiles and props | One mental model: a layer is a sheet. Props draw above that layer's tiles. |
+
+Fixed overlays sit above all map layers and are not in the `Vec`: tokens, then lighting, then fog, then GM UI (selection, grid).
+
+```mermaid
+flowchart BT
+  L0[Layer 0: tiles → props by z] --> L1[Layer 1 ...] --> Ln[Layer n]
+  Ln --> Tok[Tokens] --> Light[Light multiply] --> Fog[Fog of war] --> UI[Grid / selection / GM UI]
+```
+
+## Player filtering
+
+```mermaid
+flowchart LR
+  Cmd[Command] --> Q{Targets gm_only layer?}
+  Q -- yes --> GM[GM views only]
+  Q -- no --> All[All views]
+```
+
+Toggling `gm_only` sends players a full add/remove of that layer's contents.
+
+## Open questions
+
+- Should `visible`/`opacity` be saved with the map (likely yes) even though not undoable?
+- Should the player view respect the GM's `visible` toggles, or only `gm_only`?
