@@ -1,13 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MapMirror } from "./mirror";
-import type { ChunkCoord, Command, Edge, LibraryId, MapData } from "./types";
+import type { ChunkCoord, Command, Edge, LayerView, LibraryId, MapData } from "./types";
 
 /** Thin wrappers over the Tauri commands in src-tauri/src/lib.rs. */
 export const api = {
   apply: (cmd: Command) => invoke<void>("apply", { cmd }),
   undo: () => invoke<void>("undo"),
   redo: () => invoke<void>("redo"),
+  setLayerView: (view: LayerView) => invoke<void>("set_layer_view", { view }),
   save: (dir: string) => invoke<void>("save_map", { dir }),
   load: (dir: string) => invoke<void>("load_map", { dir }),
   blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),
@@ -31,6 +32,7 @@ export async function connect(mirror: MapMirror) {
   const offs = await Promise.all([
     listen<Command>("map:command", (e) => mirror.apply(e.payload)),
     listen<MapData>("map:snapshot", (e) => mirror.load(e.payload)),
+    listen<LayerView>("map:layer-view", (e) => mirror.setView(e.payload)),
   ]);
   mirror.load(await invoke<MapData>("snapshot"));
   return () => offs.forEach((off) => off());

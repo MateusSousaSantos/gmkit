@@ -26,6 +26,8 @@ export interface Layer {
   visible: boolean;
   opacity: number;
   gm_only: boolean;
+  /** No painting, removing or reordering (editor guard). */
+  locked: boolean;
   /** Draw priority, index 0 = bottom. */
   terrains: Terrain[];
   tiles: [ChunkCoord, (TerrainId | null)[]][];
@@ -42,12 +44,26 @@ export interface Cell {
   new: TerrainId | null;
 }
 
+/** Undoable layer properties; visibility and lock are `LayerView`. */
+export interface LayerProps {
+  name: string;
+  opacity: number;
+}
+
+/** Saved but not undoable layer state (design/layers-ui.md). */
+export interface LayerView {
+  layer: LayerId;
+  visible: boolean;
+  locked: boolean;
+}
+
 export type Command =
   | { type: "PaintCells"; layer: LayerId; cells: Cell[] }
   | { type: "AddLayer"; index: number; layer: Layer }
   | { type: "RemoveLayer"; index: number; layer: Layer }
   | { type: "ReorderLayer"; from: number; to: number }
-  | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain };
+  | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain }
+  | { type: "EditLayer"; layer: LayerId; old: LayerProps; new: LayerProps };
 
 /** Segment between grid vertices that blocks light and/or movement. */
 export interface Edge {

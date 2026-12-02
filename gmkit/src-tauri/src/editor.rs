@@ -125,4 +125,25 @@ mod tests {
         let atlases: Vec<(u16, String)> = ed.map.layers[0].terrains.iter().map(|t| (t.id, t.atlas.clone().unwrap())).collect();
         assert_eq!(atlases, [(0, "builtin:terrain/a".into()), (1, "builtin:terrain/b".into())]);
     }
+
+    #[test]
+    fn edit_layer_and_lock() {
+        use crate::command::LayerProps;
+        let mut ed = Editor::new(crate::map::test_terrains());
+        let props = |name: &str, opacity| LayerProps { name: name.into(), opacity };
+        ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: props(" Floor ", 0.5) }).unwrap();
+        assert_eq!((ed.map.layers[0].name.as_str(), ed.map.layers[0].opacity), ("Floor", 0.5));
+        ed.undo();
+        assert_eq!((ed.map.layers[0].name.as_str(), ed.map.layers[0].opacity), ("Ground", 1.0));
+        assert!(ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: props(" ", 1.0) }).is_err());
+
+        let top = crate::map::Layer::new(0, "Top", Vec::new());
+        ed.apply(Command::AddLayer { index: 1, layer: top }).unwrap();
+        ed.map.layers[0].locked = true;
+        assert!(ed.apply(paint(0, 1)).is_err(), "locked layer can't be painted");
+        assert!(ed.apply(Command::ReorderLayer { from: 0, to: 1 }).is_err(), "locked layer can't move");
+        let meta = ed.map.layers[0].clone();
+        assert!(ed.apply(Command::RemoveLayer { index: 0, layer: meta }).is_err(), "locked layer can't be removed");
+        ed.apply(Command::ReorderLayer { from: 1, to: 0 }).expect("others can move past it");
+    }
 }

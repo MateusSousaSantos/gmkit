@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Command, Layer, LayerId, MapData, TerrainId } from "./types";
+import type { Command, Layer, LayerId, LayerView, MapData, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles"> {
@@ -9,8 +9,10 @@ export interface LayerMirror extends Omit<Layer, "tiles"> {
 export interface MirrorListener {
   /** A single data cell changed. */
   cell?(layer: LayerId, x: number, y: number): void;
-  /** Layers or terrains were added, removed, reordered, edited or toggled, or the map was replaced. */
+  /** Layers or terrains were added, removed, reordered or edited, or the map was replaced. */
   structure?(): void;
+  /** A layer's name, opacity, visibility or lock changed; tiles and terrains did not. */
+  props?(layer: LayerId): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
   applied?(): void;
 }
@@ -60,11 +62,21 @@ export class MapMirror {
     this.listeners.forEach((s) => s.cell?.(layer, x, y));
   }
 
-  /** View-only state (not a command, see design/layers.md). */
-  setVisible(layer: LayerId, visible: boolean) {
-    const l = this.layer(layer);
-    if (l) l.visible = visible;
-    this.notify("structure");
+  /** Saved, not undoable state from Rust's `map:layer-view` (design/layers-ui.md). */
+  setView({ layer, visible, locked }: LayerView) {
+    this.setProps(layer, { visible, locked });
+  }
+
+  /** Live opacity while a slider moves; an `EditLayer` command commits it. */
+  preview(layer: LayerId, opacity: number) {
+    this.setProps(layer, { opacity });
+  }
+
+  private setProps(id: LayerId, props: Partial<LayerMirror>) {
+    const l = this.layer(id);
+    if (!l) return;
+    Object.assign(l, props);
+    this.listeners.forEach((s) => s.props?.(id));
   }
 
   apply(cmd: Command) {
@@ -87,8 +99,11 @@ export class MapMirror {
         if (terrains && i >= 0) terrains[i] = cmd.new;
         break;
       }
+      case "EditLayer":
+        this.setProps(cmd.layer, cmd.new);
+        break;
     }
-    if (cmd.type !== "PaintCells") this.notify("structure");
+    if (cmd.type !== "PaintCells" && cmd.type !== "EditLayer") this.notify("structure");
     this.notify("applied");
   }
 

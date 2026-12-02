@@ -103,12 +103,16 @@ export class MapView {
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);
     this.world.position.set(app.screen.width / 2, app.screen.height / 2);
-    this.hover.rect(0, 0, TILE_SIZE, TILE_SIZE).stroke({ color: 0xffffff, alpha: 0.8, pixelLine: true });
     this.hover.visible = false;
 
     this.unsubscribe = mirror.subscribe({
       cell: (layer, x, y) => this.onCell(layer, x, y),
       structure: () => this.syncLayers(),
+      props: (id) => {
+        const l = mirror.layer(id);
+        const view = this.layers.get(id);
+        if (l && view) Object.assign(view.container, { visible: l.visible, alpha: l.opacity });
+      },
       applied: () => (this.edgesDirty = true),
     });
     this.syncLayers();
@@ -147,9 +151,24 @@ export class MapView {
     this.dirty = true;
   }
 
-  setHover(tile: [number, number] | null) {
+  /** Outlines one cell, or the rectangle from `tile` to `to`. */
+  setHover(tile: [number, number] | null, to = tile) {
     this.hover.visible = tile !== null;
-    if (tile) this.hover.position.set(tile[0] * TILE_SIZE, tile[1] * TILE_SIZE);
+    if (!tile || !to) return;
+    const [x0, x1] = [Math.min(tile[0], to[0]), Math.max(tile[0], to[0]) + 1];
+    const [y0, y1] = [Math.min(tile[1], to[1]), Math.max(tile[1], to[1]) + 1];
+    this.hover
+      .clear()
+      .rect(x0 * TILE_SIZE, y0 * TILE_SIZE, (x1 - x0) * TILE_SIZE, (y1 - y0) * TILE_SIZE)
+      .stroke({ color: 0xffffff, alpha: 0.8, pixelLine: true });
+  }
+
+  /** Data cells on screen, inclusive. */
+  visibleCells() {
+    const { width, height } = this.app.screen;
+    const [x0, y0] = this.screenToTile(0, 0);
+    const [x1, y1] = this.screenToTile(width - 1, height - 1);
+    return { x0, y0, x1, y1 };
   }
 
   /** Debug overlay of blocking edges computed by Rust (red = both, yellow = light only, blue = move only). */

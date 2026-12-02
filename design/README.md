@@ -47,6 +47,7 @@ flowchart LR
 | [walls.md](walls.md) | Thick wall terrains, thin wall/door segments, blocking edges |
 | [commands.md](commands.md) | Edit pipeline, undo/redo, sync messages |
 | [layers.md](layers.md) | Layer order, visibility, GM-only layers |
+| [layers-ui.md](layers-ui.md) | Layers panel: cards, drag reorder, opacity, lock, rename |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
 | [lighting.md](lighting.md) | Light pass, shadows, fog of war |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |

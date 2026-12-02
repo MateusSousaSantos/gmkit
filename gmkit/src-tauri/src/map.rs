@@ -75,6 +75,9 @@ pub struct Layer {
     pub visible: bool,
     pub opacity: f32,
     pub gm_only: bool,
+    /// Editor guard: no painting, removing or reordering. See design/layers-ui.md.
+    #[serde(default)]
+    pub locked: bool,
     /// Order is draw priority, index 0 = bottom.
     #[serde(default)]
     pub terrains: Vec<Terrain>,
@@ -90,6 +93,7 @@ impl Layer {
             visible: true,
             opacity: 1.0,
             gm_only: false,
+            locked: false,
             terrains,
             tiles: HashMap::new(),
         }

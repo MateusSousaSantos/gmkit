@@ -4,7 +4,7 @@
 |---|---|
 | `Vec<Layer>` order is render order (index 0 = bottom) | No separate z field to keep in sync. |
 | Reorder, add, remove, rename are commands | Structural changes should be undoable. |
-| `visible` and `opacity` are view state, not commands | Toggling visibility while editing is noise in the undo history. *(Tentative.)* |
+| `visible` and `locked` are view state (saved, not undoable); `name` and `opacity` change through `EditLayer` | Toggling visibility while editing is noise in the undo history; opacity changes what players see. Panel UI in [layers-ui.md](layers-ui.md). |
 | `gm_only` flag per layer | Secret doors, notes, traps; filtered out of every player view. |
 | Each layer holds both tiles and props | One mental model: a layer is a sheet. Props draw above that layer's tiles. |
 
@@ -29,5 +29,4 @@ Toggling `gm_only` sends players a full add/remove of that layer's contents.
 
 ## Open questions
 
-- Should `visible`/`opacity` be saved with the map (likely yes) even though not undoable?
 - Should the player view respect the GM's `visible` toggles, or only `gm_only`?

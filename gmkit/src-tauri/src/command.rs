@@ -11,6 +11,13 @@ pub struct Cell {
     pub new: Option<TerrainId>,
 }
 
+/// Undoable layer properties (visibility and lock are view state, see design/layers-ui.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerProps {
+    pub name: String,
+    pub opacity: f32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Command {
@@ -20,6 +27,7 @@ pub enum Command {
     ReorderLayer { from: usize, to: usize },
     /// Replaces the terrain with `new.id` in a layer (e.g. to assign an atlas).
     EditTerrain { layer: LayerId, old: Terrain, new: Terrain },
+    EditLayer { layer: LayerId, old: LayerProps, new: LayerProps },
 }
 
 impl Command {
@@ -31,6 +39,9 @@ impl Command {
         let cmd = match self {
             Self::PaintCells { layer, cells } => {
                 let target = map.layer(layer).ok_or("unknown layer")?;
+                if target.locked {
+                    return Err("layer is locked".into());
+                }
                 let mut index: HashMap<TileCoord, usize> = HashMap::new();
                 let mut merged: Vec<Cell> = Vec::with_capacity(cells.len());
                 for Cell { pos, new, .. } in cells {
@@ -59,6 +70,7 @@ impl Command {
                 Self::AddLayer { index, layer }
             }
             Self::RemoveLayer { index, layer } => match map.layers.get(index) {
+                Some(l) if l.locked => return Err("layer is locked".into()),
                 Some(l) if l.id == layer.id && count > 1 => Self::RemoveLayer { index, layer: l.clone() },
                 Some(_) if count == 1 => return Err("cannot remove the last layer".into()),
                 _ => return Err("layer not found at index".into()),
@@ -70,6 +82,9 @@ impl Command {
                 if from == to {
                     return Ok(None);
                 }
+                if map.layers[from].locked {
+                    return Err("layer is locked".into());
+                }
                 Self::ReorderLayer { from, to }
             }
             Self::EditTerrain { layer, new, .. } => {
@@ -78,6 +93,18 @@ impl Command {
                     return Ok(None);
                 }
                 Self::EditTerrain { layer, old, new }
+            }
+            Self::EditLayer { layer, new, .. } => {
+                let l = map.layer(layer).ok_or("unknown layer")?;
+                let new = LayerProps { name: new.name.trim().to_owned(), opacity: new.opacity.clamp(0.0, 1.0) };
+                if new.name.is_empty() {
+                    return Err("layer name is empty".into());
+                }
+                let old = LayerProps { name: l.name.clone(), opacity: l.opacity };
+                if old == new {
+                    return Ok(None);
+                }
+                Self::EditLayer { layer, old, new }
             }
         };
         Ok(Some(cmd))
@@ -105,6 +132,11 @@ impl Command {
                 let slot = layer.terrains.iter_mut().find(|t| t.id == new.id).expect("prepared command");
                 *slot = new.clone();
             }
+            Self::EditLayer { layer, new, .. } => {
+                let layer = map.layer_mut(*layer).expect("prepared command");
+                layer.name = new.name.clone();
+                layer.opacity = new.opacity;
+            }
         }
     }
 
@@ -119,6 +151,7 @@ impl Command {
             Self::RemoveLayer { index, layer } => Self::AddLayer { index, layer },
             Self::ReorderLayer { from, to } => Self::ReorderLayer { from: to, to: from },
             Self::EditTerrain { layer, old, new } => Self::EditTerrain { layer, old: new, new: old },
+            Self::EditLayer { layer, old, new } => Self::EditLayer { layer, old: new, new: old },
         }
     }
 }

@@ -2,13 +2,15 @@ import { useEffect, useRef } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
 import { api } from "../map/api";
-import type { MapMirror } from "../map/mirror";
+import type { LayerMirror, MapMirror } from "../map/mirror";
 import type { Cell, LayerId, TerrainId } from "../map/types";
 
 export interface Brush {
   layer: LayerId;
   /** Terrain painted by the left button; `null` erases. Right button always erases. */
   terrain: TerrainId | null;
+  /** Freehand strokes, a dragged rectangle, or a flood fill bounded by the view. */
+  shape: "free" | "rect" | "fill";
 }
 
 interface Props {
@@ -47,7 +49,11 @@ export function MapCanvas({ mirror, brush, showEdges }: Props) {
         const v = (view.current = new MapView(app, mirror));
         v.setShowEdges(showEdgesRef.current);
         const detach = attachInput(app.canvas, v, mirror, () => brushRef.current);
+        // `resizeTo` only follows window resizes; this also catches layout changes (sidebars).
+        const resize = new ResizeObserver(() => app.resize());
+        resize.observe(el);
         cleanup = () => {
+          resize.disconnect();
           detach();
           v.destroy();
           view.current = null;
@@ -69,7 +75,19 @@ export function MapCanvas({ mirror, brush, showEdges }: Props) {
 function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror, getBrush: () => Brush) {
   let spaceHeld = false;
   let panning = false;
-  let stroke: { layer: LayerId; terrain: TerrainId | null; cells: Map<string, Cell>; last: [number, number] } | null = null;
+  let stroke: {
+    layer: LayerId;
+    terrain: TerrainId | null;
+    shape: Brush["shape"];
+    cells: Map<string, Cell>;
+    start: [number, number];
+    last: [number, number];
+  } | null = null;
+
+  const updateCursor = () => {
+    const locked = mirror.layer(getBrush().layer)?.locked;
+    canvas.style.cursor = spaceHeld ? "grab" : locked ? "not-allowed" : "";
+  };
 
   // Optimistic: paint the mirror now, remember the first old value per cell for rollback.
   const paint = (x: number, y: number) => {
@@ -101,22 +119,37 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
     }
     if (e.button !== 0 && e.button !== 2) return;
     const brush = getBrush();
+    const layer = mirror.layer(brush.layer);
+    if (!layer || layer.locked) return;
     const tile = view.screenToTile(e.offsetX, e.offsetY);
-    stroke = { layer: brush.layer, terrain: e.button === 2 ? null : brush.terrain, cells: new Map(), last: tile };
-    paint(...tile);
+    const terrain = e.button === 2 ? null : brush.terrain;
+    stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), start: tile, last: tile };
+    if (brush.shape === "free") paint(...tile);
+    if (brush.shape === "fill") {
+      for (const [x, y] of flood(mirror, layer, tile, view.visibleCells())) paint(x, y);
+      commit();
+    }
   };
 
   const onMove = (e: PointerEvent) => {
     const tile = view.screenToTile(e.offsetX, e.offsetY);
-    view.setHover(tile);
+    view.setHover(stroke?.shape === "rect" ? stroke.start : tile, tile);
+    updateCursor();
     if (panning) return view.panBy(e.movementX, e.movementY);
     if (!stroke) return;
+    if (stroke.shape === "rect") return void (stroke.last = tile);
     for (const [x, y] of line(stroke.last, tile)) paint(x, y);
     stroke.last = tile;
   };
 
   const onUp = () => {
     panning = false;
+    if (stroke?.shape === "rect") {
+      const { start: a, last: b } = stroke;
+      for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++)
+        for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++) paint(x, y);
+      view.setHover(b);
+    }
     commit();
   };
 
@@ -128,7 +161,7 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
   const onKey = (e: KeyboardEvent) => {
     if (e.code === "Space" && !(e.target instanceof HTMLInputElement)) {
       spaceHeld = e.type === "keydown";
-      canvas.style.cursor = spaceHeld ? "grab" : "";
+      updateCursor();
     }
   };
 
@@ -146,6 +179,28 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
   return () => {
     for (const [t, name, fn] of listeners) t.removeEventListener(name, fn);
   };
+}
+
+/** Cells 4-connected to `start` that share its terrain. The plane is infinite, so `bounds` (the view) limits it. */
+function flood(
+  mirror: MapMirror,
+  layer: LayerMirror,
+  [sx, sy]: [number, number],
+  b: { x0: number; y0: number; x1: number; y1: number },
+) {
+  const target = mirror.get(layer, sx, sy);
+  const seen = new Set<string>();
+  const cells: [number, number][] = [];
+  const stack: [number, number][] = [[sx, sy]];
+  while (stack.length) {
+    const [x, y] = stack.pop()!;
+    const key = `${x},${y}`;
+    if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1 || seen.has(key) || mirror.get(layer, x, y) !== target) continue;
+    seen.add(key);
+    cells.push([x, y]);
+    stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+  return cells;
 }
 
 /** Tiles from `a` (exclusive) to `b` (inclusive), so fast strokes leave no gaps. */

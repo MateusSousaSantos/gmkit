@@ -8,7 +8,7 @@ use command::Command;
 use edges::Edge;
 use editor::Editor;
 use library::{AssetKind, Library, LibraryEntry};
-use map::{ChunkCoord, LibraryId, Map};
+use map::{ChunkCoord, LayerId, LibraryId, Map};
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Response, path::BaseDirectory};
 
@@ -16,6 +16,15 @@ use tauri::{AppHandle, Emitter, Manager, State, ipc::Response, path::BaseDirecto
 const EV_COMMAND: &str = "map:command";
 /// Payload: a full `Map`; views drop their mirror and rebuild.
 const EV_SNAPSHOT: &str = "map:snapshot";
+/// Payload: a `LayerView`; view state that is saved but not undoable.
+const EV_LAYER_VIEW: &str = "map:layer-view";
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct LayerView {
+    layer: LayerId,
+    visible: bool,
+    locked: bool,
+}
 
 type Shared<'a, T> = State<'a, Mutex<T>>;
 
@@ -50,6 +59,15 @@ fn redo(app: AppHandle, state: Shared<Editor>) -> Result<(), String> {
         Some(cmd) => emit(&app, EV_COMMAND, cmd),
         None => Ok(()),
     }
+}
+
+#[tauri::command]
+fn set_layer_view(view: LayerView, app: AppHandle, state: Shared<Editor>) -> Result<(), String> {
+    let mut editor = state.lock().unwrap();
+    let layer = editor.map.layer_mut(view.layer).ok_or("unknown layer")?;
+    layer.visible = view.visible;
+    layer.locked = view.locked;
+    emit(&app, EV_LAYER_VIEW, view)
 }
 
 #[tauri::command]
@@ -105,6 +123,7 @@ pub fn run() {
             apply,
             undo,
             redo,
+            set_layer_view,
             save_map,
             load_map,
             blocking_edges,
