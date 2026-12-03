@@ -67,6 +67,13 @@ body,
   background-color: #5a3034;
 }
 
+/* The picker only selects, so it stays blue in erase mode. */
+.tools button.picker.on {
+  color: #8ab4ff;
+  border-color: revert-layer;
+  background-color: revert-layer;
+}
+
 /* Paint or erase mode of the rectangle and bucket tools. */
 .badge {
   position: absolute;
@@ -232,6 +239,11 @@ button.icon:hover:not(:disabled) {
   text-align: right;
 }
 
+.opacity .prop {
+  width: 8ch;
+  text-align: left;
+}
+
 h2 .collapse {
   display: flex;
   align-items: center;
@@ -310,6 +322,52 @@ button.on {
 .tag {
   font-size: 11px;
   color: #8b8f98;
+}
+
+/* Variant chances (design/tile-variety.md, section C) */
+.variants {
+  margin-top: 8px;
+  border-top: 1px solid #2c2f36;
+  padding-top: 6px;
+}
+
+.variants-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.variants .reset {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+
+.variants-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 6px;
+  margin-top: 6px;
+}
+
+.variant {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  color: #8b8f98;
+}
+
+.variant .thumb {
+  image-rendering: pixelated;
+  border-radius: 3px;
+  outline: 1px solid #2c2f36;
+}
+
+.variant input {
+  width: 100%;
+  min-width: 0;
+  accent-color: #8ab4ff;
 }
 
 .status {

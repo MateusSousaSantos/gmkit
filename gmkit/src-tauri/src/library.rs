@@ -15,20 +15,32 @@ const INDEX_FILE: &str = "library.ron";
 const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
 /// A terrain atlas is a 4×4 sheet of 32×32 sprites.
 const ATLAS_PX: u32 = 128;
+/// `<atlas>_variants.png`: a 3×3 sheet of alternate full tiles (design/tile-variety.md).
+const VARIANTS_PX: u32 = 96;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum AssetKind {
+    #[default]
     TerrainAtlas,
     Prop,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LibraryEntry {
     pub name: String,
     pub kind: AssetKind,
     pub file: String,
     #[serde(default)]
     pub tag: String,
+    /// Terrain atlases: library id of the `_variants` sheet, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<LibraryId>,
+    /// Terrain atlases: pick weight of each variant, row by row. Empty = all equal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variant_weights: Vec<u32>,
+    /// Terrain atlases: full tiles may be mirrored horizontally.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
 }
 
 /// One entry of `terrain/terrains.json`.
@@ -48,6 +60,10 @@ struct TerrainDef {
     blocks_light: bool,
     #[serde(default)]
     blocks_move: bool,
+    #[serde(default)]
+    variant_weights: Vec<u32>,
+    #[serde(default)]
+    flip: bool,
 }
 
 pub struct Library {
@@ -76,7 +92,7 @@ impl Library {
                 }
                 let name = path.file_stem().unwrap().to_string_lossy().into_owned();
                 let file = path.to_string_lossy().into_owned();
-                let entry = LibraryEntry { name: name.clone(), kind: AssetKind::Prop, file, tag: String::new() };
+                let entry = LibraryEntry { name: name.clone(), kind: AssetKind::Prop, file, ..LibraryEntry::default() };
                 builtin.insert(format!("builtin:props/{name}"), entry);
             }
         }
@@ -105,7 +121,7 @@ impl Library {
         let file = format!("{id}.png");
         fs::write(self.dir.join(&file), &bytes).map_err(|e| e.to_string())?;
         let name = path.file_stem().map_or("image".into(), |s| s.to_string_lossy().into_owned());
-        self.entries.insert(id.clone(), LibraryEntry { name, kind, file, tag: String::new() });
+        self.entries.insert(id.clone(), LibraryEntry { name, kind, file, ..LibraryEntry::default() });
         self.save_index()?;
         Ok(id)
     }
@@ -148,7 +164,24 @@ fn load_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>
             None => 0x808080,
         };
         let file = path.parent().unwrap().join(&d.file).to_string_lossy().into_owned();
-        let entry = LibraryEntry { name: d.name.clone(), kind: AssetKind::TerrainAtlas, file, tag: d.tag.clone() };
+        if !d.variant_weights.is_empty() && d.variant_weights.iter().all(|&w| w == 0) {
+            return Err(bad("has variant_weights that are all 0"));
+        }
+        let variants = variants_sheet(Path::new(&file)).map_err(|e| bad(&e))?.map(|file| {
+            let vid = format!("{id}_variants");
+            let entry = LibraryEntry { name: format!("{} variants", d.name), kind: AssetKind::TerrainAtlas, file, ..LibraryEntry::default() };
+            out.insert(vid.clone(), entry);
+            vid
+        });
+        let entry = LibraryEntry {
+            name: d.name.clone(),
+            kind: AssetKind::TerrainAtlas,
+            file,
+            tag: d.tag.clone(),
+            variants,
+            variant_weights: d.variant_weights,
+            flip: d.flip,
+        };
         out.insert(id.clone(), entry);
         terrains.push(Terrain {
             id: index as u16,
@@ -158,9 +191,22 @@ fn load_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>
             blocks_light: d.blocks_light,
             blocks_move: d.blocks_move,
             tag: d.tag,
+            variant_weights: None,
         });
     }
     Ok(terrains)
+}
+
+/// `<stem>_variants.png` next to an atlas, if present; must be 96×96 (3×3 tiles of 32).
+fn variants_sheet(atlas: &Path) -> Result<Option<String>, String> {
+    let stem = atlas.file_stem().unwrap_or_default().to_string_lossy();
+    let path = atlas.with_file_name(format!("{stem}_variants.png"));
+    let Ok(bytes) = fs::read(&path) else { return Ok(None) };
+    match png_size(&bytes) {
+        Some((VARIANTS_PX, VARIANTS_PX)) => Ok(Some(path.to_string_lossy().into_owned())),
+        Some((w, h)) => Err(format!("variants sheet must be {VARIANTS_PX}×{VARIANTS_PX} px (3×3 tiles of 32), got {w}×{h}")),
+        None => Err("variants sheet is not a PNG".into()),
+    }
 }
 
 /// Width and height from a PNG's IHDR chunk.
@@ -197,13 +243,15 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let good = root.join("grass.png");
         let bad = root.join("big.png");
+
         fs::write(&good, png_header(128, 128)).unwrap();
         fs::write(&bad, png_header(256, 256)).unwrap();
 
         fs::create_dir_all(root.join("builtin/terrain")).unwrap();
         fs::write(root.join("builtin/terrain/grass.png"), png_header(128, 128)).unwrap();
+        fs::write(root.join("builtin/terrain/grass_variants.png"), png_header(96, 96)).unwrap();
         let manifest = r##"[
-            { "id": "grass", "name": "Grass", "file": "grass.png", "tag": "natural", "color": "#4f9a48" },
+            { "id": "grass", "name": "Grass", "file": "grass.png", "tag": "natural", "color": "#4f9a48", "variant_weights": [6, 1], "flip": true },
             { "id": "wall", "name": "Wall", "file": "wall.png", "tag": "house", "blocks_light": true, "blocks_move": true }
         ]"##;
         fs::write(root.join("builtin/terrain/terrains.json"), manifest).unwrap();
@@ -213,13 +261,19 @@ mod tests {
         let terrains = lib.default_terrains();
         assert_eq!((terrains[0].color, terrains[1].id, terrains[1].blocks_move), (0x4f9a48, 1, true));
         assert_eq!(terrains[1].tag, "house");
+        let grass = &lib.entries()["builtin:terrain/grass"];
+        assert_eq!((grass.variant_weights.as_slice(), grass.flip), ([6, 1].as_slice(), true));
+        assert_eq!(grass.variants.as_deref(), Some("builtin:terrain/grass_variants"));
+        assert_eq!(lib.read("builtin:terrain/grass_variants").unwrap(), png_header(96, 96));
+        assert!(lib.entries()["builtin:terrain/wall"].variants.is_none());
         let id = lib.import(&good, AssetKind::TerrainAtlas).unwrap();
         assert_eq!(lib.import(&good, AssetKind::TerrainAtlas).unwrap(), id);
         assert!(lib.import(&bad, AssetKind::TerrainAtlas).is_err());
+
         assert_eq!(lib.read(&id).unwrap(), png_header(128, 128));
 
         let reopened = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
         assert_eq!(reopened.entries()[&id].name, "grass");
-        assert_eq!(reopened.entries().len(), 3);
+        assert_eq!(reopened.entries().len(), 4, "grass, grass variants, wall, import");
     }
 }

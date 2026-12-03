@@ -55,12 +55,84 @@ export function tileParts(corners: number[]): [number, number][] {
   return parts;
 }
 
-/** Splits a 4×4 atlas into 16 textures indexed by mask. */
-export function sliceAtlas(atlas: Texture): Texture[] {
-  return Array.from({ length: 16 }, (_, mask) => {
-    const [x, y] = cellOrigin(mask);
-    return new Texture({ source: atlas.source, frame: new Rectangle(x, y, TILE_SIZE, TILE_SIZE) });
-  });
+/** A terrain's sprites. See design/tile-variety.md for variants. */
+export interface TerrainTextures {
+  /** 16 textures indexed by mask. */
+  tiles: Texture[];
+  /** Replace the full tile (mask 15), picked by position. Empty = always the atlas's own. */
+  variants: Texture[];
+  /** Running weight totals, one per variant. */
+  cumulative: number[];
+  /** Full tiles may be mirrored horizontally. */
+  flip: boolean;
+}
+
+export interface VariantOptions {
+  /** Weight of each variant, row by row. Missing = 1. */
+  weights?: number[];
+  flip?: boolean;
+}
+
+const frame = (source: Texture, x: number, y: number) =>
+  new Texture({ source: source.source, frame: new Rectangle(x, y, TILE_SIZE, TILE_SIZE) });
+
+/** Splits a 4×4 atlas into 16 textures indexed by mask, plus optional full-tile variants. */
+export function sliceAtlas(atlas: Texture, variants?: { sheet: Texture; cells: [number, number][] }, opts: VariantOptions = {}): TerrainTextures {
+  const tiles = Array.from({ length: 16 }, (_, mask) => frame(atlas, ...(cellOrigin(mask) as [number, number])));
+  const cells = variants?.cells ?? [];
+  const cumulative = cumulativeWeights(cells.length, opts.weights);
+  return { tiles, variants: cells.map(([x, y]) => frame(variants!.sheet, x, y)), cumulative, flip: !!opts.flip };
+}
+
+/** Running weight totals for `count` variants. Missing weights = 1. */
+export const cumulativeWeights = (count: number, weights?: number[] | null) => {
+  let total = 0;
+  return Array.from({ length: count }, (_, i) => (total += Math.max(0, Math.floor(weights?.[i] ?? 1))));
+};
+
+/** The same sprites with this map's variant chances; `null` keeps the library default. */
+export const withWeights = (t: TerrainTextures, weights: number[] | null): TerrainTextures =>
+  weights ? { ...t, cumulative: cumulativeWeights(t.variants.length, weights) } : t;
+
+/** Pixel origins of the non-empty 32×32 cells of a variants sheet, row by row. */
+export function findVariantCells(bitmap: ImageBitmap): [number, number][] {
+  const cols = Math.floor(bitmap.width / TILE_SIZE);
+  const rows = Math.floor(bitmap.height / TILE_SIZE);
+  const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+  ctx.drawImage(bitmap, 0, 0);
+  const { data } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+  const cells: [number, number][] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      let filled = false;
+      for (let y = 0; y < TILE_SIZE && !filled; y++) {
+        for (let x = 0; x < TILE_SIZE && !filled; x++) {
+          filled = data[((row * TILE_SIZE + y) * bitmap.width + col * TILE_SIZE + x) * 4 + 3] > 0;
+        }
+      }
+      if (filled) cells.push([col * TILE_SIZE, row * TILE_SIZE]);
+    }
+  }
+  return cells;
+}
+
+/** MurmurHash3 finalizer: scrambles all 32 bits. */
+const fmix = (h: number) => {
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+};
+
+/** Deterministic 32-bit hash of a tile position and the map seed. Mixing per input avoids diagonal repeats. */
+export const hash2 = (x: number, y: number, seed: number) => fmix(fmix(fmix(seed ^ 0x9e3779b9) ^ x) ^ y);
+
+/** Texture and mirroring for display tile (x, y) with corner mask `mask`. */
+export function pickTile(t: TerrainTextures, mask: number, x: number, y: number, seed: number) {
+  if (mask !== 15 || (!t.variants.length && !t.flip)) return { texture: t.tiles[mask], flip: false };
+  const h = hash2(x, y, seed);
+  const total = t.cumulative[t.cumulative.length - 1] ?? 0;
+  const i = total > 0 ? t.cumulative.findIndex((c) => h % total < c) : -1;
+  return { texture: i < 0 ? t.tiles[15] : t.variants[i], flip: t.flip && ((h >>> 24) & 1) === 1 };
 }
 
 /**

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Eraser, PaintBucket, Paintbrush, SquareDashed } from "lucide-react";
+import { Eraser, PaintBucket, Paintbrush, Pipette, SquareDashed } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import { TerrainSwatch } from "./TerrainSwatch";
+import { VariantWeights } from "./VariantWeights";
 import { LayersPanel } from "./layers/LayersPanel";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
@@ -12,19 +13,33 @@ import type { LayerId, Terrain, TerrainId } from "./map/types";
 import "./App.css";
 
 type Mode = "paint" | "erase";
-type Tool = Mode | "rect" | "fill";
+type DrawTool = Mode | "rect" | "fill";
+type Tool = DrawTool | "pick";
 const isShape = (t: Tool): t is "rect" | "fill" => t === "rect" || t === "fill";
+/** `prev` is the tool the picker returns to after a pick. */
+type Tools = { tool: Tool; mode: Mode; prev: DrawTool };
 
 /** Paint/Erase on a shape tool first switch its mode; once the mode matches, they switch to the plain tool. */
-const pick = (m: Mode) => (s: { tool: Tool; mode: Mode }) =>
-  isShape(s.tool) && s.mode !== m ? { ...s, mode: m } : { tool: m, mode: m };
+const pick = (m: Mode) => (s: Tools): Tools =>
+  isShape(s.tool) && s.mode !== m ? { ...s, mode: m } : { tool: m, mode: m, prev: m };
+const selectTool = (t: DrawTool) => (s: Tools): Tools => ({ ...s, tool: t, prev: t });
+/** Toggles the picker, remembering the tool to go back to. */
+const togglePicker = (s: Tools): Tools => (s.tool === "pick" ? { ...s, tool: s.prev } : { ...s, tool: "pick" });
+/** After choosing a terrain, paint with it: shape tools keep their shape, others become Paint. */
+const paintWith = (s: Tools): Tools => {
+  const t = s.tool === "pick" ? s.prev : s.tool;
+  return isShape(t) ? { tool: t, mode: "paint", prev: t } : { tool: "paint", mode: "paint", prev: "paint" };
+};
 
 function App() {
   const [mirror] = useState(() => new MapMirror());
   const [layers, setLayers] = useState<LayerMirror[]>([]);
   const [layerId, setLayerId] = useState<LayerId>(0);
   // `mode` is the last of Paint/Erase used; the rectangle and bucket tools paint or erase by it.
-  const [{ tool, mode }, setTools] = useState<{ tool: Tool; mode: Mode }>({ tool: "paint", mode: "paint" });
+  const [{ tool, mode }, setTools] = useState<Tools>({ tool: "paint", mode: "paint", prev: "paint" });
+  // Holding Alt picks without leaving the current tool.
+  const [altHeld, setAltHeld] = useState(false);
+  const picking = altHeld || tool === "pick";
   const [terrain, setTerrain] = useState<TerrainId>(0);
   const [showEdges, setShowEdges] = useState(false);
   const [panelsWidth, setPanelsWidth] = useState(300);
@@ -59,16 +74,32 @@ function App() {
       else if (e.ctrlKey && key === "y") run(api.redo());
       else if (!e.ctrlKey && key === "b") setTools(pick("paint"));
       else if (!e.ctrlKey && key === "e") setTools(pick("erase"));
-      else if (!e.ctrlKey && key === "r") setTools((s) => ({ ...s, tool: "rect" }));
-      else if (!e.ctrlKey && key === "g") setTools((s) => ({ ...s, tool: "fill" }));
+      else if (!e.ctrlKey && key === "r") setTools(selectTool("rect"));
+      else if (!e.ctrlKey && key === "g") setTools(selectTool("fill"));
+      else if (!e.ctrlKey && key === "i") setTools(togglePicker);
       else return;
       e.preventDefault();
     };
+    const onAlt = (e: KeyboardEvent) => {
+      if (e.key !== "Alt") return;
+      e.preventDefault();
+      setAltHeld(e.type === "keydown");
+    };
+    const onBlur = () => setAltHeld(false);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onAlt);
+    window.addEventListener("keyup", onAlt);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onAlt);
+      window.removeEventListener("keyup", onAlt);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
   const active = layers.find((l) => l.id === layerId);
+  const selectedTerrain = active?.terrains.find((t) => t.id === terrain);
 
   /** Asks for a 128×128 PNG, adds it to the shared library and assigns it to the terrain. */
   const importAtlas = async (t: Terrain) => {
@@ -94,10 +125,10 @@ function App() {
       </header>
 
       <aside className={`sidebar tools ${mode}`}>
-        <button className={tool === "paint" ? "on" : ""} onClick={() => setTools(pick("paint"))} title="Paint (B)">
+        <button className={tool === "paint" && !picking ? "on" : ""} onClick={() => setTools(pick("paint"))} title="Paint (B)">
           <Paintbrush size={24} />
         </button>
-        <button className={tool === "erase" ? "on" : ""} onClick={() => setTools(pick("erase"))} title="Erase (E)">
+        <button className={tool === "erase" && !picking ? "on" : ""} onClick={() => setTools(pick("erase"))} title="Erase (E)">
           <Eraser size={24} />
         </button>
         {(
@@ -108,14 +139,17 @@ function App() {
         ).map(([t, Icon, title]) => (
           <button
             key={t}
-            className={tool === t ? "on" : ""}
-            onClick={() => setTools((s) => ({ ...s, tool: t }))}
+            className={tool === t && !picking ? "on" : ""}
+            onClick={() => setTools(selectTool(t))}
             title={`${title}: ${mode === "paint" ? "paints" : "erases"}; Paint/Erase switch it`}
           >
             <Icon size={24} />
             <span className={`badge ${mode}`}>{mode === "paint" ? <Paintbrush size={11} /> : <Eraser size={11} />}</span>
           </button>
         ))}
+        <button className={`picker ${picking ? "on" : ""}`} onClick={() => setTools(togglePicker)} title="Pick terrain (I, or hold Alt)">
+          <Pipette size={24} />
+        </button>
       </aside>
 
       <MapCanvas
@@ -123,9 +157,14 @@ function App() {
         brush={{
           layer: layerId,
           terrain: mode === "paint" ? terrain : null,
-          shape: isShape(tool) ? tool : "free",
+          shape: picking ? "pick" : isShape(tool) ? tool : "free",
         }}
         showEdges={showEdges}
+        onPick={(layer, t) => {
+          setLayerId(layer);
+          setTerrain(t);
+          setTools(paintWith);
+        }}
       />
 
       <div
@@ -154,7 +193,7 @@ function App() {
                     selected={terrain === t.id && mode === "paint"}
                     onSelect={() => {
                       setTerrain(t.id);
-                      setTools((s) => (isShape(s.tool) ? { ...s, mode: "paint" } : { tool: "paint", mode: "paint" }));
+                      setTools(paintWith);
                     }}
                     onImport={() => importAtlas(t)}
                   />
@@ -162,6 +201,9 @@ function App() {
               </div>
             </div>
           ))}
+          {active && selectedTerrain && (
+            <VariantWeights key={selectedTerrain.atlas} mirror={mirror} layer={active.id} terrain={selectedTerrain} run={run} />
+          )}
         </section>
       </aside>
     </div>

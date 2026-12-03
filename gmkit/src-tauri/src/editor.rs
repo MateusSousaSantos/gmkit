@@ -113,6 +113,7 @@ mod tests {
         let mut loaded = Editor::new(crate::map::test_terrains());
         loaded.load(&dir).unwrap();
         assert_eq!(loaded.map.layer(1).unwrap().get(TileCoord(-40, 0)), Some(3));
+        assert_eq!(loaded.map.seed, ed.map.seed, "seed is saved so the map looks the same");
     }
 
     #[test]
@@ -127,11 +128,29 @@ mod tests {
     }
 
     #[test]
+    fn variant_weights_are_undoable_and_never_all_zero() {
+        let mut ed = Editor::new(crate::map::test_terrains());
+        let old = ed.map.layers[0].terrains[2].clone();
+        let with = |w: Vec<u32>| Terrain { variant_weights: Some(w), ..old.clone() };
+        assert!(ed.apply(Command::EditTerrain { layer: 1, old: old.clone(), new: with(vec![0, 0]) }).is_err());
+        ed.apply(Command::EditTerrain { layer: 1, old: old.clone(), new: with(vec![3, 0, 1]) }).unwrap();
+        assert_eq!(ed.map.layers[0].terrains[2].variant_weights, Some(vec![3, 0, 1]));
+        ed.undo();
+        assert_eq!(ed.map.layers[0].terrains[2].variant_weights, None);
+    }
+
+    #[test]
     fn edit_layer_and_lock() {
         use crate::command::LayerProps;
         let mut ed = Editor::new(crate::map::test_terrains());
-        let props = |name: &str, opacity| LayerProps { name: name.into(), opacity };
-        ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: props(" Floor ", 0.5) }).unwrap();
+        let props = |name: &str, opacity| LayerProps { name: name.into(), opacity, variation: 1.0 };
+        ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: LayerProps { variation: 2.0, ..props(" Floor ", 0.5) } })
+            .unwrap();
+        assert_eq!(ed.map.layers[0].variation, 1.0, "variation is clamped");
+        ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: LayerProps { variation: 0.25, ..props("Floor", 0.5) } })
+            .unwrap();
+        assert_eq!(ed.map.layers[0].variation, 0.25);
+        ed.undo();
         assert_eq!((ed.map.layers[0].name.as_str(), ed.map.layers[0].opacity), ("Floor", 0.5));
         ed.undo();
         assert_eq!((ed.map.layers[0].name.as_str(), ed.map.layers[0].opacity), ("Ground", 1.0));

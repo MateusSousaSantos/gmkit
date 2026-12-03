@@ -95,6 +95,7 @@ export function LayersPanel({ mirror, layers, selected, onSelect, run }: Props) 
                       name: `Layer ${layers.length + 1}`,
                       visible: true,
                       opacity: 1,
+                      variation: 1,
                       gm_only: false,
                       locked: false,
                       terrains: [],

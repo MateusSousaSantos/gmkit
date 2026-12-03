@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Command, Layer, LayerId, LayerView, MapData, TerrainId } from "./types";
+import type { Command, Layer, LayerId, LayerView, MapData, Terrain, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles"> {
@@ -11,7 +11,7 @@ export interface MirrorListener {
   cell?(layer: LayerId, x: number, y: number): void;
   /** Layers or terrains were added, removed, reordered or edited, or the map was replaced. */
   structure?(): void;
-  /** A layer's name, opacity, visibility or lock changed; tiles and terrains did not. */
+  /** A layer's name, opacity, variation, visibility or lock changed; tiles and terrains did not. */
   props?(layer: LayerId): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
   applied?(): void;
@@ -24,6 +24,7 @@ const toMirror = ({ tiles, ...meta }: Layer): LayerMirror => ({
 
 export class MapMirror {
   layers: LayerMirror[] = [];
+  seed = 0;
   private listeners = new Set<MirrorListener>();
 
   subscribe(l: MirrorListener) {
@@ -37,6 +38,7 @@ export class MapMirror {
 
   load(map: MapData) {
     this.layers = map.layers.map(toMirror);
+    this.seed = map.seed;
     this.notify("structure");
   }
 
@@ -67,9 +69,18 @@ export class MapMirror {
     this.setProps(layer, { visible, locked });
   }
 
-  /** Live opacity while a slider moves; an `EditLayer` command commits it. */
-  preview(layer: LayerId, opacity: number) {
-    this.setProps(layer, { opacity });
+  /** Live opacity or variation while a slider moves; an `EditLayer` command commits it. */
+  preview(layer: LayerId, props: Partial<Pick<LayerMirror, "opacity" | "variation">>) {
+    this.setProps(layer, props);
+  }
+
+  /** Live terrain edit while a slider moves; an `EditTerrain` command commits it. */
+  previewTerrain(layer: LayerId, terrain: Terrain) {
+    const terrains = this.layer(layer)?.terrains;
+    const i = terrains?.findIndex((t) => t.id === terrain.id) ?? -1;
+    if (!terrains || i < 0) return;
+    terrains[i] = terrain;
+    this.notify("structure");
   }
 
   private setProps(id: LayerId, props: Partial<LayerMirror>) {

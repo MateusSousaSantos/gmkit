@@ -9,21 +9,41 @@ export interface Brush {
   layer: LayerId;
   /** Terrain painted by the left button; `null` erases. Right button always erases. */
   terrain: TerrainId | null;
-  /** Freehand strokes, a dragged rectangle, or a flood fill bounded by the view. */
-  shape: "free" | "rect" | "fill";
+  /** Freehand strokes, a dragged rectangle, a flood fill bounded by the view, or the terrain picker. */
+  shape: "free" | "rect" | "fill" | "pick";
 }
 
 interface Props {
   mirror: MapMirror;
   brush: Brush;
   showEdges: boolean;
+  /** The picker (or Alt + click) hit a painted cell on `layer`. */
+  onPick(layer: LayerId, terrain: TerrainId): void;
 }
 
+/** Lucide's pipette, outlined so it shows on light and dark tiles; the hotspot is its tip. */
+const PICK_CURSOR = (() => {
+  const paths = [
+    "m12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12",
+    "m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z",
+    "m2 22 .414-.414",
+  ]
+    .map((d) => `<path d="${d}"/>`)
+    .join("");
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">` +
+    `<g stroke="#000" stroke-width="4">${paths}</g><g stroke="#fff" stroke-width="2">${paths}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 22, crosshair`;
+})();
+
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
-export function MapCanvas({ mirror, brush, showEdges }: Props) {
+export function MapCanvas({ mirror, brush, showEdges, onPick }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const brushRef = useRef(brush);
   brushRef.current = brush;
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+  const updateCursor = useRef<() => void>(null);
   const view = useRef<MapView>(null);
   const showEdgesRef = useRef(showEdges);
   showEdgesRef.current = showEdges;
@@ -48,13 +68,15 @@ export function MapCanvas({ mirror, brush, showEdges }: Props) {
         el.appendChild(app.canvas);
         const v = (view.current = new MapView(app, mirror));
         v.setShowEdges(showEdgesRef.current);
-        const detach = attachInput(app.canvas, v, mirror, () => brushRef.current);
+        const input = attachInput(app.canvas, v, mirror, () => brushRef.current, (l, t) => onPickRef.current(l, t));
+        updateCursor.current = input.updateCursor;
         // `resizeTo` only follows window resizes; this also catches layout changes (sidebars).
         const resize = new ResizeObserver(() => app.resize());
         resize.observe(el);
         cleanup = () => {
           resize.disconnect();
-          detach();
+          input.detach();
+          updateCursor.current = null;
           v.destroy();
           view.current = null;
           app.destroy(true, { children: true });
@@ -68,25 +90,43 @@ export function MapCanvas({ mirror, brush, showEdges }: Props) {
   }, [mirror]);
 
   useEffect(() => view.current?.setShowEdges(showEdges), [showEdges]);
+  useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer]);
 
   return <div ref={host} className="map-canvas" />;
 }
 
-function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror, getBrush: () => Brush) {
+function attachInput(
+  canvas: HTMLCanvasElement,
+  view: MapView,
+  mirror: MapMirror,
+  getBrush: () => Brush,
+  onPick: (layer: LayerId, terrain: TerrainId) => void,
+) {
   let spaceHeld = false;
   let panning = false;
   let stroke: {
     layer: LayerId;
     terrain: TerrainId | null;
-    shape: Brush["shape"];
+    shape: Exclude<Brush["shape"], "pick">;
     cells: Map<string, Cell>;
     start: [number, number];
     last: [number, number];
   } | null = null;
 
   const updateCursor = () => {
-    const locked = mirror.layer(getBrush().layer)?.locked;
-    canvas.style.cursor = spaceHeld ? "grab" : locked ? "not-allowed" : "";
+    const brush = getBrush();
+    const locked = mirror.layer(brush.layer)?.locked;
+    canvas.style.cursor = spaceHeld ? "grab" : brush.shape === "pick" ? PICK_CURSOR : locked ? "not-allowed" : "";
+  };
+
+  /** The active layer's terrain if the cell has one, else the topmost visible layer's. */
+  const pickAt = (x: number, y: number) => {
+    const active = mirror.layer(getBrush().layer);
+    const layers = [active, ...[...mirror.layers].reverse().filter((l) => l.visible)];
+    for (const l of layers) {
+      const t = l && mirror.get(l, x, y);
+      if (t != null) return onPick(l!.id, t);
+    }
   };
 
   // Optimistic: paint the mirror now, remember the first old value per cell for rollback.
@@ -119,9 +159,14 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
     }
     if (e.button !== 0 && e.button !== 2) return;
     const brush = getBrush();
+    const tile = view.screenToTile(e.offsetX, e.offsetY);
+    // Alt is checked on the event too, in case its keydown went elsewhere (another window).
+    if (brush.shape === "pick" || e.altKey) {
+      if (e.button === 0) pickAt(...tile);
+      return;
+    }
     const layer = mirror.layer(brush.layer);
     if (!layer || layer.locked) return;
-    const tile = view.screenToTile(e.offsetX, e.offsetY);
     const terrain = e.button === 2 ? null : brush.terrain;
     stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), start: tile, last: tile };
     if (brush.shape === "free") paint(...tile);
@@ -159,6 +204,8 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
   };
 
   const onKey = (e: KeyboardEvent) => {
+    // Alt alone would focus the window menu on Windows; here it holds the picker (see App).
+    if (e.key === "Alt") e.preventDefault();
     if (e.code === "Space" && !(e.target instanceof HTMLInputElement)) {
       spaceHeld = e.type === "keydown";
       updateCursor();
@@ -176,8 +223,11 @@ function attachInput(canvas: HTMLCanvasElement, view: MapView, mirror: MapMirror
     [window, "keyup", onKey as EventListener],
   ];
   for (const [t, name, fn] of listeners) t.addEventListener(name, fn, { passive: false });
-  return () => {
-    for (const [t, name, fn] of listeners) t.removeEventListener(name, fn);
+  return {
+    updateCursor,
+    detach: () => {
+      for (const [t, name, fn] of listeners) t.removeEventListener(name, fn);
+    },
   };
 }
 

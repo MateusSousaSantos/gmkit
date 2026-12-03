@@ -1,0 +1,120 @@
+# Tile Variety
+
+A large area of one terrain repeats the same 32×32 full tile (mask 15) in a visible grid. Four ways to break that up, ranked by value for effort.
+
+## Options
+
+| Option | What it does | Art needed | Cost | Verdict |
+|---|---|---|---|---|
+| **A. Noise tint pass** | World-space noise slightly darkens, lightens and warms/cools the layer in large soft patches. | None | One filter per terrain layer, ~1 extra GPU pass | **Do first.** Works on every terrain today. |
+| **B. Tile variants** | Each display tile with mask 15 picks one of several full-tile drawings by a hash of its position. | A 3×3 `_variants` sheet per terrain | Free at runtime (texture swap, still batched) | **Do second.** Biggest gain, but waits on art. |
+| C. Detail scatter | Small decals (tufts, pebbles, flowers) placed on interior cells by hash. | A few 32×32 decal sprites per terrain | One extra sprite per decorated cell | Later. Overlaps with manual props. |
+| D. Edge shadow / AO | Darkens floor along walls and higher terrains for depth. | None (generated) | One mask pass | Later, after [walls.md](walls.md) and lighting land. |
+
+Variants fix the repeated *shape*; noise fixes the flat *colour*. Together they cover most of the problem, so A + B is the recommendation.
+
+## A. Noise tint pass
+
+```mermaid
+flowchart LR
+  Chunks[Layer chunks] --> Layer[Layer container]
+  Layer --> F[Noise filter: color × tint at world px]
+  Cam[Camera matrix] --> F
+  Seed[Map seed] --> F
+  F --> Scene[Scene texture] --> Light["Lighting: scene × light (lighting.md)"]
+```
+
+| Decision | Why |
+|---|---|
+| A Pixi `Filter` on each layer container, not a per-sprite shader | Sprites keep batching per atlas. Cost is per layer, not per tile. |
+| Noise sampled at `floor(world px)` via the inverse camera matrix | Anchored to the map, so it doesn't swim when panning, and each art pixel gets one value, so pixel art stays sharp at any zoom. |
+| Two octaves of value noise: ~10-tile patches + ~3-tile detail | Large patches kill the grid look; the small octave stops patches looking like blobs. |
+| Output quantized to 4 steps with a 4×4 Bayer dither (arithmetic form, compiles as GLSL ES 1 and 3) | Smooth gradients look wrong on pixel art; dithered steps read as hand-painted shading. |
+| Tint = brightness ±10% plus a slight warm/cool hue shift | Pure darkening looks dirty; a hue shift looks like natural variation (sun-dried vs. lush grass). |
+| Strength is per layer (`Layer.variation: f32`, default 1), edited like opacity: live preview, one undoable `EditLayer` on release | Floors want it; a detail layer can turn it down. Same path as opacity, so no new command. |
+| Terrain layers only; tokens, props and UI are never tinted | Agreed with Mateus. Every tiled layer is a terrain layer. |
+| Filter is detached when strength is 0 | No extra render pass for layers that don't use it. |
+| `MapView.setVariationEnabled(on)` switches it off for all layers; no UI | A map-wide off switch (e.g. clean exports) can get a button later without touching the shader. |
+| Seed from coordinates + `Map.seed` (new field, `serde(default)` random) | GM view, second screen and browser players all compute the same pattern; nothing is sent per tile. |
+| Applied before lighting, inside the scene texture | It is albedo variation. Lights and fog multiply over it unchanged, so [lighting.md](lighting.md) needs no change. |
+| Works with `cacheAsTexture` at low zoom | The filter sits on the layer, above the cached chunks. |
+
+Per-terrain strength (water 0.3, stone 0.5) is not possible with one filter per layer. If needed later, move the tint into a custom batch shader that reads a per-sprite strength attribute.
+
+## B. Tile variants
+
+```mermaid
+flowchart LR
+  T[Display tile x,y] --> M{mask == 15?}
+  M -- no --> E[Edge sprite, as today]
+  M -- yes --> V{has _variants sheet?}
+  V -- no --> F[Atlas full tile]
+  V -- yes --> H["h = hash(x, y, seed)"] --> W[Pick 1 of 9 by weight] --> S[Variant sprite]
+```
+
+| Decision | Why |
+|---|---|
+| Variants only for mask 15 (full tile) | Interior tiles are what repeat. Edge tiles are already varied by their neighbours, and 16× more art is not worth it. |
+| Separate file `<atlas>_variants.png` next to the atlas, 96×96 = 3×3 full tiles (e.g. `grass.png` + `grass_variants.png`) | Mateus's convention. The 4×4 atlas format stays unchanged; adding variants is dropping in one file, no manifest edit. |
+| When a terrain has a variants sheet, every full tile is one of its 9 variants; the atlas's own full tile is not used | The sheet is the whole pool, so the artist decides how often the plain tile appears by drawing it into the sheet. |
+| Picked by a hash of display tile coords + map seed, never stored | No data, no undo, no sync. Repainting a cell gives back the same look. |
+| Empty variant cells are skipped | A sheet with fewer than 9 drawings still works. |
+| Wrong sheet size stops the app at startup, like other manifest errors | Developer-maintained art; failing loudly beats silently ignored variants. |
+| Optional manifest field `"variant_weights": [3, 3, 1, ...]` (one per variant, row by row) | Rare tiles (rocks, flowers) without redrawing. Default: all equal. |
+| Optional `"flip": true` lets full tiles mirror horizontally by hash | Doubles variety for free on symmetric art like grass or sand; off by default because it breaks directional art such as planks. |
+| Variants sheet, weights and flip live on the library entry, not on the map's `Terrain` | They describe the art, so changing them updates every map, like redrawing the PNG does. |
+| Built-in terrains only for now | User imports are a single PNG; importing a variants sheet can come later. |
+
+## C. Variant chances UI
+
+The GM sets how often each variant appears, per terrain, from the Tileset panel.
+
+```
+Tileset                      Grass variants        Reset
+[grass][sand][water]...      [img] [img] [img]
+                              ▬▬▬○  ▬▬○─  ○───
+Selected terrain has a        18%   12%    0%
+_variants sheet → panel       [img] [img] [img]  ...
+shows below the swatches
+```
+
+```mermaid
+flowchart LR
+  Slider[Weight slider moves] --> Prev[Mirror preview: re-pick visible full tiles]
+  Release[Release] --> Cmd["EditTerrain (variant_weights)"] --> Rust[Rust: validate, apply, undo stack, sync]
+  Rust --> Views[All views re-pick]
+```
+
+| Decision | Why |
+|---|---|
+| Weights stored per map on the layer's `Terrain` (`variant_weights: Option<Vec<u32>>`) | Different maps want different looks (a rocky pass vs. a meadow). Built-in `terrains.json` is bundled read-only, so a global edit would need a separate override file anyway. |
+| `None` = use the library default (`variant_weights` in the manifest, else all equal) | Old maps and untouched terrains follow the art; "Reset" just sets `None`. |
+| Edited with the existing `EditTerrain` command | Undo, save and second-screen/network sync come for free; no new command. |
+| Each weight is 0–10 on a slider, label shows the resulting % | Whole numbers are easy to reason about; % makes the effect obvious. 0 hides a variant on this map. |
+| All 0 is rejected (Rust) | Nothing to pick; the UI keeps at least one above 0. |
+| Live preview while dragging, one command on release | Same pattern as opacity and variation sliders. |
+| Panel appears only for the selected terrain, only if it has a variants sheet | No clutter for terrains without variants. |
+| Weights apply per layer's terrain | Terrains are per layer already; the same grass on two layers can differ. Rarely matters. |
+
+## Not doing
+
+- Smooth (undithered) Perlin noise: looks like a blur filter on pixel art.
+- Random variant stored per cell: bloats saves and makes undo/sync carry cosmetic data.
+- Rotating tiles: top-down art usually has a light direction, so rotation shows.
+
+## Changes
+
+| Area | Change |
+|---|---|
+| `map.rs` | `Map.seed: u32` (random for old maps), `Layer.variation: f32` (default 1) |
+| `command.rs` | `LayerProps` gains `variation` |
+| `library.rs` | Finds `<atlas>_variants.png` (96×96) and registers it as `builtin:terrain/<id>_variants`; `variants`, `variant_weights`, `flip` on `LibraryEntry` |
+| `canvas/variation.ts` (new) | `VariationFilter`: value noise, Bayer dither, camera uniform updated on pan/zoom |
+| `dualgrid.ts` | `TerrainTextures`, `findVariantCells`, `hash2`, `pickTile` |
+| `MapView.ts` | One filter per layer; sprites centre-anchored so variants can mirror |
+| Layers panel | "Variation" slider under opacity |
+| `map.rs`, `command.rs` (C) | `Terrain.variant_weights: Option<Vec<u32>>`; `EditTerrain` rejects all-zero weights |
+| `VariantWeights.tsx` (new, C) | Variants grid with sliders under the Tileset swatches |
+| `MapView.ts` (C) | Map weights override library weights; changing them re-picks visible chunks |
+
+Constraint: the filter must be the layer container's only filter, with no filtered ancestor, because its vertex shader reads the screen position from `uOutputFrame`.

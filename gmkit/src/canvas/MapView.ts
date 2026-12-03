@@ -3,7 +3,10 @@ import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
 import type { LayerId, Terrain } from "../map/types";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
-import { CORNERS, TILE_SIZE, placeholderAtlas, sliceAtlas, tileParts, tilesTouching } from "./dualgrid";
+import type { LibraryId } from "../map/types";
+import { CORNERS, TILE_SIZE, withWeights, findVariantCells, pickTile, placeholderAtlas, sliceAtlas, tileParts, tilesTouching } from "./dualgrid";
+import type { TerrainTextures } from "./dualgrid";
+import { VariationFilter } from "./variation";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -33,7 +36,8 @@ class ChunkView {
     for (const g of this.groups) for (const s of g.sprites) if (s) s.visible = false;
   }
 
-  setTile(i: number, parts: [number, number][], textures: Texture[][]) {
+  /** Display tile `i` of this chunk is world tile (x, y); the position seeds variant choice. */
+  setTile(i: number, parts: [number, number][], textures: TerrainTextures[], x: number, y: number, seed: number) {
     const top = parts.length ? parts[parts.length - 1][0] : -1;
     while (this.groups.length <= top) {
       const container = new Container();
@@ -48,11 +52,14 @@ class ChunkView {
         return;
       }
       if (!s) {
-        s = g.sprites[i] = new Sprite();
-        s.position.set((i % CHUNK_SIZE) * TILE_SIZE, Math.floor(i / CHUNK_SIZE) * TILE_SIZE);
+        // Centre anchor so a mirrored variant stays in place.
+        s = g.sprites[i] = new Sprite({ anchor: 0.5 });
+        s.position.set(((i % CHUNK_SIZE) + 0.5) * TILE_SIZE, (Math.floor(i / CHUNK_SIZE) + 0.5) * TILE_SIZE);
         g.container.addChild(s);
       }
-      s.texture = textures[priority][mask];
+      const { texture, flip } = pickTile(textures[priority], mask, x, y, seed);
+      s.texture = texture;
+      s.scale.x = flip ? -1 : 1;
       s.visible = true;
     });
   }
@@ -63,8 +70,10 @@ interface LayerView {
   chunks: Map<string, ChunkView>;
   /** Terrain id → priority (index in the layer's terrain stack). */
   priority: Map<number, number>;
-  /** Per priority, 16 textures indexed by mask. */
-  textures: Texture[][];
+  /** Per priority, the terrain's sprites. */
+  textures: TerrainTextures[];
+  /** Noise tint (design/tile-variety.md); attached only while it has an effect. */
+  variation: VariationFilter;
 }
 
 /** Visible chunk range, inclusive, already including the 1-chunk margin. */
@@ -84,8 +93,10 @@ export class MapView {
   private hover = new Graphics();
   private layers = new Map<LayerId, LayerView>();
   private pool: ChunkView[] = [];
-  /** 16 textures per library atlas id or `color:<rgb>` placeholder. */
-  private atlases = new Map<string, Texture[]>();
+  /** Sprites per library atlas id or `color:<rgb>` placeholder. */
+  private atlases = new Map<string, TerrainTextures>();
+  /** Code-only switch for the noise tint on every layer (no UI yet). */
+  private variationEnabled = true;
   private loading = new Set<string>();
   private range: Range = { x0: 0, y0: 0, x1: -1, y1: -1 };
   private dirty = true;
@@ -111,7 +122,7 @@ export class MapView {
       props: (id) => {
         const l = mirror.layer(id);
         const view = this.layers.get(id);
-        if (l && view) Object.assign(view.container, { visible: l.visible, alpha: l.opacity });
+        if (l && view) this.applyProps(l, view);
       },
       applied: () => (this.edgesDirty = true),
     });
@@ -122,7 +133,11 @@ export class MapView {
   destroy() {
     this.unsubscribe();
     this.app.ticker.remove(this.tick);
-    for (const textures of this.atlases.values()) textures[0].source.destroy();
+    for (const textures of this.atlases.values()) {
+      textures.tiles[0].source.destroy();
+      textures.variants[0]?.source.destroy();
+    }
+    for (const view of this.layers.values()) view.variation.destroy();
   }
 
   // Camera ------------------------------------------------------------------
@@ -171,6 +186,15 @@ export class MapView {
     return { x0, y0, x1, y1 };
   }
 
+  /** Turns the noise tint on or off for all layers. Not exposed in the UI yet. */
+  setVariationEnabled(on: boolean) {
+    this.variationEnabled = on;
+    for (const l of this.mirror.layers) {
+      const view = this.layers.get(l.id);
+      if (view) this.applyProps(l, view);
+    }
+  }
+
   /** Debug overlay of blocking edges computed by Rust (red = both, yellow = light only, blue = move only). */
   setShowEdges(on: boolean) {
     this.showEdges = on;
@@ -180,8 +204,8 @@ export class MapView {
 
   // Textures ------------------------------------------------------------------
 
-  /** 16 textures for a terrain: its library atlas once loaded, a color placeholder until then. */
-  private texturesFor(t: Terrain): Texture[] {
+  /** A terrain's sprites: its library atlas once loaded, a color placeholder until then. */
+  private texturesFor(t: Terrain): TerrainTextures {
     const placeholder = `color:${t.color}`;
     if (t.atlas) {
       const ready = this.atlases.get(t.atlas);
@@ -198,11 +222,25 @@ export class MapView {
 
   private async loadAtlas(id: string) {
     try {
-      const bitmap = await createImageBitmap(await libraryImage(id));
-      this.atlases.set(id, sliceAtlas(Texture.from(bitmap, true)));
+      const [bitmap, library] = await Promise.all([libraryImage(id).then(createImageBitmap), api.library()]);
+      const entry = library[id];
+      const variants = entry?.variants ? await this.loadVariants(entry.variants) : undefined;
+      const opts = { weights: entry?.variant_weights, flip: entry?.flip };
+      this.atlases.set(id, sliceAtlas(Texture.from(bitmap, true), variants, opts));
       this.syncLayers();
     } catch (err) {
       console.warn(`atlas ${id} unavailable, using its color:`, err); // e.g. built-in art not added yet
+    }
+  }
+
+  /** A `_variants` sheet; a missing or broken one just means no variants. */
+  private async loadVariants(id: LibraryId) {
+    try {
+      const bitmap = await createImageBitmap(await libraryImage(id));
+      return { sheet: Texture.from(bitmap, true), cells: findVariantCells(bitmap) };
+    } catch (err) {
+      console.warn(`variants ${id} unavailable:`, err);
+      return undefined;
     }
   }
 
@@ -214,25 +252,38 @@ export class MapView {
       if (ids.has(id)) continue;
       view.chunks.forEach((c) => this.release(c));
       view.container.destroy();
+      view.variation.destroy();
       this.layers.delete(id);
     }
     this.mirror.layers.forEach((l, i) => {
       let view = this.layers.get(l.id);
       if (!view) {
-        view = { container: new Container(), chunks: new Map(), priority: new Map(), textures: [] };
+        const variation = new VariationFilter(this.mirror.seed);
+        view = { container: new Container(), chunks: new Map(), priority: new Map(), textures: [], variation };
         this.layers.set(l.id, view);
       }
       // Rebuild chunks: terrains, atlases or contents may have changed.
       view.chunks.forEach((c) => this.release(c));
       view.chunks.clear();
       view.priority = new Map(l.terrains.map((t, p) => [t.id, p]));
-      view.textures = l.terrains.map((t) => this.texturesFor(t));
-      view.container.visible = l.visible;
-      view.container.alpha = l.opacity;
+      view.textures = l.terrains.map((t) => withWeights(this.texturesFor(t), t.variant_weights));
+      view.variation.seed = this.mirror.seed;
+      view.variation.setCamera(this.world);
+      this.applyProps(l, view);
       this.layerRoot.addChildAt(view.container, i);
     });
     this.dirty = true;
     this.edgesDirty = true;
+  }
+
+  /** Visibility, opacity and noise tint from the layer's props. */
+  private applyProps(l: LayerMirror, view: LayerView) {
+    view.container.visible = l.visible;
+    view.container.alpha = l.opacity;
+    view.variation.strength = l.variation;
+    // Skip the extra render pass when the tint would do nothing.
+    const on = this.variationEnabled && l.variation > 0;
+    view.container.filters = on ? [view.variation] : [];
   }
 
   /** Display tile (x, y) of a layer: corner priorities → sprites. */
@@ -241,7 +292,7 @@ export class MapView {
       const t = this.mirror.get(layer, x + dx, y + dy);
       return t === null ? -1 : (view.priority.get(t) ?? -1);
     });
-    chunk.setTile(splitTile(x, y).index, tileParts(corners), view.textures);
+    chunk.setTile(splitTile(x, y).index, tileParts(corners), view.textures, x, y, this.mirror.seed);
   }
 
   private onCell(layerId: LayerId, x: number, y: number) {
@@ -347,6 +398,7 @@ export class MapView {
       this.lastSize = size;
       this.cull();
       this.drawGrid();
+      for (const view of this.layers.values()) view.variation.setCamera(this.world);
       this.edgesDirty = true;
     }
     if (this.showEdges && this.edgesDirty && !this.edgesLoading) void this.drawEdges();

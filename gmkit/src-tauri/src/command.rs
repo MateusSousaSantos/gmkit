@@ -16,6 +16,7 @@ pub struct Cell {
 pub struct LayerProps {
     pub name: String,
     pub opacity: f32,
+    pub variation: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,6 +89,11 @@ impl Command {
                 Self::ReorderLayer { from, to }
             }
             Self::EditTerrain { layer, new, .. } => {
+                if let Some(w) = &new.variant_weights {
+                    if w.iter().all(|&w| w == 0) {
+                        return Err("at least one variant needs a chance above 0".into());
+                    }
+                }
                 let old = map.layer(layer).ok_or("unknown layer")?.terrain(new.id).ok_or("unknown terrain")?.clone();
                 if old == new {
                     return Ok(None);
@@ -96,11 +102,15 @@ impl Command {
             }
             Self::EditLayer { layer, new, .. } => {
                 let l = map.layer(layer).ok_or("unknown layer")?;
-                let new = LayerProps { name: new.name.trim().to_owned(), opacity: new.opacity.clamp(0.0, 1.0) };
+                let new = LayerProps {
+                    name: new.name.trim().to_owned(),
+                    opacity: new.opacity.clamp(0.0, 1.0),
+                    variation: new.variation.clamp(0.0, 1.0),
+                };
                 if new.name.is_empty() {
                     return Err("layer name is empty".into());
                 }
-                let old = LayerProps { name: l.name.clone(), opacity: l.opacity };
+                let old = LayerProps { name: l.name.clone(), opacity: l.opacity, variation: l.variation };
                 if old == new {
                     return Ok(None);
                 }
@@ -136,6 +146,7 @@ impl Command {
                 let layer = map.layer_mut(*layer).expect("prepared command");
                 layer.name = new.name.clone();
                 layer.opacity = new.opacity;
+                layer.variation = new.variation;
             }
         }
     }

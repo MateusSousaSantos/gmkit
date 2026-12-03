@@ -50,5 +50,6 @@ flowchart LR
 | [layers-ui.md](layers-ui.md) | Layers panel: cards, drag reorder, opacity, lock, rename |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
 | [lighting.md](lighting.md) | Light pass, shadows, fog of war |
+| [tile-variety.md](tile-variety.md) | Breaking up repeated tiles: noise tint, tile variants |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |
 | [networking.md](networking.md) | Second screen window, local server, join flow |

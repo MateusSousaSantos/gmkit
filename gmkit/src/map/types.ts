@@ -18,6 +18,8 @@ export interface Terrain {
   blocks_move: boolean;
   /** Grouping for pickers, e.g. "natural", "city", "house". */
   tag: string;
+  /** This map's chance of each `_variants` tile, row by row; null = library default. */
+  variant_weights: number[] | null;
 }
 
 export interface Layer {
@@ -25,6 +27,8 @@ export interface Layer {
   name: string;
   visible: boolean;
   opacity: number;
+  /** Noise tint strength, 0–1 (design/tile-variety.md). */
+  variation: number;
   gm_only: boolean;
   /** No painting, removing or reordering (editor guard). */
   locked: boolean;
@@ -36,6 +40,8 @@ export interface Layer {
 export interface MapData {
   name: string;
   layers: Layer[];
+  /** Seeds cosmetic randomness (noise tint, tile variants). */
+  seed: number;
 }
 
 export interface Cell {
@@ -48,6 +54,7 @@ export interface Cell {
 export interface LayerProps {
   name: string;
   opacity: number;
+  variation: number;
 }
 
 /** Saved but not undoable layer state (design/layers-ui.md). */
@@ -64,6 +71,20 @@ export type Command =
   | { type: "ReorderLayer"; from: number; to: number }
   | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain }
   | { type: "EditLayer"; layer: LayerId; old: LayerProps; new: LayerProps };
+
+/** Mirrors `LibraryEntry` in library.rs. */
+export interface LibraryEntry {
+  name: string;
+  kind: "TerrainAtlas" | "Prop";
+  file: string;
+  tag: string;
+  /** Terrain atlases: library id of the `<atlas>_variants` sheet (3×3 alternate full tiles). */
+  variants?: LibraryId;
+  /** Terrain atlases: weight of each variant, row by row. Missing = all equal. */
+  variant_weights?: number[];
+  /** Terrain atlases: full tiles may be mirrored horizontally. */
+  flip?: boolean;
+}
 
 /** Segment between grid vertices that blocks light and/or movement. */
 export interface Edge {
