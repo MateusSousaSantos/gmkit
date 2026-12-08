@@ -1,0 +1,137 @@
+// Edge wall sprites: each grid vertex picks 1 of 16 sprites from the walls on
+// its 4 edges, or the single piece when it only holds a corner. See design/walls.md.
+
+import { Rectangle, Texture } from "pixi.js";
+import { TILE_SIZE } from "./dualgrid";
+import type { EdgeCoord, EdgeWall } from "../map/types";
+
+const COLS = 4;
+/** Vertex mask of each atlas cell (N=1 E=2 S=4 W=8); the cells join into one picture. 0 is the single piece. */
+// prettier-ignore
+const SHEET = [
+  4, 6, 14, 12,
+  5, 7, 15, 13,
+  1, 3, 11, 9,
+  0, 2, 10, 8,
+];
+const CELL_OF_MASK = SHEET.reduce<number[]>((cells, mask, cell) => ((cells[mask] = cell), cells), []);
+const maskOrigin = (mask: number): [number, number] => {
+  const cell = CELL_OF_MASK[mask];
+  return [(cell % COLS) * TILE_SIZE, Math.floor(cell / COLS) * TILE_SIZE];
+};
+
+/** A wall type's 16 vertex textures, indexed by mask. */
+export type WallTextures = Texture[];
+
+/** Splits a 128×128 wall atlas. */
+export const sliceWallAtlas = (atlas: Texture): WallTextures =>
+  Array.from({ length: 16 }, (_, mask) => new Texture({ source: atlas.source, frame: new Rectangle(...maskOrigin(mask), TILE_SIZE, TILE_SIZE) }));
+
+/** The 4 edges meeting at vertex (x, y), in mask bit order N E S W. */
+export const vertexEdges = (x: number, y: number): EdgeCoord[] => [
+  { cell: [x, y - 1], side: "Left" },
+  { cell: [x, y], side: "Top" },
+  { cell: [x, y], side: "Left" },
+  { cell: [x - 1, y], side: "Top" },
+];
+
+/** The two vertices an edge joins; a corner is its own vertex, twice. */
+export const edgeVertices = ({ cell: [x, y], side }: EdgeCoord): [number, number][] =>
+  side === "Top" ? [[x, y], [x + 1, y]] : side === "Left" ? [[x, y], [x, y + 1]] : [[x, y], [x, y]];
+
+/**
+ * Sprites for a vertex from the walls on its edges (N E S W) and its corner
+ * piece: one [priority, mask] per wall type, bottom to top. A corner piece of a
+ * type with no edges here draws the single sprite (mask 0).
+ */
+export function vertexParts(walls: (EdgeWall | null)[], corner: EdgeWall | null, priority: Map<number, number>): [number, number][] {
+  const masks = new Map<number, number>();
+  walls.forEach((w, bit) => {
+    const p = w ? priority.get(w.ty) : undefined;
+    if (p !== undefined) masks.set(p, (masks.get(p) ?? 0) | (1 << bit));
+  });
+  const p = corner ? priority.get(corner.ty) : undefined;
+  if (p !== undefined && !masks.has(p)) masks.set(p, 0);
+  return [...masks].sort((a, b) => a[0] - b[0]);
+}
+
+/** Placeholder wall atlas in a flat color: 8 px thick arms, a square single piece. */
+export function placeholderWallAtlas(color: number): Texture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = COLS * TILE_SIZE;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
+  const c = TILE_SIZE / 2;
+  const h = 4; // half thickness
+  for (let mask = 0; mask < 16; mask++) {
+    const [x, y] = maskOrigin(mask);
+    ctx.fillRect(x + c - h, y + c - h, 2 * h, 2 * h);
+    if (mask & 1) ctx.fillRect(x + c - h, y, 2 * h, c);
+    if (mask & 2) ctx.fillRect(x + c, y + c - h, c, 2 * h);
+    if (mask & 4) ctx.fillRect(x + c - h, y + c, 2 * h, c);
+    if (mask & 8) ctx.fillRect(x, y + c - h, c, 2 * h);
+  }
+  return Texture.from(canvas, true);
+}
+
+// Editing geometry. Vertices are integer grid points; positions are in tile units.
+
+/** The edge joining two neighbouring vertices. */
+export function edgeBetween([ax, ay]: [number, number], [bx, by]: [number, number]): EdgeCoord {
+  return ay === by ? { cell: [Math.min(ax, bx), ay], side: "Top" } : { cell: [ax, Math.min(ay, by)], side: "Left" };
+}
+
+export const edgeKey = ({ cell: [x, y], side }: EdgeCoord) => `${x},${y},${side}`;
+
+/** Edges along grid lines from vertex `a` to `b`, stepping on the axis with the larger distance left. */
+export function vertexPath(a: [number, number], b: [number, number]): EdgeCoord[] {
+  const edges: EdgeCoord[] = [];
+  let [x, y] = a;
+  while (x !== b[0] || y !== b[1]) {
+    const from: [number, number] = [x, y];
+    if (Math.abs(b[0] - x) >= Math.abs(b[1] - y)) x += Math.sign(b[0] - x);
+    else y += Math.sign(b[1] - y);
+    edges.push(edgeBetween(from, [x, y]));
+  }
+  return edges;
+}
+
+/** Edges of the rectangle with corners at vertices `a` and `b` (a line if they share a row or column). */
+export function rectOutline(a: [number, number], b: [number, number]): EdgeCoord[] {
+  const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
+  const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+  const edges = new Map<string, EdgeCoord>();
+  for (const [p, q] of [
+    [[x0, y0], [x1, y0]],
+    [[x0, y1], [x1, y1]],
+    [[x0, y0], [x0, y1]],
+    [[x1, y0], [x1, y1]],
+  ] as [number, number][][])
+    for (const e of vertexPath(p as [number, number], q as [number, number])) edges.set(edgeKey(e), e);
+  return [...edges.values()];
+}
+
+/** The edge closest to a position. */
+export function nearestEdge(px: number, py: number): EdgeCoord {
+  const x = Math.floor(px);
+  const y = Math.floor(py);
+  const fx = px - x;
+  const fy = py - y;
+  const d = Math.min(fy, 1 - fy, fx, 1 - fx);
+  if (d === fy) return { cell: [x, y], side: "Top" };
+  if (d === 1 - fy) return { cell: [x, y + 1], side: "Top" };
+  if (d === fx) return { cell: [x, y], side: "Left" };
+  return { cell: [x + 1, y], side: "Left" };
+}
+
+/** Every wall piece touching cell (x, y): its 4 edges and 4 corners. Erasing a cell removes these. */
+export const cellPieces = (x: number, y: number): EdgeCoord[] => [
+  { cell: [x, y], side: "Top" },
+  { cell: [x, y + 1], side: "Top" },
+  { cell: [x, y], side: "Left" },
+  { cell: [x + 1, y], side: "Left" },
+  { cell: [x, y], side: "Corner" },
+  { cell: [x + 1, y], side: "Corner" },
+  { cell: [x, y + 1], side: "Corner" },
+  { cell: [x + 1, y + 1], side: "Corner" },
+];

@@ -386,3 +386,19 @@ button.on {
   position: absolute;
   inset: 0;
 }
+
+/* Walls (design/walls.md): the atlas's cross piece, or a cross in the wall color. */
+.wall-swatch {
+  background-size: 400% 400%;
+  background-position: 66.667% 33.333%;
+  background-color: #2a2d33;
+}
+
+.wall-swatch:not([style*="background-image"]) {
+  background-image:
+    linear-gradient(var(--wall-color), var(--wall-color)),
+    linear-gradient(var(--wall-color), var(--wall-color));
+  background-size: 25% 100%, 100% 25%;
+  background-position: center;
+  background-repeat: no-repeat;
+}

@@ -4,12 +4,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Eraser, PaintBucket, Paintbrush, Pipette, SquareDashed } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import { TerrainSwatch } from "./TerrainSwatch";
+import { WallSwatch } from "./WallSwatch";
 import { VariantWeights } from "./VariantWeights";
 import { LayersPanel } from "./layers/LayersPanel";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
 import type { LayerMirror } from "./map/mirror";
-import type { LayerId, Terrain, TerrainId } from "./map/types";
+import type { LayerId, Terrain, TerrainId, WallTypeId } from "./map/types";
 import "./App.css";
 
 type Mode = "paint" | "erase";
@@ -41,6 +42,13 @@ function App() {
   const [altHeld, setAltHeld] = useState(false);
   const picking = altHeld || tool === "pick";
   const [terrain, setTerrain] = useState<TerrainId>(0);
+  // What the draw tools act on: cells, or edge walls (design/walls.md).
+  const [target, setTarget] = useState<"tiles" | "walls">("tiles");
+  const [wallType, setWallType] = useState<WallTypeId>(0);
+  const drawWalls = () => {
+    setTarget("walls");
+    setTools(paintWith);
+  };
   const [showEdges, setShowEdges] = useState(false);
   const [panelsWidth, setPanelsWidth] = useState(300);
   const [status, setStatus] = useState("");
@@ -77,6 +85,7 @@ function App() {
       else if (!e.ctrlKey && key === "r") setTools(selectTool("rect"));
       else if (!e.ctrlKey && key === "g") setTools(selectTool("fill"));
       else if (!e.ctrlKey && key === "i") setTools(togglePicker);
+      else if (!e.ctrlKey && key === "w") drawWalls();
       else return;
       e.preventDefault();
     };
@@ -140,6 +149,7 @@ function App() {
           <button
             key={t}
             className={tool === t && !picking ? "on" : ""}
+            disabled={t === "fill" && target === "walls" && mode === "paint"}
             onClick={() => setTools(selectTool(t))}
             title={`${title}: ${mode === "paint" ? "paints" : "erases"}; Paint/Erase switch it`}
           >
@@ -158,12 +168,20 @@ function App() {
           layer: layerId,
           terrain: mode === "paint" ? terrain : null,
           shape: picking ? "pick" : isShape(tool) ? tool : "free",
+          target,
+          wall: mode === "paint" ? { ty: wallType } : null,
         }}
         showEdges={showEdges}
         onPick={(layer, t) => {
           setLayerId(layer);
           setTerrain(t);
+          setTarget("tiles");
           setTools(paintWith);
+        }}
+        onPickWall={(layer, w) => {
+          setLayerId(layer);
+          setWallType(w.ty);
+          drawWalls();
         }}
       />
 
@@ -190,9 +208,10 @@ function App() {
                   <TerrainSwatch
                     key={t.id}
                     terrain={t}
-                    selected={terrain === t.id && mode === "paint"}
+                    selected={terrain === t.id && mode === "paint" && target === "tiles"}
                     onSelect={() => {
                       setTerrain(t.id);
+                      setTarget("tiles");
                       setTools(paintWith);
                     }}
                     onImport={() => importAtlas(t)}
@@ -204,6 +223,28 @@ function App() {
           {active && selectedTerrain && (
             <VariantWeights key={selectedTerrain.atlas} mirror={mirror} layer={active.id} terrain={selectedTerrain} run={run} />
           )}
+        </section>
+
+        <section className="walls">
+          <h2>Walls</h2>
+          {Object.entries(Object.groupBy(active?.wall_types ?? [], (w) => w.tag || "other")).map(([tag, walls]) => (
+            <div key={tag}>
+              <span className="tag">{tag}</span>
+              <div className="swatches">
+                {walls!.map((w) => (
+                  <WallSwatch
+                    key={w.id}
+                    wall={w}
+                    selected={target === "walls" && wallType === w.id && mode === "paint"}
+                    onSelect={() => {
+                      setWallType(w.id);
+                      drawWalls();
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
         </section>
       </aside>
     </div>

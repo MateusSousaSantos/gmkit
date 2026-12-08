@@ -1,12 +1,14 @@
 import { Application, Container, Graphics, Sprite, Texture, TextureSource } from "pixi.js";
 import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
-import type { LayerId, Terrain } from "../map/types";
+import type { EdgeCoord, LayerId, Terrain, WallType } from "../map/types";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
 import type { LibraryId } from "../map/types";
 import { CORNERS, TILE_SIZE, withWeights, findVariantCells, pickTile, placeholderAtlas, sliceAtlas, tileParts, tilesTouching } from "./dualgrid";
 import type { TerrainTextures } from "./dualgrid";
 import { VariationFilter } from "./variation";
+import { edgeVertices, placeholderWallAtlas, sliceWallAtlas, vertexEdges, vertexParts } from "./walls";
+import type { WallTextures } from "./walls";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -65,8 +67,58 @@ class ChunkView {
   }
 }
 
+/**
+ * Edge wall sprites of one layer: one per vertex and wall type, in one
+ * sub-container per wall type priority. Walls are sparse, so sprites are kept
+ * per vertex instead of per chunk.
+ */
+class WallLayer {
+  readonly container = new Container();
+  private groups: Container[] = [];
+  /** "x,y" → sprite per priority. */
+  private vertices = new Map<string, (Sprite | undefined)[]>();
+
+  clear() {
+    for (const g of this.groups) g.destroy({ children: true });
+    this.groups = [];
+    this.vertices.clear();
+  }
+
+  private group(priority: number) {
+    while (this.groups.length <= priority) this.groups.push(this.container.addChild(new Container()));
+    return this.groups[priority];
+  }
+
+  setVertex(x: number, y: number, parts: [number, number][], textures: WallTextures[]) {
+    const key = `${x},${y}`;
+    const sprites = this.vertices.get(key) ?? [];
+    sprites.forEach((s) => s && (s.visible = false));
+    for (const [p, mask] of parts) {
+      let s = sprites[p];
+      if (!s) {
+        s = sprites[p] = this.group(p).addChild(new Sprite({ anchor: 0.5 }));
+        s.position.set(x * TILE_SIZE, y * TILE_SIZE);
+      }
+      s.texture = textures[p][mask];
+      s.visible = true;
+    }
+    if (parts.length) this.vertices.set(key, sprites);
+    else if (sprites.length) {
+      sprites.forEach((s) => s?.destroy());
+      this.vertices.delete(key);
+    }
+  }
+}
+
 interface LayerView {
   container: Container;
+  /** Terrain chunks; the noise tint applies here only. */
+  tiles: Container;
+  walls: WallLayer;
+  /** Wall type id → priority (index in the layer's wall types). */
+  wallPriority: Map<number, number>;
+  /** Per priority, the wall type's sprites. */
+  wallTextures: WallTextures[];
   chunks: Map<string, ChunkView>;
   /** Terrain id → priority (index in the layer's terrain stack). */
   priority: Map<number, number>;
@@ -95,6 +147,8 @@ export class MapView {
   private pool: ChunkView[] = [];
   /** Sprites per library atlas id or `color:<rgb>` placeholder. */
   private atlases = new Map<string, TerrainTextures>();
+  /** Wall sprites per library atlas id or `color:<rgb>` placeholder. */
+  private wallAtlases = new Map<string, WallTextures>();
   /** Code-only switch for the noise tint on every layer (no UI yet). */
   private variationEnabled = true;
   private loading = new Set<string>();
@@ -118,6 +172,7 @@ export class MapView {
 
     this.unsubscribe = mirror.subscribe({
       cell: (layer, x, y) => this.onCell(layer, x, y),
+      edge: (layer, edge) => this.onEdge(layer, edge),
       structure: () => this.syncLayers(),
       props: (id) => {
         const l = mirror.layer(id);
@@ -137,6 +192,7 @@ export class MapView {
       textures.tiles[0].source.destroy();
       textures.variants[0]?.source.destroy();
     }
+    for (const textures of this.wallAtlases.values()) textures[0].source.destroy();
     for (const view of this.layers.values()) view.variation.destroy();
   }
 
@@ -148,6 +204,12 @@ export class MapView {
       Math.floor((sx - this.world.x) / s / TILE_SIZE),
       Math.floor((sy - this.world.y) / s / TILE_SIZE),
     ];
+  }
+
+  /** Screen point → world position in tile units (fractional). */
+  screenToWorld(sx: number, sy: number): [number, number] {
+    const s = this.world.scale.x;
+    return [(sx - this.world.x) / s / TILE_SIZE, (sy - this.world.y) / s / TILE_SIZE];
   }
 
   panBy(dx: number, dy: number) {
@@ -176,6 +238,18 @@ export class MapView {
       .clear()
       .rect(x0 * TILE_SIZE, y0 * TILE_SIZE, (x1 - x0) * TILE_SIZE, (y1 - y0) * TILE_SIZE)
       .stroke({ color: 0xffffff, alpha: 0.8, pixelLine: true });
+  }
+
+  /** Highlights grid edges and corners (the wall tool's target or rectangle). */
+  setHoverEdges(edges: EdgeCoord[]) {
+    this.hover.visible = edges.length > 0;
+    const g = this.hover.clear();
+    for (const e of edges) {
+      const [[ax, ay], [bx, by]] = edgeVertices(e);
+      if (e.side === "Corner") g.rect(ax * TILE_SIZE - 4, ay * TILE_SIZE - 4, 8, 8);
+      else g.moveTo(ax * TILE_SIZE, ay * TILE_SIZE).lineTo(bx * TILE_SIZE, by * TILE_SIZE);
+    }
+    g.stroke({ color: 0xffffff, alpha: 0.8, width: 3 });
   }
 
   /** Data cells on screen, inclusive. */
@@ -244,6 +318,32 @@ export class MapView {
     }
   }
 
+  /** A wall type's sprites: its library atlas once loaded, a color placeholder until then. */
+  private wallTexturesFor(w: WallType): WallTextures {
+    if (w.atlas) {
+      const ready = this.wallAtlases.get(w.atlas);
+      if (ready) return ready;
+      if (!this.loading.has(w.atlas)) {
+        this.loading.add(w.atlas);
+        void this.loadWallAtlas(w.atlas);
+      }
+    }
+    const placeholder = `color:${w.color}`;
+    let textures = this.wallAtlases.get(placeholder);
+    if (!textures) this.wallAtlases.set(placeholder, (textures = sliceWallAtlas(placeholderWallAtlas(w.color))));
+    return textures;
+  }
+
+  private async loadWallAtlas(id: string) {
+    try {
+      const bitmap = await createImageBitmap(await libraryImage(id));
+      this.wallAtlases.set(id, sliceWallAtlas(Texture.from(bitmap, true)));
+      this.syncLayers();
+    } catch (err) {
+      console.warn(`wall atlas ${id} unavailable, using its color:`, err);
+    }
+  }
+
   // Layers & chunks -----------------------------------------------------------
 
   private syncLayers() {
@@ -259,7 +359,11 @@ export class MapView {
       let view = this.layers.get(l.id);
       if (!view) {
         const variation = new VariationFilter(this.mirror.seed);
-        view = { container: new Container(), chunks: new Map(), priority: new Map(), textures: [], variation };
+        const tiles = new Container();
+        const walls = new WallLayer();
+        const container = new Container();
+        container.addChild(tiles, walls.container);
+        view = { container, tiles, walls, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
         this.layers.set(l.id, view);
       }
       // Rebuild chunks: terrains, atlases or contents may have changed.
@@ -267,6 +371,9 @@ export class MapView {
       view.chunks.clear();
       view.priority = new Map(l.terrains.map((t, p) => [t.id, p]));
       view.textures = l.terrains.map((t) => withWeights(this.texturesFor(t), t.variant_weights));
+      view.wallPriority = new Map(l.wall_types.map((w, p) => [w.id, p]));
+      view.wallTextures = l.wall_types.map((w) => this.wallTexturesFor(w));
+      this.drawWalls(l, view);
       view.variation.seed = this.mirror.seed;
       view.variation.setCamera(this.world);
       this.applyProps(l, view);
@@ -283,7 +390,7 @@ export class MapView {
     view.variation.strength = l.variation;
     // Skip the extra render pass when the tint would do nothing.
     const on = this.variationEnabled && l.variation > 0;
-    view.container.filters = on ? [view.variation] : [];
+    view.tiles.filters = on ? [view.variation] : [];
   }
 
   /** Display tile (x, y) of a layer: corner priorities → sprites. */
@@ -305,6 +412,39 @@ export class MapView {
       if (chunk) this.drawTile(layer, view, chunk, tx, ty);
       else if (this.inRange(cx, cy)) this.dirty = true; // a new chunk appeared on screen
     }
+    this.edgesDirty = true;
+  }
+
+  /** Redraws every edge wall of a layer. */
+  private drawWalls(layer: LayerMirror, view: LayerView) {
+    view.walls.clear();
+    const vertices = new Map<string, [number, number]>();
+    for (const [key, chunk] of layer.wallChunks) {
+      const [cx, cy] = parseKey(key);
+      chunk.forEach((w, i) => {
+        if (!w) return;
+        const cell = i % (CHUNK_SIZE * CHUNK_SIZE);
+        const edge: EdgeCoord = {
+          cell: [cx * CHUNK_SIZE + (cell % CHUNK_SIZE), cy * CHUNK_SIZE + Math.floor(cell / CHUNK_SIZE)],
+          side: (["Top", "Left", "Corner"] as const)[Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE))],
+        };
+        for (const v of edgeVertices(edge)) vertices.set(`${v[0]},${v[1]}`, v);
+      });
+    }
+    for (const [x, y] of vertices.values()) this.drawVertex(layer, view, x, y);
+  }
+
+  private drawVertex(layer: LayerMirror, view: LayerView, x: number, y: number) {
+    const walls = vertexEdges(x, y).map((e) => this.mirror.getWall(layer, e));
+    const corner = this.mirror.getWall(layer, { cell: [x, y], side: "Corner" });
+    view.walls.setVertex(x, y, vertexParts(walls, corner, view.wallPriority), view.wallTextures);
+  }
+
+  private onEdge(layerId: LayerId, edge: EdgeCoord) {
+    const layer = this.mirror.layer(layerId);
+    const view = this.layers.get(layerId);
+    if (!layer || !view) return;
+    for (const [x, y] of edgeVertices(edge)) this.drawVertex(layer, view, x, y);
     this.edgesDirty = true;
   }
 
@@ -352,7 +492,7 @@ export class MapView {
         for (let i = 0; i < CHUNK_SIZE * CHUNK_SIZE; i++) {
           this.drawTile(layer, view, chunk, cx * CHUNK_SIZE + (i % CHUNK_SIZE), cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE));
         }
-        view.container.addChild(chunk.container);
+        view.tiles.addChild(chunk.container);
         view.chunks.set(key, chunk);
       }
     }

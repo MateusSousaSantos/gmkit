@@ -1,7 +1,7 @@
 //! Owns the map and its undo/redo history.
 
 use crate::command::Command;
-use crate::map::{Map, Terrain};
+use crate::map::{Map, Terrain, WallType};
 use std::{fs, path::Path};
 
 const MAP_FILE: &str = "map.ron";
@@ -10,21 +10,37 @@ pub struct Editor {
     pub map: Map,
     /// Terrain stack for new layers, from the built-in manifest (design/library.md).
     defaults: Vec<Terrain>,
+    /// Wall types for new layers, from the built-in wall manifest.
+    wall_defaults: Vec<WallType>,
     undo: Vec<Command>,
     redo: Vec<Command>,
 }
 
 impl Editor {
     pub fn new(defaults: Vec<Terrain>) -> Self {
-        Self { map: Map::new(defaults.clone()), defaults, undo: Vec::new(), redo: Vec::new() }
+        Self { map: Map::new(defaults.clone()), defaults, wall_defaults: Vec::new(), undo: Vec::new(), redo: Vec::new() }
+    }
+
+    /// Sets the wall types for new layers and gives them to the starting map.
+    pub fn with_walls(mut self, walls: Vec<WallType>) -> Self {
+        for layer in &mut self.map.layers {
+            if layer.wall_types.is_empty() {
+                layer.wall_types = walls.clone();
+            }
+        }
+        self.wall_defaults = walls;
+        self
     }
 
     /// Applies a command and returns what views should apply (`None` if it was a no-op).
     pub fn apply(&mut self, mut cmd: Command) -> Result<Option<Command>, String> {
-        if let Command::AddLayer { layer, .. } = &mut cmd
-            && layer.terrains.is_empty()
-        {
-            layer.terrains = self.defaults.clone();
+        if let Command::AddLayer { layer, .. } = &mut cmd {
+            if layer.terrains.is_empty() {
+                layer.terrains = self.defaults.clone();
+            }
+            if layer.wall_types.is_empty() {
+                layer.wall_types = self.wall_defaults.clone();
+            }
         }
         let Some(cmd) = cmd.prepare(&mut self.map)? else { return Ok(None) };
         cmd.apply(&mut self.map);
@@ -59,7 +75,7 @@ impl Editor {
     }
 
     /// Replaces the map with `<dir>/map.ron` and clears history. Terrains added to
-    /// the manifest since the map was saved are appended to each layer's stack.
+    /// the manifest since the map was saved are appended to each layer's stack; same for wall types.
     pub fn load(&mut self, dir: &Path) -> Result<(), String> {
         let text = fs::read_to_string(dir.join(MAP_FILE)).map_err(|e| e.to_string())?;
         let mut map: Map = ron::from_str(&text).map_err(|e| e.to_string())?;
@@ -71,8 +87,21 @@ impl Editor {
                 let id = layer.terrains.iter().map(|have| have.id + 1).max().unwrap_or(0);
                 layer.terrains.push(Terrain { id, ..t.clone() });
             }
+            for w in &self.wall_defaults {
+                if w.atlas.is_none() || layer.wall_types.iter().any(|have| have.atlas == w.atlas) {
+                    continue;
+                }
+                let id = layer.wall_types.iter().map(|have| have.id + 1).max().unwrap_or(0);
+                layer.wall_types.push(WallType { id, ..w.clone() });
+            }
         }
-        *self = Self { map, defaults: std::mem::take(&mut self.defaults), undo: Vec::new(), redo: Vec::new() };
+        *self = Self {
+            map,
+            defaults: std::mem::take(&mut self.defaults),
+            wall_defaults: std::mem::take(&mut self.wall_defaults),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
         Ok(())
     }
 }
@@ -164,5 +193,114 @@ mod tests {
         let meta = ed.map.layers[0].clone();
         assert!(ed.apply(Command::RemoveLayer { index: 0, layer: meta }).is_err(), "locked layer can't be removed");
         ed.apply(Command::ReorderLayer { from: 1, to: 0 }).expect("others can move past it");
+    }
+
+    #[test]
+    fn edge_walls_undo_and_save() {
+        use crate::command::EdgeChange;
+        use crate::map::{EdgeCoord, EdgeWall};
+        let mut ed = Editor::new(crate::map::test_terrains());
+        ed.map.layers[0].wall_types = crate::map::test_wall_types();
+        let (stone, wood) = (EdgeWall { ty: 0 }, EdgeWall { ty: 1 });
+        let set = |edge, new| EdgeChange { edge, old: None, new };
+        let a = EdgeCoord::top(-3, 2);
+        let b = EdgeCoord::left(-3, 2);
+        let c = EdgeCoord::corner(-8, 2);
+        let applied = ed
+            .apply(Command::PaintEdges { layer: 1, edges: vec![set(a, Some(stone)), set(b, Some(stone)), set(b, Some(wood)), set(c, Some(stone))] })
+            .unwrap();
+        let Some(Command::PaintEdges { edges, .. }) = applied else { panic!("expected PaintEdges") };
+        assert_eq!(edges.len(), 3, "repeated edges in one stroke are merged");
+        let at = |ed: &Editor, e| ed.map.layers[0].wall(e);
+        assert_eq!((at(&ed, a), at(&ed, b), at(&ed, c)), (Some(stone), Some(wood), Some(stone)));
+
+        let dir = std::env::temp_dir().join("gmkit-test-walls");
+        ed.save(&dir).unwrap();
+        let mut loaded = Editor::new(crate::map::test_terrains());
+        loaded.load(&dir).unwrap();
+        assert_eq!((at(&loaded, a), at(&loaded, b), at(&loaded, c)), (Some(stone), Some(wood), Some(stone)));
+        let json = serde_json::to_string(&loaded.map).unwrap();
+        assert!(serde_json::from_str::<Map>(&json).is_ok(), "views get walls as JSON too");
+
+        ed.undo();
+        assert_eq!((at(&ed, a), at(&ed, b), at(&ed, c)), (None, None, None));
+        assert!(ed.map.layers[0].walls.is_empty());
+        assert!(ed.apply(Command::PaintEdges { layer: 1, edges: vec![set(a, None)] }).unwrap().is_none(), "no-op");
+        let bad = EdgeWall { ty: 9 };
+        assert!(ed.apply(Command::PaintEdges { layer: 1, edges: vec![set(a, Some(bad))] }).is_err(), "unknown wall type");
+    }
+
+    #[test]
+    fn walls_saved_with_doors_and_no_corners_still_load() {
+        use crate::map::{CHUNK_SIZE, EdgeCoord, EdgeWall};
+        let cells = (CHUNK_SIZE * CHUNK_SIZE) as usize;
+        // The earlier format: 2 entries per cell, each with a kind.
+        let mut old = vec!["None".to_string(); 2 * cells];
+        old[0] = "Some((ty: 1, kind: Door(open: false)))".into();
+        old[cells] = "Some((ty: 0, kind: Wall))".into();
+        let mut ed = Editor::new(crate::map::test_terrains());
+        ed.map.layers[0].wall_types = crate::map::test_wall_types();
+        let text = ron::ser::to_string(&ed.map).unwrap().replace("walls:[]", &format!("walls:[((0,0),[{}])]", old.join(",")));
+        let map: Map = ron::from_str(&text).unwrap();
+        let layer = &map.layers[0];
+        assert_eq!(layer.wall(EdgeCoord::top(0, 0)), Some(EdgeWall { ty: 1 }), "a door loads as a wall");
+        assert_eq!(layer.wall(EdgeCoord::left(0, 0)), Some(EdgeWall { ty: 0 }));
+        assert_eq!(layer.wall(EdgeCoord::corner(0, 0)), None);
+    }
+
+    #[test]
+    fn maps_saved_before_walls_still_load() {
+        let mut ed = Editor::new(crate::map::test_terrains());
+        ed.apply(paint(0, 1)).unwrap();
+        let text = ron::ser::to_string(&ed.map).unwrap();
+        let old = text.replace(",wall_types:[],walls:[]", "");
+        assert_ne!(old, text, "test must strip the new fields");
+        let map: Map = ron::from_str(&old).unwrap();
+        assert!(map.layers[0].walls.is_empty() && map.layers[0].wall_types.is_empty());
+    }
+
+    #[test]
+    fn wall_types_reach_new_layers_and_old_maps() {
+        let dir = std::env::temp_dir().join("gmkit-test-map-walls-manifest");
+        let walls = crate::map::test_wall_types();
+        let named = |w: &WallType, atlas: &str| WallType { atlas: Some(atlas.into()), ..w.clone() };
+        let stone = named(&walls[0], "builtin:wall/stone");
+        let wood = named(&walls[1], "builtin:wall/wood");
+        Editor::new(crate::map::test_terrains()).save(&dir).unwrap(); // saved before walls existed
+        let mut ed = Editor::new(crate::map::test_terrains()).with_walls(vec![stone.clone(), wood.clone()]);
+        assert_eq!(ed.map.layers[0].wall_types.len(), 2, "the starting map gets them");
+        ed.load(&dir).unwrap();
+        let atlases: Vec<_> = ed.map.layers[0].wall_types.iter().map(|w| (w.id, w.atlas.clone().unwrap())).collect();
+        assert_eq!(atlases, [(0, "builtin:wall/stone".into()), (1, "builtin:wall/wood".into())]);
+        ed.apply(Command::AddLayer { index: 1, layer: crate::map::Layer::new(0, "Walls", Vec::new()) }).unwrap();
+        assert_eq!(ed.map.layers[1].wall_types, vec![stone, wood], "new layers get them");
+    }
+
+    #[test]
+    fn batch_erases_tiles_and_walls_in_one_step() {
+        use crate::command::EdgeChange;
+        use crate::map::{EdgeCoord, EdgeWall};
+        let mut ed = Editor::new(crate::map::test_terrains());
+        ed.map.layers[0].wall_types = crate::map::test_wall_types();
+        let edge = EdgeCoord::top(0, 0);
+        let wall = Some(EdgeWall { ty: 0 });
+        ed.apply(paint(0, 1)).unwrap();
+        ed.apply(Command::PaintEdges { layer: 1, edges: vec![EdgeChange { edge, old: None, new: wall }] }).unwrap();
+        let erase = |new_cell: Option<u16>| Command::Batch {
+            commands: vec![
+                Command::PaintCells { layer: 1, cells: vec![Cell { pos: TileCoord(0, 0), old: None, new: new_cell }] },
+                Command::PaintEdges { layer: 1, edges: vec![EdgeChange { edge, old: None, new: None }] },
+            ],
+        };
+        let state = |ed: &Editor| (ed.map.layers[0].get(TileCoord(0, 0)), ed.map.layers[0].wall(edge));
+        let before = state(&ed);
+        assert!(matches!(ed.apply(erase(None)).unwrap(), Some(Command::Batch { .. })));
+        assert_eq!(state(&ed), (None, None));
+        ed.undo();
+        assert_eq!(state(&ed), before, "one undo restores both");
+        assert!(ed.apply(erase(Some(99))).is_err(), "a bad part rejects the whole batch");
+        assert_eq!(state(&ed), before, "and leaves the map untouched");
+        ed.redo();
+        assert_eq!(state(&ed), (None, None), "the failed batch left redo history alone");
     }
 }

@@ -3,6 +3,7 @@
 export const CHUNK_SIZE = 32;
 
 export type TerrainId = number;
+export type WallTypeId = number;
 export type LayerId = number;
 export type LibraryId = string;
 export type TileCoord = [number, number];
@@ -22,6 +23,25 @@ export interface Terrain {
   variant_weights: number[] | null;
 }
 
+/** Where a wall piece sits: the top or left edge of `cell`, or its top-left corner (design/walls.md). */
+export interface EdgeCoord {
+  cell: TileCoord;
+  side: "Top" | "Left" | "Corner";
+}
+
+export interface EdgeWall {
+  ty: WallTypeId;
+}
+
+export interface WallType {
+  id: WallTypeId;
+  name: string;
+  atlas: LibraryId | null;
+  /** 0xRRGGBB, used when there is no atlas. */
+  color: number;
+  tag: string;
+}
+
 export interface Layer {
   id: LayerId;
   name: string;
@@ -35,6 +55,10 @@ export interface Layer {
   /** Draw priority, index 0 = bottom. */
   terrains: Terrain[];
   tiles: [ChunkCoord, (TerrainId | null)[]][];
+  /** Draw priority, index 0 = bottom. */
+  wall_types?: WallType[];
+  /** Per chunk: top edges of its cells (row-major), then left edges, then corners. */
+  walls?: [ChunkCoord, (EdgeWall | null)[]][];
 }
 
 export interface MapData {
@@ -48,6 +72,12 @@ export interface Cell {
   pos: TileCoord;
   old: TerrainId | null;
   new: TerrainId | null;
+}
+
+export interface EdgeChange {
+  edge: EdgeCoord;
+  old: EdgeWall | null;
+  new: EdgeWall | null;
 }
 
 /** Undoable layer properties; visibility and lock are `LayerView`. */
@@ -66,11 +96,14 @@ export interface LayerView {
 
 export type Command =
   | { type: "PaintCells"; layer: LayerId; cells: Cell[] }
+  | { type: "PaintEdges"; layer: LayerId; edges: EdgeChange[] }
   | { type: "AddLayer"; index: number; layer: Layer }
   | { type: "RemoveLayer"; index: number; layer: Layer }
   | { type: "ReorderLayer"; from: number; to: number }
   | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain }
-  | { type: "EditLayer"; layer: LayerId; old: LayerProps; new: LayerProps };
+  | { type: "EditLayer"; layer: LayerId; old: LayerProps; new: LayerProps }
+  /** Several commands as one undo step (e.g. erasing tiles and walls together). */
+  | { type: "Batch"; commands: Command[] };
 
 /** Mirrors `LibraryEntry` in library.rs. */
 export interface LibraryEntry {

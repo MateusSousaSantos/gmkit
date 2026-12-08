@@ -5,13 +5,14 @@ Every change to the map is a `Command`. It is the only way state changes.
 ```rust
 enum Command {
   PaintCells  { layer, cells: Vec<(TileCoord, Option<TerrainId>, Option<TerrainId>)> }, // (pos, old, new)
+  PaintEdges  { layer, edges: Vec<EdgeChange> },  // walls and singles, see walls.md
   AddProp     { layer, prop },
   RemoveProp  { layer, prop },
   MoveProp    { layer, id, from: Transform, to: Transform },
   ReorderLayer{ from, to },
   AddLight / EditLight / RemoveLight,
   MoveToken   { id, from, to },
-  Batch(Vec<Command>),
+  Batch       { commands: Vec<Command> },   // built: erase sends PaintCells + PaintEdges as one
 }
 fn apply(&self, map: &mut Map); fn revert(&self, map: &mut Map);
 ```

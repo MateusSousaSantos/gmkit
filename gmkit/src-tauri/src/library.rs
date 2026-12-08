@@ -2,10 +2,10 @@
 //!
 //! Two sources: built-in images shipped with the app (`src-tauri/library/`,
 //! read-only) and images the user imports into the app data folder (id =
-//! content hash). Built-in terrains are listed in `terrain/terrains.json`;
-//! built-in props are every PNG in `props/`.
+//! content hash). Built-in terrains are listed in `terrain/terrains.json`,
+//! built-in wall types in `wall/walls.json`; built-in props are every PNG in `props/`.
 
-use crate::map::{LibraryId, Terrain};
+use crate::map::{LibraryId, Terrain, WallType};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -13,6 +13,9 @@ use std::{fs, path::Path, path::PathBuf};
 
 const INDEX_FILE: &str = "library.ron";
 const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
+const WALL_MANIFEST: &str = "wall/walls.json";
+/// A wall atlas is 4×4 sprites of 32, one per vertex mask (design/walls.md).
+const WALL_ATLAS_PX: (u32, u32) = (128, 128);
 /// A terrain atlas is a 4×4 sheet of 32×32 sprites.
 const ATLAS_PX: u32 = 128;
 /// `<atlas>_variants.png`: a 3×3 sheet of alternate full tiles (design/tile-variety.md).
@@ -22,6 +25,7 @@ const VARIANTS_PX: u32 = 96;
 pub enum AssetKind {
     #[default]
     TerrainAtlas,
+    WallAtlas,
     Prop,
 }
 
@@ -66,6 +70,21 @@ struct TerrainDef {
     flip: bool,
 }
 
+/// One entry of `wall/walls.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WallDef {
+    /// Stable slug; the library id is `builtin:wall/<id>`.
+    id: String,
+    name: String,
+    /// PNG next to the manifest.
+    file: String,
+    #[serde(default)]
+    tag: String,
+    /// `#rrggbb`, shown while the atlas is missing.
+    color: Option<String>,
+}
+
 pub struct Library {
     dir: PathBuf,
     entries: BTreeMap<LibraryId, LibraryEntry>,
@@ -73,6 +92,8 @@ pub struct Library {
     builtin: BTreeMap<LibraryId, LibraryEntry>,
     /// Manifest terrains in order (bottom to top): the stack for new layers.
     terrains: Vec<Terrain>,
+    /// Manifest wall types in order (bottom to top): the wall types for new layers.
+    walls: Vec<WallType>,
 }
 
 impl Library {
@@ -85,6 +106,7 @@ impl Library {
         };
         let mut builtin = BTreeMap::new();
         let terrains = load_manifest(builtin_dir, &mut builtin)?;
+        let walls = load_wall_manifest(builtin_dir, &mut builtin)?;
         if let Ok(files) = fs::read_dir(builtin_dir.join("props")) {
             for path in files.flatten().map(|f| f.path()) {
                 if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("png")) {
@@ -96,11 +118,15 @@ impl Library {
                 builtin.insert(format!("builtin:props/{name}"), entry);
             }
         }
-        Ok(Self { dir, entries, builtin, terrains })
+        Ok(Self { dir, entries, builtin, terrains, walls })
     }
 
     pub fn default_terrains(&self) -> Vec<Terrain> {
         self.terrains.clone()
+    }
+
+    pub fn default_walls(&self) -> Vec<WallType> {
+        self.walls.clone()
     }
 
     pub fn entries(&self) -> BTreeMap<LibraryId, LibraryEntry> {
@@ -113,6 +139,10 @@ impl Library {
         let (w, h) = png_size(&bytes).ok_or("not a PNG file")?;
         if kind == AssetKind::TerrainAtlas && (w, h) != (ATLAS_PX, ATLAS_PX) {
             return Err(format!("terrain atlas must be {ATLAS_PX}×{ATLAS_PX} px (4×4 tiles of 32), got {w}×{h}"));
+        }
+        if kind == AssetKind::WallAtlas && (w, h) != WALL_ATLAS_PX {
+            let (aw, ah) = WALL_ATLAS_PX;
+            return Err(format!("wall atlas must be {aw}×{ah} px (4×4 tiles of 32), got {w}×{h}"));
         }
         let id = format!("{:x}", Sha256::digest(&bytes));
         if self.entries.contains_key(&id) {
@@ -152,17 +182,8 @@ fn load_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>
     let mut terrains = Vec::with_capacity(defs.len());
     for (index, d) in defs.into_iter().enumerate() {
         let bad = |why: &str| format!("{}: terrain \"{}\" {why}", path.display(), d.id);
-        if d.id.is_empty() || !d.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-            return Err(bad("id must be lowercase letters, digits and dashes"));
-        }
-        let id = format!("builtin:terrain/{}", d.id);
-        if out.contains_key(&id) {
-            return Err(bad("is listed twice"));
-        }
-        let color = match &d.color {
-            Some(hex) => u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| bad("has a bad color"))?,
-            None => 0x808080,
-        };
+        let id = builtin_id("terrain", &d.id, out).map_err(&bad)?;
+        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
         let file = path.parent().unwrap().join(&d.file).to_string_lossy().into_owned();
         if !d.variant_weights.is_empty() && d.variant_weights.iter().all(|&w| w == 0) {
             return Err(bad("has variant_weights that are all 0"));
@@ -195,6 +216,45 @@ fn load_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>
         });
     }
     Ok(terrains)
+}
+
+/// Reads the wall manifest into library entries and the default wall types.
+/// A missing manifest means no built-in wall types.
+fn load_wall_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<Vec<WallType>, String> {
+    let path = builtin_dir.join(WALL_MANIFEST);
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(Vec::new()) };
+    let defs: Vec<WallDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut walls = Vec::with_capacity(defs.len());
+    for (index, d) in defs.into_iter().enumerate() {
+        let bad = |why: &str| format!("{}: wall \"{}\" {why}", path.display(), d.id);
+        let id = builtin_id("wall", &d.id, out).map_err(&bad)?;
+        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
+        let file = path.parent().unwrap().join(&d.file).to_string_lossy().into_owned();
+        let entry = LibraryEntry { name: d.name.clone(), kind: AssetKind::WallAtlas, file, tag: d.tag.clone(), ..LibraryEntry::default() };
+        out.insert(id.clone(), entry);
+        walls.push(WallType { id: index as u16, name: d.name, atlas: Some(id), color, tag: d.tag });
+    }
+    Ok(walls)
+}
+
+/// `builtin:<kind>/<slug>`, checking the slug and that it is not taken.
+fn builtin_id(kind: &str, slug: &str, out: &BTreeMap<LibraryId, LibraryEntry>) -> Result<LibraryId, &'static str> {
+    if slug.is_empty() || !slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+        return Err("id must be lowercase letters, digits, dashes and underscores");
+    }
+    let id = format!("builtin:{kind}/{slug}");
+    if out.contains_key(&id) {
+        return Err("is listed twice");
+    }
+    Ok(id)
+}
+
+/// `#rrggbb` → 0xRRGGBB; missing = gray.
+fn parse_color(hex: Option<&str>) -> Result<u32, &'static str> {
+    match hex {
+        Some(hex) => u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "has a bad color"),
+        None => Ok(0x808080),
+    }
 }
 
 /// `<stem>_variants.png` next to an atlas, if present; must be 96×96 (3×3 tiles of 32).
@@ -234,6 +294,7 @@ mod tests {
     fn shipped_manifest_is_valid() {
         let lib = Library::open(std::env::temp_dir().join("gmkit-test-lib-shipped"), Path::new("library")).unwrap();
         assert!(!lib.default_terrains().is_empty());
+        assert!(!lib.default_walls().is_empty());
     }
 
     #[test]
@@ -255,6 +316,9 @@ mod tests {
             { "id": "wall", "name": "Wall", "file": "wall.png", "tag": "house", "blocks_light": true, "blocks_move": true }
         ]"##;
         fs::write(root.join("builtin/terrain/terrains.json"), manifest).unwrap();
+        fs::create_dir_all(root.join("builtin/wall")).unwrap();
+        let walls = r##"[{ "id": "stone", "name": "Stone", "file": "stone.png", "color": "#555555" }]"##;
+        fs::write(root.join("builtin/wall/walls.json"), walls).unwrap();
 
         let mut lib = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
         assert_eq!(lib.read("builtin:terrain/grass").unwrap(), png_header(128, 128));
@@ -274,6 +338,13 @@ mod tests {
 
         let reopened = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
         assert_eq!(reopened.entries()[&id].name, "grass");
-        assert_eq!(reopened.entries().len(), 4, "grass, grass variants, wall, import");
+        assert_eq!(reopened.entries().len(), 5, "grass, grass variants, wall terrain, stone wall, import");
+        let stone = &reopened.default_walls()[0];
+        assert_eq!((stone.atlas.as_deref(), stone.color), (Some("builtin:wall/stone"), 0x555555));
+
+        let tall = root.join("tall.png");
+        fs::write(&tall, png_header(128, 160)).unwrap();
+        assert!(lib.import(&good, AssetKind::WallAtlas).is_ok());
+        assert!(lib.import(&tall, AssetKind::WallAtlas).is_err(), "128×160 is not a wall atlas");
     }
 }

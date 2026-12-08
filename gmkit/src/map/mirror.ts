@@ -1,14 +1,27 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Command, Layer, LayerId, LayerView, MapData, Terrain, TerrainId } from "./types";
+import type { Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, MapData, Terrain, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
-export interface LayerMirror extends Omit<Layer, "tiles"> {
+export interface LayerMirror extends Omit<Layer, "tiles" | "walls"> {
   chunks: Map<string, (TerrainId | null)[]>;
+  wall_types: NonNullable<Layer["wall_types"]>;
+  /** Per chunk: top edges of its cells, then left edges, then corners (design/walls.md). */
+  wallChunks: Map<string, (EdgeWall | null)[]>;
 }
+
+const CELLS = CHUNK_SIZE * CHUNK_SIZE;
+
+/** Chunk key and index of an edge in its `wallChunks` entry. */
+const splitEdge = ({ cell: [x, y], side }: EdgeCoord) => {
+  const { key, index } = splitTile(x, y);
+  return { key, index: index + (side === "Top" ? 0 : side === "Left" ? CELLS : 2 * CELLS) };
+};
 
 export interface MirrorListener {
   /** A single data cell changed. */
   cell?(layer: LayerId, x: number, y: number): void;
+  /** A single edge wall or corner piece changed. */
+  edge?(layer: LayerId, edge: EdgeCoord): void;
   /** Layers or terrains were added, removed, reordered or edited, or the map was replaced. */
   structure?(): void;
   /** A layer's name, opacity, variation, visibility or lock changed; tiles and terrains did not. */
@@ -17,9 +30,11 @@ export interface MirrorListener {
   applied?(): void;
 }
 
-const toMirror = ({ tiles, ...meta }: Layer): LayerMirror => ({
+const toMirror = ({ tiles, walls, wall_types, ...meta }: Layer): LayerMirror => ({
   ...meta,
   chunks: new Map(tiles.map(([[cx, cy], t]) => [chunkKey(cx, cy), t])),
+  wall_types: wall_types ?? [],
+  wallChunks: new Map((walls ?? []).map(([[cx, cy], w]) => [chunkKey(cx, cy), w])),
 });
 
 export class MapMirror {
@@ -64,6 +79,27 @@ export class MapMirror {
     this.listeners.forEach((s) => s.cell?.(layer, x, y));
   }
 
+  getWall(layer: LayerId | LayerMirror, edge: EdgeCoord): EdgeWall | null {
+    const l = typeof layer === "number" ? this.layer(layer) : layer;
+    const { key, index } = splitEdge(edge);
+    return l?.wallChunks.get(key)?.[index] ?? null;
+  }
+
+  setWall(layer: LayerId, edge: EdgeCoord, wall: EdgeWall | null) {
+    const l = this.layer(layer);
+    if (!l) return;
+    const { key, index } = splitEdge(edge);
+    let chunk = l.wallChunks.get(key);
+    if (!chunk) {
+      if (wall === null) return;
+      chunk = new Array(3 * CELLS).fill(null);
+      l.wallChunks.set(key, chunk);
+    }
+    chunk[index] = wall;
+    if (wall === null && chunk.every((w) => w === null)) l.wallChunks.delete(key);
+    this.listeners.forEach((s) => s.edge?.(layer, edge));
+  }
+
   /** Saved, not undoable state from Rust's `map:layer-view` (design/layers-ui.md). */
   setView({ layer, visible, locked }: LayerView) {
     this.setProps(layer, { visible, locked });
@@ -91,9 +127,20 @@ export class MapMirror {
   }
 
   apply(cmd: Command) {
+    if (this.applyOne(cmd)) this.notify("structure");
+    this.notify("applied");
+  }
+
+  /** Applies without notifying; true if layers or terrains changed. */
+  private applyOne(cmd: Command): boolean {
     switch (cmd.type) {
+      case "Batch":
+        return cmd.commands.map((c) => this.applyOne(c)).some(Boolean);
       case "PaintCells":
         for (const c of cmd.cells) this.set(cmd.layer, c.pos[0], c.pos[1], c.new);
+        break;
+      case "PaintEdges":
+        for (const e of cmd.edges) this.setWall(cmd.layer, e.edge, e.new);
         break;
       case "AddLayer":
         this.layers.splice(cmd.index, 0, toMirror(cmd.layer));
@@ -114,8 +161,7 @@ export class MapMirror {
         this.setProps(cmd.layer, cmd.new);
         break;
     }
-    if (cmd.type !== "PaintCells" && cmd.type !== "EditLayer") this.notify("structure");
-    this.notify("applied");
+    return cmd.type !== "PaintCells" && cmd.type !== "PaintEdges" && cmd.type !== "EditLayer";
   }
 
   private notify(event: "structure" | "applied") {
@@ -124,4 +170,4 @@ export class MapMirror {
 }
 
 /** Layer metadata without tiles, for commands where Rust fills in the contents. */
-export const layerMeta = ({ chunks: _, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [] });
+export const layerMeta = ({ chunks: _, wallChunks: __, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [] });

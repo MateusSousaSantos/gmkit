@@ -1,65 +1,124 @@
 # Walls
 
-Everything is top-down, so a wall is a shape on the ground plane: no wall faces, no y-sorting. There are two kinds, and both turn into the same thing: **blocking edges** that lighting, fog, and movement read.
+Everything is top-down, so a wall is a shape on the ground plane: no wall faces, no y-sorting. There are two kinds, and both become the same thing: **blocking edges** that lighting, fog, and movement read.
 
 | Kind | Example | Stored as |
 |---|---|---|
-| Thick wall | Stone wall, cliff, pillar mass | A terrain with blocking flags, painted like any terrain |
-| Thin wall | Wooden partition, door, window | An edge segment between grid vertices |
+| Thick wall | Cliff, rock mass, solid stone | A terrain with blocking flags, painted like any terrain |
+| Edge wall | House walls, partitions, pillars | A wall on a grid edge or a single on a grid corner, drawn with autotiled sprites |
 
 ## Thick walls: blocking terrains
 
+Unchanged: `Terrain.blocks_light` / `blocks_move`. The outline is the cell edges between a blocking and a non-blocking cell (`edges.rs`).
+
+## Edge walls
+
+A wall sits on the edge between two cells. Edges are axis-aligned and one tile long; there are no diagonals. A **single** is a wall piece alone on a corner (a pillar or post).
+
+```
+ vertex ●───edge───●        each vertex picks its sprite from the
+        │          │        4 edges that touch it: N=1 E=2 S=4 W=8
+       edge  cell edge
+        │          │        a single on a vertex with no edges = mask 0
+        ●───edge───●
+```
+
+### Model
+
 ```rust
-struct Terrain { id, name, atlas: Option<LibraryId>, color: u32, blocks_light: bool, blocks_move: bool, tag }
+type WallTypeId = u16;                                   // unique within its layer
+enum Side        { Top, Left, Corner }                   // Corner = the cell's top-left vertex
+struct EdgeCoord { cell: TileCoord, side: Side }
+struct EdgeWall  { ty: WallTypeId }
+struct WallChunk([Option<EdgeWall>; 3 * 32 * 32])        // tops, then lefts, then corners
+struct WallType  { id: WallTypeId, name, atlas: Option<LibraryId>, color: u32, tag }
+struct Layer     { ..., walls: HashMap<ChunkCoord, WallChunk>, wall_types: Vec<WallType> }
 ```
 
 | Decision | Why |
 |---|---|
-| Flags on `Terrain`, no separate wall type | Painting, undo, the dual-grid look, and the 16-tile atlas all come for free. |
-| Outline = cell edges between a blocking cell and a non-blocking cell | A painted cell covers exactly its square (see [dual-grid.md](dual-grid.md)), so the outline matches what is drawn. |
-| A cell blocks if any layer has a blocking terrain there | Walls can live on whatever layer suits the art. |
+| Cell `(x,y)` owns its top edge, left edge and top-left corner | Every piece has exactly one owner and one chunk, the same rule `edges.rs` uses. Chunks stay 32×32. |
+| Store pieces, derive vertex sprites at render time | Same as terrains: undo, save, and sync never touch neighbors. |
+| Axis-aligned only, no diagonals | Diagonals would need 8 directions per vertex (up to 256 cases). Diagonal rock can be a thick-wall terrain. |
+| Every edge wall blocks light and movement; singles block nothing | A single is a point with no length. Pillars that block can come with the lighting work. |
+| No doors or windows yet | Deferred to be designed with more care. Maps saved with them load them as plain walls. |
+| `wall_types` per layer, order = draw priority | Same rule as terrain stacks. A secret wall can live on a `gm_only` layer. |
 
-## Thin walls: edge segments
+### Sprites
 
-```rust
-struct WallSegment { id, a: (i32, i32), b: (i32, i32), kind: Wall | Door { open: bool } | Window }
-struct Layer { ..., walls: Vec<WallSegment> }
+A vertex sprite is 32×32 and **centered on the vertex**, so each arm reaches half an edge. Two neighboring vertices together draw the full edge, the same trick as the dual grid.
+
+```mermaid
+flowchart LR
+  E[4 edges + corner at a vertex] --> T[Wall types present, by priority]
+  T --> M["Per type: mask of its edges (N1 E2 S4 W8)"]
+  M --> S["Vertex sprite atlas_t[mask]"]
+  C[Single of a type with no edges here] --> Z["Mask 0: the single sprite"]
 ```
 
 | Decision | Why |
 |---|---|
-| Endpoints are grid vertices; the wall tool snaps to them | Lines up with terrain outlines, so edge merging stays exact. |
-| Blocking comes from `kind`: Wall blocks both, Window blocks move only, a Door blocks both until it is open | No flags that can contradict the kind. |
-| Stored per layer | A secret door lives on a `gm_only` layer like other GM secrets. |
-| Walls on a `gm_only` layer still block players | Players can't see a secret wall, but they can't walk or see through it either. |
-| Add/remove/edit are commands; opening a door in play goes on the play history | Same split as token moves (see [commands.md](commands.md)). |
+| A single only shows when its type has no edges at that vertex | Once walls connect, the connected piece already covers the corner. |
+| A vertex with nothing draws nothing | Empty floor. |
+| Straight pieces (masks 5 and 10) may use a `_variants` sheet later | Long walls repeat those two the most, same idea as [tile-variety.md](tile-variety.md). |
+
+### Atlas: 16 sprites per wall type
+
+One 128×128 PNG (4×4 cells of 32×32), laid out so the pieces join into one picture. The single is in the bottom-left cell.
+
+| | col 0 | col 1 | col 2 | col 3 |
+|---|---|---|---|---|
+| row 0 | 4 S | 6 E S | 14 E S W | 12 S W |
+| row 1 | 5 N S | 7 N E S | 15 all | 13 N S W |
+| row 2 | 1 N | 3 N E | 11 N E W | 9 N W |
+| row 3 | 0 single | 2 E | 10 E W | 8 W |
+
+Rule for the artist: arms meet the cell border at the same thickness and position in every sprite.
+
+### Rendering
+
+```mermaid
+flowchart TD
+  C["Piece changed (top, left or corner of cell x,y)"] --> V["Dirty its vertices (2, or 1 for a corner)"]
+  V --> R[Rebuild those vertex sprites]
+```
+
+| Decision | Why |
+|---|---|
+| Wall sprites go in one container per layer, above that layer's terrains | Walls cover floor edges in the same layer; layer order still decides the rest. |
+| Sprites kept per vertex, not per chunk | Walls are sparse. |
+| Placeholder atlas generated from `color` when art is missing | Same code path as real art, as with terrains. |
+
+### Library
+
+Built-in wall types live in `library/wall/walls.json` + PNGs, with the same manifest rules as terrains ([library.md](library.md)). Import checks for 128×128.
+
+### Editing
+
+| Tool | Action |
+|---|---|
+| Walls panel (W) | Under the Tileset: pick a wall type. The draw tools then act on walls until a terrain is picked. |
+| Paint | Drag along grid lines to draw walls (snaps to vertices, steps on the dominant axis). Click without dragging to place a single on the nearest corner. |
+| Erase (or right button) | Works on cells exactly like erasing tiles, in tiles or walls mode: each erased cell loses its tile and every wall and single on its 4 edges and 4 corners, in one undo step. Rectangle and bucket erase clear everything inside. |
+| Rectangle (paint) | Drag between two vertices to outline a room. |
+| Picker (I / Alt) | Picks the wall type of the nearest edge, or of the single on the nearest corner. |
+
+`PaintEdges { layer, edges: Vec<EdgeChange { edge, old, new }> }` is one undo step per drag, like `PaintCells`. An erase sends `Batch { commands: [PaintCells, PaintEdges] }` so both undo together.
 
 ## Blocking edges
 
 ```mermaid
 flowchart LR
-  T[Blocking terrain cells] --> O[Outline edges]
-  S[Wall segments] --> O
+  T[Blocking terrain outline] --> O[Edges]
+  W[Edge walls] --> O
   O --> M[Merge collinear, per chunk, cached]
   M --> L[Light visibility JS]
   M --> F[Fog visibility Rust]
   M --> V[Move check Rust]
 ```
 
-| Decision | Why |
-|---|---|
-| Rust computes edges; views receive them as `map:occluders` per changed chunk | One implementation. Fog and move checks must run in Rust anyway. |
-| Recompute only chunks touched by a command | Painting stays cheap on large maps. |
-| Each edge keeps `blocks_light` and `blocks_move` | A window lets light through but not tokens. |
+Edge walls are already grid edges, so they join the terrain outline in `chunk_edges` with no geometry work.
 
-## Phasing
+## Later
 
-| Milestone | Scope |
-|---|---|
-| Dual grid (next) | `blocks_light` / `blocks_move` on `Terrain`, one placeholder wall terrain, outline extraction in Rust with a debug overlay |
-| Lighting | Edge merging + `map:occluders`, light visibility |
-| Walls & doors | `WallSegment`, wall tool, door toggle in play |
-
-## Open questions
-
-- Door rules (locks, who may open) are deferred to the game-side design.
+Doors and windows, walls feeding lighting.

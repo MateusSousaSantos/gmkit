@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Layer, LayerId, Map, Terrain, TerrainId, TileCoord};
+use crate::map::{EdgeCoord, EdgeWall, Layer, LayerId, Map, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -9,6 +9,13 @@ pub struct Cell {
     pub pos: TileCoord,
     pub old: Option<TerrainId>,
     pub new: Option<TerrainId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EdgeChange {
+    pub edge: EdgeCoord,
+    pub old: Option<EdgeWall>,
+    pub new: Option<EdgeWall>,
 }
 
 /// Undoable layer properties (visibility and lock are view state, see design/layers-ui.md).
@@ -23,12 +30,16 @@ pub struct LayerProps {
 #[serde(tag = "type")]
 pub enum Command {
     PaintCells { layer: LayerId, cells: Vec<Cell> },
+    /// Places, changes or erases edge walls, doors and windows (design/walls.md).
+    PaintEdges { layer: LayerId, edges: Vec<EdgeChange> },
     AddLayer { index: usize, layer: Layer },
     RemoveLayer { index: usize, layer: Layer },
     ReorderLayer { from: usize, to: usize },
     /// Replaces the terrain with `new.id` in a layer (e.g. to assign an atlas).
     EditTerrain { layer: LayerId, old: Terrain, new: Terrain },
     EditLayer { layer: LayerId, old: LayerProps, new: LayerProps },
+    /// Several commands as one undo step, applied in order (e.g. erasing tiles and walls together).
+    Batch { commands: Vec<Command> },
 }
 
 impl Command {
@@ -38,6 +49,33 @@ impl Command {
     pub fn prepare(self, map: &mut Map) -> Result<Option<Self>, String> {
         let count = map.layers.len();
         let cmd = match self {
+            Self::Batch { commands } => {
+                // Each part is prepared against the map as the earlier parts leave it, then all are undone.
+                let mut prepared = Vec::with_capacity(commands.len());
+                let mut result = Ok(());
+                for c in commands {
+                    match c.prepare(map) {
+                        Ok(Some(c)) => {
+                            c.apply(map);
+                            prepared.push(c);
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            result = Err(e);
+                            break;
+                        }
+                    }
+                }
+                for c in prepared.iter().rev() {
+                    c.inverse().apply(map);
+                }
+                result?;
+                match prepared.len() {
+                    0 => return Ok(None),
+                    1 => prepared.pop().unwrap(),
+                    _ => Self::Batch { commands: prepared },
+                }
+            }
             Self::PaintCells { layer, cells } => {
                 let target = map.layer(layer).ok_or("unknown layer")?;
                 if target.locked {
@@ -62,6 +100,31 @@ impl Command {
                     return Ok(None);
                 }
                 Self::PaintCells { layer, cells: merged }
+            }
+            Self::PaintEdges { layer, edges } => {
+                let target = map.layer(layer).ok_or("unknown layer")?;
+                if target.locked {
+                    return Err("layer is locked".into());
+                }
+                let mut index: HashMap<EdgeCoord, usize> = HashMap::new();
+                let mut merged: Vec<EdgeChange> = Vec::with_capacity(edges.len());
+                for EdgeChange { edge, new, .. } in edges {
+                    if let Some(w) = new {
+                        target.wall_type(w.ty).ok_or("unknown wall type")?;
+                    }
+                    match index.get(&edge) {
+                        Some(&i) => merged[i].new = new,
+                        None => {
+                            index.insert(edge, merged.len());
+                            merged.push(EdgeChange { edge, old: target.wall(edge), new });
+                        }
+                    }
+                }
+                merged.retain(|e| e.old != e.new);
+                if merged.is_empty() {
+                    return Ok(None);
+                }
+                Self::PaintEdges { layer, edges: merged }
             }
             Self::AddLayer { index, mut layer } => {
                 if index > count {
@@ -123,10 +186,17 @@ impl Command {
     /// Applies a prepared command. Infallible: `prepare` already validated it.
     pub fn apply(&self, map: &mut Map) {
         match self {
+            Self::Batch { commands } => commands.iter().for_each(|c| c.apply(map)),
             Self::PaintCells { layer, cells } => {
                 let layer = map.layer_mut(*layer).expect("prepared command");
                 for c in cells {
                     layer.set(c.pos, c.new);
+                }
+            }
+            Self::PaintEdges { layer, edges } => {
+                let layer = map.layer_mut(*layer).expect("prepared command");
+                for e in edges {
+                    layer.set_wall(e.edge, e.new);
                 }
             }
             Self::AddLayer { index, layer } => map.layers.insert(*index, layer.clone()),
@@ -154,9 +224,14 @@ impl Command {
     /// The command that undoes this one. Undo is applying the inverse.
     pub fn inverse(&self) -> Self {
         match self.clone() {
+            Self::Batch { commands } => Self::Batch { commands: commands.iter().rev().map(Self::inverse).collect() },
             Self::PaintCells { layer, cells } => Self::PaintCells {
                 layer,
                 cells: cells.into_iter().map(|c| Cell { pos: c.pos, old: c.new, new: c.old }).collect(),
+            },
+            Self::PaintEdges { layer, edges } => Self::PaintEdges {
+                layer,
+                edges: edges.into_iter().map(|e| EdgeChange { edge: e.edge, old: e.new, new: e.old }).collect(),
             },
             Self::AddLayer { index, layer } => Self::RemoveLayer { index, layer },
             Self::RemoveLayer { index, layer } => Self::AddLayer { index, layer },

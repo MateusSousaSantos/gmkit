@@ -8,6 +8,8 @@ All images (terrain atlases now, props later) live in one library shared by ever
 gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, read-only
   terrain/terrains.json        #   terrain manifest, see below
   terrain/<file>.png           #   id builtin:terrain/<manifest id>
+  wall/walls.json              #   wall type manifest, see below
+  wall/<file>.png              #   id builtin:wall/<manifest id>
   props/<slug>.png             #   id builtin:props/<slug>
 <app data>/library/            # user imports (Windows: %APPDATA%\com.msantos.gmkit\library)
   library.ron                  #   LibraryId → { name, kind: TerrainAtlas | Prop, file }
@@ -35,7 +37,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 
 | Field | Required | Meaning |
 |---|---|---|
-| `id` | yes | Stable slug (`a-z`, `0-9`, `-`). Library id is `builtin:terrain/<id>`. Never rename: maps reference it. |
+| `id` | yes | Stable slug (`a-z`, `0-9`, `-`, `_`). Library id is `builtin:terrain/<id>`. Never rename: maps reference it. |
 | `name` | yes | Shown in the toolbar. |
 | `file` | yes | PNG next to the manifest. May be missing while art is in progress. |
 | `tag` | no | Group in the toolbar, e.g. `natural`, `city`, `house`. |
@@ -49,6 +51,10 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 | Opening a saved map appends manifest terrains its layers lack (matched by library id) | New terrains reach old maps. They go on top; existing order and painted cells are untouched. |
 | Invalid manifest (bad JSON, unknown field, bad id or color, duplicate id) stops the app at startup with the file and reason | It is developer-maintained; failing loudly beats silently missing terrains. |
 | JSON, not RON | Easy to edit by hand or generate from art tools. |
+
+## Wall manifest
+
+`wall/walls.json` lists the built-in wall types with the fields `id`, `name`, `file`, `tag`, `color`, under the same rules as the terrain manifest. New layers get every wall type, and saved maps gain missing ones on load. A wall atlas is 128×128 (layout in [walls.md](walls.md#atlas-16-sprites-per-wall-type)).
 
 ## Atlas format
 

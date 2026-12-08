@@ -1,6 +1,6 @@
-//! Blocking edges from wall terrains. See design/walls.md.
+//! Blocking edges from wall terrains and edge walls. See design/walls.md.
 
-use crate::map::{CHUNK_SIZE, ChunkCoord, Map, TileCoord};
+use crate::map::{CHUNK_SIZE, ChunkCoord, EdgeCoord, Map, TileCoord};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -23,15 +23,23 @@ fn blocking(map: &Map, pos: TileCoord) -> (bool, bool) {
     })
 }
 
+/// (blocks_light, blocks_move) from edge walls on that edge: any layer counts.
+fn wall_blocking(map: &Map, edge: EdgeCoord) -> (bool, bool) {
+    let wall = map.layers.iter().any(|l| l.wall(edge).is_some());
+    (wall, wall)
+}
+
 /// Edges owned by chunks in `min..=max`, merged into straight runs.
 /// Each cell owns its left and top edge, so every edge belongs to exactly one chunk.
 pub fn blocking_edges(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<Edge> {
-    // A chunk can own edges only if it, or the chunk left of or above it, has cells.
+    // A chunk can own edges only if it has edge walls, or it or the chunk left of or above it has cells.
     let chunks: BTreeSet<(i32, i32)> = map
         .layers
         .iter()
-        .flat_map(|l| l.tiles.keys())
-        .flat_map(|c| [(c.0, c.1), (c.0 + 1, c.1), (c.0, c.1 + 1)])
+        .flat_map(|l| {
+            let walls = l.walls.keys().map(|c| (c.0, c.1));
+            l.tiles.keys().flat_map(|c| [(c.0, c.1), (c.0 + 1, c.1), (c.0, c.1 + 1)]).chain(walls)
+        })
         .filter(|&(x, y)| x >= min.0 && x <= max.0 && y >= min.1 && y <= max.1)
         .collect();
     let mut edges = Vec::new();
@@ -59,8 +67,11 @@ fn chunk_edges(map: &Map, x0: i32, y0: i32, out: &mut Vec<Edge>) {
                     (false, false)
                 } else {
                     let (x, y) = if horizontal { (x0 + step, y0 + line) } else { (x0 + line, y0 + step) };
-                    let other = if horizontal { at(x, y - 1) } else { at(x - 1, y) };
-                    diff(at(x, y), other)
+                    let (other, edge) =
+                        if horizontal { (at(x, y - 1), EdgeCoord::top(x, y)) } else { (at(x - 1, y), EdgeCoord::left(x, y)) };
+                    let (light, mv) = diff(at(x, y), other);
+                    let (wall_light, wall_mv) = wall_blocking(map, edge);
+                    (light || wall_light, mv || wall_mv)
                 };
                 if run.is_some_and(|(_, f)| f == flags) {
                     continue;
@@ -108,5 +119,24 @@ mod tests {
                 e((1, 0), (1, 1)),
             ]
         );
+    }
+
+    #[test]
+    fn edge_walls_block() {
+        use crate::map::EdgeWall;
+        let mut map = Map::new(crate::map::test_terrains());
+        let layer = map.layer_mut(1).unwrap();
+        layer.wall_types = crate::map::test_wall_types();
+        let w = |ty| Some(EdgeWall { ty });
+        // An L of two wall types, plus a single corner piece that blocks nothing.
+        layer.set_wall(EdgeCoord::top(40, 3), w(0));
+        layer.set_wall(EdgeCoord::top(41, 3), w(1));
+        layer.set_wall(EdgeCoord::left(40, 3), w(0));
+        layer.set_wall(EdgeCoord::left(40, 4), w(1));
+        layer.set_wall(EdgeCoord::corner(45, 5), w(0));
+        let mut edges = blocking_edges(&map, ChunkCoord(0, 0), ChunkCoord(5, 5));
+        edges.sort_by_key(|e| (e.a, e.b));
+        let e = |a, b| Edge { a, b, blocks_light: true, blocks_move: true };
+        assert_eq!(edges, vec![e((40, 3), (40, 5)), e((40, 3), (42, 3))], "runs merge across wall types");
     }
 }

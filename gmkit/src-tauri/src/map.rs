@@ -8,6 +8,8 @@ const CHUNK_CELLS: usize = (CHUNK_SIZE * CHUNK_SIZE) as usize;
 
 /// Unique within its layer.
 pub type TerrainId = u16;
+/// Unique within its layer.
+pub type WallTypeId = u16;
 pub type LayerId = u32;
 /// Image id in the shared library: `builtin:<kind>/<id>` or a content hash (design/library.md).
 pub type LibraryId = String;
@@ -54,6 +56,109 @@ impl From<Chunk> for Vec<Option<TerrainId>> {
     }
 }
 
+/// The parts of the grid a cell owns for walls (design/walls.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Side {
+    Top,
+    Left,
+    /// The cell's top-left grid vertex: a single wall piece on its own.
+    Corner,
+}
+
+/// Where a wall piece sits: the top or left edge of `cell`, or its top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct EdgeCoord {
+    pub cell: TileCoord,
+    pub side: Side,
+}
+
+impl EdgeCoord {
+    pub fn top(x: i32, y: i32) -> Self {
+        Self { cell: TileCoord(x, y), side: Side::Top }
+    }
+
+    pub fn left(x: i32, y: i32) -> Self {
+        Self { cell: TileCoord(x, y), side: Side::Left }
+    }
+
+    /// Grid vertex (x, y).
+    pub fn corner(x: i32, y: i32) -> Self {
+        Self { cell: TileCoord(x, y), side: Side::Corner }
+    }
+
+    /// The two grid vertices the edge joins; both are the vertex for a corner.
+    pub fn vertices(self) -> ((i32, i32), (i32, i32)) {
+        let TileCoord(x, y) = self.cell;
+        match self.side {
+            Side::Top => ((x, y), (x + 1, y)),
+            Side::Left => ((x, y), (x, y + 1)),
+            Side::Corner => ((x, y), (x, y)),
+        }
+    }
+
+    /// Chunk of the owning cell and the edge's index in its `WallChunk`.
+    fn split(self) -> (ChunkCoord, usize) {
+        let (chunk, i) = self.cell.split();
+        let offset = match self.side {
+            Side::Top => 0,
+            Side::Left => CHUNK_CELLS,
+            Side::Corner => 2 * CHUNK_CELLS,
+        };
+        (chunk, i + offset)
+    }
+}
+
+/// A wall piece. Doors and windows are deferred; maps saved with them load them as walls
+/// (serde skips their old `kind` field).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeWall {
+    pub ty: WallTypeId,
+}
+
+/// Wall pieces of one chunk: the top edges of its cells, then the left edges, then the corners.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Option<EdgeWall>>", into = "Vec<Option<EdgeWall>>")]
+pub struct WallChunk(Vec<Option<EdgeWall>>);
+
+impl Default for WallChunk {
+    fn default() -> Self {
+        Self(vec![None; 3 * CHUNK_CELLS])
+    }
+}
+
+impl TryFrom<Vec<Option<EdgeWall>>> for WallChunk {
+    type Error = String;
+    fn try_from(mut edges: Vec<Option<EdgeWall>>) -> Result<Self, String> {
+        match edges.len() {
+            n if n == 3 * CHUNK_CELLS => Ok(Self(edges)),
+            // Saved before corner singles existed.
+            n if n == 2 * CHUNK_CELLS => {
+                edges.resize(3 * CHUNK_CELLS, None);
+                Ok(Self(edges))
+            }
+            n => Err(format!("wall chunk has {n} entries, expected {}", 3 * CHUNK_CELLS)),
+        }
+    }
+}
+
+impl From<WallChunk> for Vec<Option<EdgeWall>> {
+    fn from(chunk: WallChunk) -> Self {
+        chunk.0
+    }
+}
+
+/// A look for edge walls: one 4×4 atlas of vertex sprites (design/walls.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WallType {
+    pub id: WallTypeId,
+    pub name: String,
+    pub atlas: Option<LibraryId>,
+    /// Fallback look when there is no atlas, 0xRRGGBB.
+    pub color: u32,
+    #[serde(default)]
+    pub tag: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Terrain {
     pub id: TerrainId,
@@ -90,6 +195,11 @@ pub struct Layer {
     pub terrains: Vec<Terrain>,
     #[serde(with = "chunk_list")]
     pub tiles: HashMap<ChunkCoord, Chunk>,
+    /// Order is draw priority, index 0 = bottom.
+    #[serde(default)]
+    pub wall_types: Vec<WallType>,
+    #[serde(default, with = "chunk_list")]
+    pub walls: HashMap<ChunkCoord, WallChunk>,
 }
 
 impl Layer {
@@ -104,6 +214,8 @@ impl Layer {
             locked: false,
             terrains,
             tiles: HashMap::new(),
+            wall_types: Vec::new(),
+            walls: HashMap::new(),
         }
     }
 
@@ -126,6 +238,28 @@ impl Layer {
         chunk.0[i] = tile;
         if tile.is_none() && chunk.0.iter().all(Option::is_none) {
             self.tiles.remove(&coord);
+        }
+    }
+
+    pub fn wall(&self, edge: EdgeCoord) -> Option<EdgeWall> {
+        let (chunk, i) = edge.split();
+        self.walls.get(&chunk).and_then(|c| c.0[i])
+    }
+
+    pub fn wall_type(&self, id: WallTypeId) -> Option<&WallType> {
+        self.wall_types.iter().find(|t| t.id == id)
+    }
+
+    /// Sets an edge, creating the wall chunk on first use and dropping it once empty.
+    pub fn set_wall(&mut self, edge: EdgeCoord, wall: Option<EdgeWall>) {
+        let (coord, i) = edge.split();
+        if wall.is_none() && !self.walls.contains_key(&coord) {
+            return;
+        }
+        let chunk = self.walls.entry(coord).or_default();
+        chunk.0[i] = wall;
+        if wall.is_none() && chunk.0.iter().all(Option::is_none) {
+            self.walls.remove(&coord);
         }
     }
 }
@@ -177,16 +311,16 @@ impl Map {
 
 /// Chunk maps serialize as `[[coord, tiles], ...]` so JSON (string-keyed maps only) can carry them.
 mod chunk_list {
-    use super::{Chunk, ChunkCoord};
-    use serde::{Deserialize, Deserializer, Serializer};
+    use super::ChunkCoord;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::collections::HashMap;
 
-    pub fn serialize<S: Serializer>(map: &HashMap<ChunkCoord, Chunk>, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer, T: Serialize>(map: &HashMap<ChunkCoord, T>, s: S) -> Result<S::Ok, S::Error> {
         s.collect_seq(map.iter())
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<ChunkCoord, Chunk>, D::Error> {
-        Ok(Vec::<(ChunkCoord, Chunk)>::deserialize(d)?.into_iter().collect())
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<HashMap<ChunkCoord, T>, D::Error> {
+        Ok(Vec::<(ChunkCoord, T)>::deserialize(d)?.into_iter().collect())
     }
 }
 
@@ -207,6 +341,12 @@ pub fn test_terrains() -> Vec<Terrain> {
         .collect()
 }
 
+/// Wall types for tests: ids 0 and 1.
+#[cfg(test)]
+pub fn test_wall_types() -> Vec<WallType> {
+    (0..2).map(|id| WallType { id, name: format!("w{id}"), atlas: None, color: 0, tag: String::new() }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +364,24 @@ mod tests {
         assert_eq!(layer.tiles.len(), 1);
         layer.set(TileCoord(5, 5), None);
         assert!(layer.tiles.is_empty());
+    }
+
+    #[test]
+    fn edge_walls_set_and_drop() {
+        let mut layer = Layer::new(1, "a", test_terrains());
+        let wall = EdgeWall { ty: 0 };
+        layer.set_wall(EdgeCoord::top(-1, 0), Some(wall));
+        layer.set_wall(EdgeCoord::left(-1, 0), Some(EdgeWall { ty: 1 }));
+        layer.set_wall(EdgeCoord::corner(-1, 0), Some(wall));
+        assert_eq!(layer.walls.len(), 1, "edges and corner live in the owning cell's chunk");
+        assert_eq!(layer.wall(EdgeCoord::corner(-1, 0)), Some(wall));
+        assert_eq!(layer.wall(EdgeCoord::left(-1, 0)), Some(EdgeWall { ty: 1 }));
+        assert_eq!(layer.wall(EdgeCoord::top(-1, 0)), Some(wall));
+        assert_eq!(layer.wall(EdgeCoord::top(-1, 1)), None);
+        assert_eq!(EdgeCoord::left(-1, 0).vertices(), ((-1, 0), (-1, 1)));
+        layer.set_wall(EdgeCoord::top(-1, 0), None);
+        layer.set_wall(EdgeCoord::left(-1, 0), None);
+        layer.set_wall(EdgeCoord::corner(-1, 0), None);
+        assert!(layer.walls.is_empty());
     }
 }
