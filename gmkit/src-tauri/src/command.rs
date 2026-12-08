@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{EdgeCoord, EdgeWall, Layer, LayerId, Map, Terrain, TerrainId, TileCoord};
+use crate::map::{EdgeCoord, EdgeWall, Layer, LayerId, Map, MapSettings, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -23,7 +23,6 @@ pub struct EdgeChange {
 pub struct LayerProps {
     pub name: String,
     pub opacity: f32,
-    pub variation: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,6 +37,8 @@ pub enum Command {
     /// Replaces the terrain with `new.id` in a layer (e.g. to assign an atlas).
     EditTerrain { layer: LayerId, old: Terrain, new: Terrain },
     EditLayer { layer: LayerId, old: LayerProps, new: LayerProps },
+    /// Replaces the map-wide settings (design/map-settings.md).
+    EditMap { old: MapSettings, new: MapSettings },
     /// Several commands as one undo step, applied in order (e.g. erasing tiles and walls together).
     Batch { commands: Vec<Command> },
 }
@@ -168,16 +169,26 @@ impl Command {
                 let new = LayerProps {
                     name: new.name.trim().to_owned(),
                     opacity: new.opacity.clamp(0.0, 1.0),
-                    variation: new.variation.clamp(0.0, 1.0),
                 };
                 if new.name.is_empty() {
                     return Err("layer name is empty".into());
                 }
-                let old = LayerProps { name: l.name.clone(), opacity: l.opacity, variation: l.variation };
+                let old = LayerProps { name: l.name.clone(), opacity: l.opacity };
                 if old == new {
                     return Ok(None);
                 }
                 Self::EditLayer { layer, old, new }
+            }
+            Self::EditMap { mut new, .. } => {
+                new.name = new.name.trim().to_owned();
+                if new.name.is_empty() {
+                    return Err("map name is empty".into());
+                }
+                new.variation = new.variation.clamp(0.0, 1.0);
+                if map.settings == new {
+                    return Ok(None);
+                }
+                Self::EditMap { old: map.settings.clone(), new }
             }
         };
         Ok(Some(cmd))
@@ -216,8 +227,8 @@ impl Command {
                 let layer = map.layer_mut(*layer).expect("prepared command");
                 layer.name = new.name.clone();
                 layer.opacity = new.opacity;
-                layer.variation = new.variation;
             }
+            Self::EditMap { new, .. } => map.settings = new.clone(),
         }
     }
 
@@ -238,6 +249,7 @@ impl Command {
             Self::ReorderLayer { from, to } => Self::ReorderLayer { from: to, to: from },
             Self::EditTerrain { layer, old, new } => Self::EditTerrain { layer, old: new, new: old },
             Self::EditLayer { layer, old, new } => Self::EditLayer { layer, old: new, new: old },
+            Self::EditMap { old, new } => Self::EditMap { old: new, new: old },
         }
     }
 }

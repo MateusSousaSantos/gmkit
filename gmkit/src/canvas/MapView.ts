@@ -179,6 +179,11 @@ export class MapView {
         const view = this.layers.get(id);
         if (l && view) this.applyProps(l, view);
       },
+      settings: (prev) => {
+        // The seed changes which sprites are picked; noise strength is just a uniform.
+        if (mirror.settings.seed !== prev.seed) this.syncLayers();
+        else this.applyAllProps();
+      },
       applied: () => (this.edgesDirty = true),
     });
     this.syncLayers();
@@ -260,9 +265,13 @@ export class MapView {
     return { x0, y0, x1, y1 };
   }
 
-  /** Turns the noise tint on or off for all layers. Not exposed in the UI yet. */
+  /** Turns the noise tint on or off for all layers. Code-only; the UI sets the map's strength. */
   setVariationEnabled(on: boolean) {
     this.variationEnabled = on;
+    this.applyAllProps();
+  }
+
+  private applyAllProps() {
     for (const l of this.mirror.layers) {
       const view = this.layers.get(l.id);
       if (view) this.applyProps(l, view);
@@ -358,7 +367,7 @@ export class MapView {
     this.mirror.layers.forEach((l, i) => {
       let view = this.layers.get(l.id);
       if (!view) {
-        const variation = new VariationFilter(this.mirror.seed);
+        const variation = new VariationFilter(this.mirror.settings.seed);
         const tiles = new Container();
         const walls = new WallLayer();
         const container = new Container();
@@ -374,7 +383,7 @@ export class MapView {
       view.wallPriority = new Map(l.wall_types.map((w, p) => [w.id, p]));
       view.wallTextures = l.wall_types.map((w) => this.wallTexturesFor(w));
       this.drawWalls(l, view);
-      view.variation.seed = this.mirror.seed;
+      view.variation.seed = this.mirror.settings.seed;
       view.variation.setCamera(this.world);
       this.applyProps(l, view);
       this.layerRoot.addChildAt(view.container, i);
@@ -383,13 +392,14 @@ export class MapView {
     this.edgesDirty = true;
   }
 
-  /** Visibility, opacity and noise tint from the layer's props. */
+  /** Visibility and opacity from the layer's props; noise tint from the map settings. */
   private applyProps(l: LayerMirror, view: LayerView) {
+    const { variation } = this.mirror.settings;
     view.container.visible = l.visible;
     view.container.alpha = l.opacity;
-    view.variation.strength = l.variation;
+    view.variation.strength = variation;
     // Skip the extra render pass when the tint would do nothing.
-    const on = this.variationEnabled && l.variation > 0;
+    const on = this.variationEnabled && variation > 0;
     view.tiles.filters = on ? [view.variation] : [];
   }
 
@@ -399,7 +409,7 @@ export class MapView {
       const t = this.mirror.get(layer, x + dx, y + dy);
       return t === null ? -1 : (view.priority.get(t) ?? -1);
     });
-    chunk.setTile(splitTile(x, y).index, tileParts(corners), view.textures, x, y, this.mirror.seed);
+    chunk.setTile(splitTile(x, y).index, tileParts(corners), view.textures, x, y, this.mirror.settings.seed);
   }
 
   private onCell(layerId: LayerId, x: number, y: number) {

@@ -47,8 +47,6 @@ export interface Layer {
   name: string;
   visible: boolean;
   opacity: number;
-  /** Noise tint strength, 0–1 (design/tile-variety.md). */
-  variation: number;
   gm_only: boolean;
   /** No painting, removing or reordering (editor guard). */
   locked: boolean;
@@ -61,11 +59,18 @@ export interface Layer {
   walls?: [ChunkCoord, (EdgeWall | null)[]][];
 }
 
-export interface MapData {
+/** Map-wide options (design/map-settings.md). */
+export interface MapSettings {
   name: string;
-  layers: Layer[];
   /** Seeds cosmetic randomness (noise tint, tile variants). */
   seed: number;
+  /** Noise tint strength on every terrain layer, 0–1 (design/tile-variety.md). */
+  variation: number;
+}
+
+export interface MapData {
+  settings: MapSettings;
+  layers: Layer[];
 }
 
 export interface Cell {
@@ -84,7 +89,6 @@ export interface EdgeChange {
 export interface LayerProps {
   name: string;
   opacity: number;
-  variation: number;
 }
 
 /** Saved but not undoable layer state (design/layers-ui.md). */
@@ -102,6 +106,7 @@ export type Command =
   | { type: "ReorderLayer"; from: number; to: number }
   | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain }
   | { type: "EditLayer"; layer: LayerId; old: LayerProps; new: LayerProps }
+  | { type: "EditMap"; old: MapSettings; new: MapSettings }
   /** Several commands as one undo step (e.g. erasing tiles and walls together). */
   | { type: "Batch"; commands: Command[] };
 

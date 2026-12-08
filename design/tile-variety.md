@@ -31,11 +31,11 @@ flowchart LR
 | Two octaves of value noise: ~10-tile patches + ~3-tile detail | Large patches kill the grid look; the small octave stops patches looking like blobs. |
 | Output quantized to 4 steps with a 4×4 Bayer dither (arithmetic form, compiles as GLSL ES 1 and 3) | Smooth gradients look wrong on pixel art; dithered steps read as hand-painted shading. |
 | Tint = brightness ±10% plus a slight warm/cool hue shift | Pure darkening looks dirty; a hue shift looks like natural variation (sun-dried vs. lush grass). |
-| Strength is per layer (`Layer.variation: f32`, default 1), edited like opacity: live preview, one undoable `EditLayer` on release | Floors want it; a detail layer can turn it down. Same path as opacity, so no new command. |
+| Strength is one map-wide value (`MapSettings.variation`, default 1), edited in [map-settings.md](map-settings.md) | A map reads as one place; per-layer strength was a knob nobody needed. |
 | Terrain layers only; tokens, props and UI are never tinted | Agreed with Mateus. Every tiled layer is a terrain layer. |
 | Filter is detached when strength is 0 | No extra render pass for layers that don't use it. |
 | `MapView.setVariationEnabled(on)` switches it off for all layers; no UI | A map-wide off switch (e.g. clean exports) can get a button later without touching the shader. |
-| Seed from coordinates + `Map.seed` (new field, `serde(default)` random) | GM view, second screen and browser players all compute the same pattern; nothing is sent per tile. |
+| Seed from coordinates + `MapSettings.seed` (random on new maps) | GM view, second screen and browser players all compute the same pattern; nothing is sent per tile. |
 | Applied before lighting, inside the scene texture | It is albedo variation. Lights and fog multiply over it unchanged, so [lighting.md](lighting.md) needs no change. |
 | Works with `cacheAsTexture` at low zoom | The filter sits on the layer, above the cached chunks. |
 
@@ -106,13 +106,11 @@ flowchart LR
 
 | Area | Change |
 |---|---|
-| `map.rs` | `Map.seed: u32` (random for old maps), `Layer.variation: f32` (default 1) |
-| `command.rs` | `LayerProps` gains `variation` |
+| `map.rs`, `command.rs` | `MapSettings` (`seed`, `variation`) edited by `EditMap`, see [map-settings.md](map-settings.md) |
 | `library.rs` | Finds `<atlas>_variants.png` (96×96) and registers it as `builtin:terrain/<id>_variants`; `variants`, `variant_weights`, `flip` on `LibraryEntry` |
 | `canvas/variation.ts` (new) | `VariationFilter`: value noise, Bayer dither, camera uniform updated on pan/zoom |
 | `dualgrid.ts` | `TerrainTextures`, `findVariantCells`, `hash2`, `pickTile` |
 | `MapView.ts` | One filter per layer; sprites centre-anchored so variants can mirror |
-| Layers panel | "Variation" slider under opacity |
 | `map.rs`, `command.rs` (C) | `Terrain.variant_weights: Option<Vec<u32>>`; `EditTerrain` rejects all-zero weights |
 | `VariantWeights.tsx` (new, C) | Variants grid with sliders under the Tileset swatches |
 | `MapView.ts` (C) | Map weights override library weights; changing them re-picks visible chunks |

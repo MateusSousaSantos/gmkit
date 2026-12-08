@@ -17,7 +17,7 @@ interface Props {
   run(p: Promise<unknown>): void;
 }
 
-/** One layer card. Selected cards expand to show opacity and variation. */
+/** One layer card. Selected cards expand to show opacity. */
 export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, run }: Props) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: l.id,
@@ -32,7 +32,7 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, run }: 
   }, [selected]);
 
   const edit = (props: Partial<LayerProps>) => {
-    const cur = { name: l.name, opacity: l.opacity, variation: l.variation };
+    const cur = { name: l.name, opacity: l.opacity };
     run(api.apply({ type: "EditLayer", layer: l.id, old: cur, new: { ...cur, ...props } }));
   };
   const setView = (view: { visible?: boolean; locked?: boolean }) =>
@@ -111,23 +111,22 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, run }: 
           {l.visible ? <Eye size={14} /> : <EyeOff size={14} />}
         </button>
       </div>
-      {selected &&
-        (["opacity", "variation"] as const).map((prop) => (
-          <label key={prop} className="opacity" onClick={(e) => e.stopPropagation()}>
-            <span className="prop">{prop === "opacity" ? "Opacity" : "Variation"}</span>
-            {/* Moves preview live; release commits one undoable EditLayer. */}
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={Math.round(l[prop] * 100)}
-              onChange={(e) => mirror.preview(l.id, { [prop]: Number(e.target.value) / 100 })}
-              onPointerUp={() => edit({})}
-              onKeyUp={() => edit({})}
-            />
-            <span>{Math.round(l[prop] * 100)}%</span>
-          </label>
-        ))}
+      {selected && (
+        <label className="opacity" onClick={(e) => e.stopPropagation()}>
+          <span className="prop">Opacity</span>
+          {/* Moves preview live; release commits one undoable EditLayer. */}
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round(l.opacity * 100)}
+            onChange={(e) => mirror.preview(l.id, { opacity: Number(e.target.value) / 100 })}
+            onPointerUp={() => edit({})}
+            onKeyUp={() => edit({})}
+          />
+          <span>{Math.round(l.opacity * 100)}%</span>
+        </label>
+      )}
     </li>
   );
 }

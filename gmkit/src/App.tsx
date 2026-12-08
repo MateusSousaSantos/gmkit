@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Eraser, PaintBucket, Paintbrush, Pipette, SquareDashed } from "lucide-react";
+import { Eraser, PaintBucket, Paintbrush, Pipette, Settings, SquareDashed } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import { TerrainSwatch } from "./TerrainSwatch";
 import { WallSwatch } from "./WallSwatch";
 import { VariantWeights } from "./VariantWeights";
+import { MapSettingsDialog } from "./MapSettingsDialog";
 import { LayersPanel } from "./layers/LayersPanel";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
@@ -52,6 +53,8 @@ function App() {
   const [showEdges, setShowEdges] = useState(false);
   const [panelsWidth, setPanelsWidth] = useState(300);
   const [status, setStatus] = useState("");
+  const [mapName, setMapName] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
 
   // Keep the toolbar in sync with the mirror; select a layer when it appears.
   useEffect(() => {
@@ -62,8 +65,10 @@ function App() {
         known = new Set(mirror.layers.map((l) => l.id));
         setLayers([...mirror.layers]);
         setLayerId((cur) => (added ? added.id : known.has(cur) ? cur : (mirror.layers[0]?.id ?? 0)));
+        setMapName(mirror.settings.name);
       },
       props: () => setLayers([...mirror.layers]),
+      settings: () => setMapName(mirror.settings.name),
     });
     const ready = connect(mirror);
     return () => {
@@ -125,6 +130,10 @@ function App() {
   return (
     <div className="app" style={{ "--panels-width": `${panelsWidth}px` } as CSSProperties}>
       <header className="topbar">
+        <span className="map-name">{mapName}</span>
+        <button className="icon" onClick={() => setShowSettings(true)} title="Map settings">
+          <Settings size={16} />
+        </button>
         <button onClick={() => pickFolder(api.save)}>Save</button>
         <button onClick={() => pickFolder(api.load)}>Open</button>
         <button className={showEdges ? "on" : ""} onClick={() => setShowEdges(!showEdges)} title="Show blocking edges (debug)">
@@ -247,6 +256,8 @@ function App() {
           ))}
         </section>
       </aside>
+
+      {showSettings && <MapSettingsDialog mirror={mirror} run={run} onClose={() => setShowSettings(false)} />}
     </div>
   );
 }

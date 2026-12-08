@@ -183,9 +183,6 @@ pub struct Layer {
     pub name: String,
     pub visible: bool,
     pub opacity: f32,
-    /// Strength of the world-space noise tint, 0–1 (design/tile-variety.md).
-    #[serde(default = "full")]
-    pub variation: f32,
     pub gm_only: bool,
     /// Editor guard: no painting, removing or reordering. See design/layers-ui.md.
     #[serde(default)]
@@ -209,7 +206,6 @@ impl Layer {
             name: name.into(),
             visible: true,
             opacity: 1.0,
-            variation: 1.0,
             gm_only: false,
             locked: false,
             terrains,
@@ -264,22 +260,31 @@ impl Layer {
     }
 }
 
+/// Map-wide options, changed only by `EditMap` (design/map-settings.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapSettings {
+    pub name: String,
+    /// Seeds cosmetic randomness (noise tint, tile variants) so every view of the map looks the same.
+    pub seed: u32,
+    /// Strength of the world-space noise tint on every terrain layer, 0–1 (design/tile-variety.md).
+    pub variation: f32,
+}
+
+impl Default for MapSettings {
+    fn default() -> Self {
+        Self { name: "Untitled".into(), seed: random_seed(), variation: 1.0 }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Map {
-    pub name: String,
+    pub settings: MapSettings,
     pub layers: Vec<Layer>,
-    /// Seeds cosmetic randomness (noise tint, tile variants) so every view of the map looks the same.
-    #[serde(default = "random_seed")]
-    pub seed: u32,
     next_layer_id: LayerId,
 }
 
-fn full() -> f32 {
-    1.0
-}
-
 /// Not cryptographic; only needs to differ between maps.
-fn random_seed() -> u32 {
+pub fn random_seed() -> u32 {
     use std::hash::{BuildHasher, RandomState};
     RandomState::new().hash_one(std::time::SystemTime::now()) as u32
 }
@@ -288,9 +293,8 @@ impl Map {
     /// A new map with one layer using `terrains`.
     pub fn new(terrains: Vec<Terrain>) -> Self {
         Self {
-            name: "Untitled".into(),
+            settings: MapSettings::default(),
             layers: vec![Layer::new(1, "Ground", terrains)],
-            seed: random_seed(),
             next_layer_id: 2,
         }
     }

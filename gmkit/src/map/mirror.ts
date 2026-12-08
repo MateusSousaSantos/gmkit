@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, MapData, Terrain, TerrainId } from "./types";
+import type { Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, MapData, MapSettings, Terrain, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls"> {
@@ -24,8 +24,10 @@ export interface MirrorListener {
   edge?(layer: LayerId, edge: EdgeCoord): void;
   /** Layers or terrains were added, removed, reordered or edited, or the map was replaced. */
   structure?(): void;
-  /** A layer's name, opacity, variation, visibility or lock changed; tiles and terrains did not. */
+  /** A layer's name, opacity, visibility or lock changed; tiles and terrains did not. */
   props?(layer: LayerId): void;
+  /** Map settings changed; `prev` is what they were (design/map-settings.md). */
+  settings?(prev: MapSettings): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
   applied?(): void;
 }
@@ -39,7 +41,7 @@ const toMirror = ({ tiles, walls, wall_types, ...meta }: Layer): LayerMirror => 
 
 export class MapMirror {
   layers: LayerMirror[] = [];
-  seed = 0;
+  settings: MapSettings = { name: "", seed: 0, variation: 1 };
   private listeners = new Set<MirrorListener>();
 
   subscribe(l: MirrorListener) {
@@ -53,7 +55,7 @@ export class MapMirror {
 
   load(map: MapData) {
     this.layers = map.layers.map(toMirror);
-    this.seed = map.seed;
+    this.settings = map.settings;
     this.notify("structure");
   }
 
@@ -105,8 +107,8 @@ export class MapMirror {
     this.setProps(layer, { visible, locked });
   }
 
-  /** Live opacity or variation while a slider moves; an `EditLayer` command commits it. */
-  preview(layer: LayerId, props: Partial<Pick<LayerMirror, "opacity" | "variation">>) {
+  /** Live opacity while a slider moves; an `EditLayer` command commits it. */
+  preview(layer: LayerId, props: Partial<Pick<LayerMirror, "opacity">>) {
     this.setProps(layer, props);
   }
 
@@ -117,6 +119,17 @@ export class MapMirror {
     if (!terrains || i < 0) return;
     terrains[i] = terrain;
     this.notify("structure");
+  }
+
+  /** Live settings while a slider moves; an `EditMap` command commits them. */
+  previewSettings(settings: MapSettings) {
+    this.setSettings(settings);
+  }
+
+  private setSettings(settings: MapSettings) {
+    const prev = this.settings;
+    this.settings = settings;
+    this.listeners.forEach((s) => s.settings?.(prev));
   }
 
   private setProps(id: LayerId, props: Partial<LayerMirror>) {
@@ -160,8 +173,11 @@ export class MapMirror {
       case "EditLayer":
         this.setProps(cmd.layer, cmd.new);
         break;
+      case "EditMap":
+        this.setSettings(cmd.new);
+        break;
     }
-    return cmd.type !== "PaintCells" && cmd.type !== "PaintEdges" && cmd.type !== "EditLayer";
+    return cmd.type !== "PaintCells" && cmd.type !== "PaintEdges" && cmd.type !== "EditLayer" && cmd.type !== "EditMap";
   }
 
   private notify(event: "structure" | "applied") {

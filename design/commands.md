@@ -10,6 +10,7 @@ enum Command {
   RemoveProp  { layer, prop },
   MoveProp    { layer, id, from: Transform, to: Transform },
   ReorderLayer{ from, to },
+  EditMap     { old: MapSettings, new: MapSettings },  // map-settings.md
   AddLight / EditLight / RemoveLight,
   MoveToken   { id, from, to },
   Batch       { commands: Vec<Command> },   // built: erase sends PaintCells + PaintEdges as one

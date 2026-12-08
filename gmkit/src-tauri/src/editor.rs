@@ -142,7 +142,7 @@ mod tests {
         let mut loaded = Editor::new(crate::map::test_terrains());
         loaded.load(&dir).unwrap();
         assert_eq!(loaded.map.layer(1).unwrap().get(TileCoord(-40, 0)), Some(3));
-        assert_eq!(loaded.map.seed, ed.map.seed, "seed is saved so the map looks the same");
+        assert_eq!(loaded.map.settings, ed.map.settings, "settings (and so the seed) are saved");
     }
 
     #[test]
@@ -169,17 +169,33 @@ mod tests {
     }
 
     #[test]
+    fn edit_map_settings() {
+        use crate::map::MapSettings;
+        let mut ed = Editor::new(crate::map::test_terrains());
+        let old = ed.map.settings.clone();
+        let with = |f: fn(&mut MapSettings)| {
+            let mut s = old.clone();
+            f(&mut s);
+            Command::EditMap { old: old.clone(), new: s }
+        };
+        assert!(ed.apply(with(|s| s.name = " ".into())).is_err(), "empty name");
+        ed.apply(with(|s| {
+            s.name = " Caves ".into();
+            s.variation = 2.0;
+        }))
+        .unwrap();
+        let s = &ed.map.settings;
+        assert_eq!((s.name.as_str(), s.variation), ("Caves", 1.0), "name trimmed, variation clamped");
+        ed.undo();
+        assert_eq!(ed.map.settings, old);
+    }
+
+    #[test]
     fn edit_layer_and_lock() {
         use crate::command::LayerProps;
         let mut ed = Editor::new(crate::map::test_terrains());
-        let props = |name: &str, opacity| LayerProps { name: name.into(), opacity, variation: 1.0 };
-        ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: LayerProps { variation: 2.0, ..props(" Floor ", 0.5) } })
-            .unwrap();
-        assert_eq!(ed.map.layers[0].variation, 1.0, "variation is clamped");
-        ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: LayerProps { variation: 0.25, ..props("Floor", 0.5) } })
-            .unwrap();
-        assert_eq!(ed.map.layers[0].variation, 0.25);
-        ed.undo();
+        let props = |name: &str, opacity| LayerProps { name: name.into(), opacity };
+        ed.apply(Command::EditLayer { layer: 1, old: props("", 0.0), new: props(" Floor ", 0.5) }).unwrap();
         assert_eq!((ed.map.layers[0].name.as_str(), ed.map.layers[0].opacity), ("Floor", 0.5));
         ed.undo();
         assert_eq!((ed.map.layers[0].name.as_str(), ed.map.layers[0].opacity), ("Ground", 1.0));
