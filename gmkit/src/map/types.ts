@@ -5,6 +5,7 @@ export const CHUNK_SIZE = 32;
 export type TerrainId = number;
 export type WallTypeId = number;
 export type LayerId = number;
+export type LightId = number;
 export type LibraryId = string;
 export type TileCoord = [number, number];
 export type ChunkCoord = [number, number];
@@ -57,6 +58,8 @@ export interface Layer {
   wall_types?: WallType[];
   /** Per chunk: top edges of its cells (row-major), then left edges, then corners. */
   walls?: [ChunkCoord, (EdgeWall | null)[]][];
+  /** Lights on this layer; hidden with it (design/lighting.md). */
+  lights: Light[];
 }
 
 /** Map-wide options (design/map-settings.md). */
@@ -66,6 +69,32 @@ export interface MapSettings {
   seed: number;
   /** Noise tint strength on every terrain layer, 0–1 (design/tile-variety.md). */
   variation: number;
+  /** Ambient light color, 0xRRGGBB (design/lighting.md). */
+  ambient: number;
+  /** Ambient light level, 0–1. White at 1 is daylight: no light pass. */
+  ambient_level: number;
+}
+
+export type LightAnim = "None" | "Flicker" | "Pulse";
+
+/** A light on the map (design/lighting.md). */
+export interface Light {
+  id: LightId;
+  /** Tile units. */
+  pos: [number, number];
+  /** Radius of full light, in tiles. */
+  bright: number;
+  /** Radius where the light ends, in tiles; at least `bright`. */
+  dim: number;
+  /** 0xRRGGBB. */
+  color: number;
+  anim: LightAnim;
+  /** False: a glow that ignores walls. */
+  shadows: boolean;
+  /** GM only; never sent to players. */
+  hidden: boolean;
+  /** Off without being deleted. */
+  on: boolean;
 }
 
 export interface MapData {
@@ -107,6 +136,8 @@ export type Command =
   | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain }
   | { type: "EditLayer"; layer: LayerId; old: LayerProps; new: LayerProps }
   | { type: "EditMap"; old: MapSettings; new: MapSettings }
+  /** Add (`old: null`), change, or remove (`new: null`) a light on a layer; Rust assigns an added light's id. */
+  | { type: "EditLight"; layer: LayerId; old: Light | null; new: Light | null }
   /** Several commands as one undo step (e.g. erasing tiles and walls together). */
   | { type: "Batch"; commands: Command[] };
 
@@ -130,6 +161,12 @@ export interface Edge {
   b: [number, number];
   blocks_light: boolean;
   blocks_move: boolean;
+}
+
+/** Segment that stops light, in tile units (`light_edges` in edges.rs). */
+export interface Seg {
+  a: [number, number];
+  b: [number, number];
 }
 
 export const chunkKey = (cx: number, cy: number) => `${cx},${cy}`;

@@ -1,12 +1,14 @@
 # Map Settings
 
-Map-wide options that belong to no layer: name, seed, and noise tint strength from [tile-variety.md](tile-variety.md). Edited in one dialog, stored as one struct.
+Map-wide options that belong to no layer: name, seed, noise tint strength from [tile-variety.md](tile-variety.md), and ambient light from [lighting.md](lighting.md). Edited in one dialog, stored as one struct.
 
 ```rust
 struct MapSettings {
   name: String,
   seed: u32,                                    // cosmetic randomness (noise tint, variant picks)
   variation: f32,  // noise tint strength, 0–1
+  ambient: u32,    // ambient light color
+  ambient_level: f32, // 0–1; white at 1 = daylight, no light pass
 }
 ```
 
@@ -29,6 +31,9 @@ General
   Seed   1834201          [Reroll]
 Tile variety
   Noise  ▬▬▬▬▬▬○───  70%
+Lighting
+  Preset   [Day] [Dusk] [Night] [Pitch black]
+  Ambient  ■  ▬▬○──────  25%
 ```
 
 Variant chances stay per terrain under the Tileset panel ([tile-variety.md](tile-variety.md), section C).

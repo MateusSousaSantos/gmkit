@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MapMirror } from "./mirror";
-import type { ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData } from "./types";
+import type { ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData, Seg } from "./types";
 
 /** Thin wrappers over the Tauri commands in src-tauri/src/lib.rs. */
 export const api = {
@@ -12,6 +12,7 @@ export const api = {
   save: (dir: string) => invoke<void>("save_map", { dir }),
   load: (dir: string) => invoke<void>("load_map", { dir }),
   blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),
+  lightEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, Seg[]][]>("light_edges", { min, max }),
   libraryList: () => invoke<Record<LibraryId, LibraryEntry>>("library_list"),
   /** Library entries, fetched once per session (built-ins can't change while running). */
   library: () => (library ??= invoke<Record<LibraryId, LibraryEntry>>("library_list").catch(() => ({}) as Record<LibraryId, LibraryEntry>)),

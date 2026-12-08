@@ -11,6 +11,7 @@ pub type TerrainId = u16;
 /// Unique within its layer.
 pub type WallTypeId = u16;
 pub type LayerId = u32;
+pub type LightId = u32;
 /// Image id in the shared library: `builtin:<kind>/<id>` or a content hash (design/library.md).
 pub type LibraryId = String;
 
@@ -197,6 +198,8 @@ pub struct Layer {
     pub wall_types: Vec<WallType>,
     #[serde(default, with = "chunk_list")]
     pub walls: HashMap<ChunkCoord, WallChunk>,
+    /// Lights placed on this layer; hidden with it (design/lighting.md).
+    pub lights: Vec<Light>,
 }
 
 impl Layer {
@@ -212,7 +215,12 @@ impl Layer {
             tiles: HashMap::new(),
             wall_types: Vec::new(),
             walls: HashMap::new(),
+            lights: Vec::new(),
         }
+    }
+
+    pub fn light(&self, id: LightId) -> Option<&Light> {
+        self.lights.iter().find(|l| l.id == id)
     }
 
     pub fn get(&self, pos: TileCoord) -> Option<TerrainId> {
@@ -268,19 +276,56 @@ pub struct MapSettings {
     pub seed: u32,
     /// Strength of the world-space noise tint on every terrain layer, 0–1 (design/tile-variety.md).
     pub variation: f32,
+    /// Ambient light color, 0xRRGGBB (design/lighting.md).
+    pub ambient: u32,
+    /// Ambient light level, 0–1. White at 1 is daylight: no light pass.
+    pub ambient_level: f32,
 }
 
 impl Default for MapSettings {
     fn default() -> Self {
-        Self { name: "Untitled".into(), seed: random_seed(), variation: 1.0 }
+        Self { name: "Untitled".into(), seed: random_seed(), variation: 1.0, ambient: 0xffffff, ambient_level: 1.0 }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LightAnim {
+    None,
+    Flicker,
+    Pulse,
+}
+
+/// A light on the map (design/lighting.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Light {
+    pub id: LightId,
+    /// Tile units.
+    pub pos: (f32, f32),
+    /// Radius of full light, in tiles.
+    pub bright: f32,
+    /// Radius where the light ends, in tiles; at least `bright`.
+    pub dim: f32,
+    /// 0xRRGGBB.
+    pub color: u32,
+    pub anim: LightAnim,
+    /// False: a glow that ignores walls.
+    pub shadows: bool,
+    /// GM only; never sent to players.
+    pub hidden: bool,
+    /// Off without being deleted.
+    pub on: bool,
+}
+
+/// Largest light radius, in tiles.
+pub const MAX_LIGHT_RADIUS: f32 = 60.0;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Map {
     pub settings: MapSettings,
     pub layers: Vec<Layer>,
     next_layer_id: LayerId,
+    /// Light ids are unique across the map, so a light keeps its id if it changes layer.
+    next_light_id: LightId,
 }
 
 /// Not cryptographic; only needs to differ between maps.
@@ -296,6 +341,7 @@ impl Map {
             settings: MapSettings::default(),
             layers: vec![Layer::new(1, "Ground", terrains)],
             next_layer_id: 2,
+            next_light_id: 1,
         }
     }
 
@@ -310,6 +356,11 @@ impl Map {
     pub fn alloc_layer_id(&mut self) -> LayerId {
         self.next_layer_id += 1;
         self.next_layer_id - 1
+    }
+
+    pub fn alloc_light_id(&mut self) -> LightId {
+        self.next_light_id += 1;
+        self.next_light_id - 1
     }
 }
 

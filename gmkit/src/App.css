@@ -497,3 +497,167 @@ button.on {
   text-align: right;
   font-size: 12px;
 }
+
+/* Lights (design/lighting.md) */
+.light-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  border: 1px dashed #5a5f6b;
+  border-radius: 6px;
+  cursor: grab;
+  user-select: none;
+}
+
+.light-card:hover {
+  border-color: #8ab4ff;
+}
+
+.light-card .dot,
+.light-row .dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--light-color);
+  box-shadow: 0 0 6px var(--light-color);
+}
+
+body.placing-light,
+body.placing-light * {
+  cursor: grabbing !important;
+}
+
+.light-fields {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.lights .selected-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lights .field input[type="color"],
+.dialog .field input[type="color"] {
+  width: 32px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.lights .checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+/* CheckButton */
+.check-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 5px;
+  border: 1px solid #33363d;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.check-button:hover:not(:disabled) {
+  border-color: #8ab4ff;
+}
+
+.check-button .box {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #5a5f6b;
+  border-radius: 3px;
+  background: #1b1d22;
+}
+
+.check-button.checked .box {
+  border-color: #8ab4ff;
+  background: #8ab4ff;
+  color: #1b1d22;
+}
+
+/* Lights listed under their layer in the layers panel. */
+.layer-lights {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0 0 0 22px;
+}
+
+.light-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.light-row:hover {
+  background: #2c2f36;
+}
+
+.light-row.on {
+  background: #3a4a66;
+}
+
+.light-row.off .dot {
+  background: #777;
+  box-shadow: none;
+}
+
+.light-row .radius {
+  margin-left: auto;
+  color: #8b8f98;
+}
+
+.light-row .delete {
+  padding: 1px 3px;
+  opacity: 0;
+}
+
+.light-row:hover .delete,
+.light-row.on .delete {
+  opacity: 1;
+}
+
+.light-row .delete:hover:not(:disabled) {
+  color: #ff8a80;
+}
+
+.canvas-hint {
+  grid-area: canvas;
+  align-self: end;
+  justify-self: center;
+  z-index: 1;
+  margin-bottom: 16px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgb(20 22 26 / 0.85);
+  color: #d8dbe0;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.field button.on {
+  outline: 1px solid #8ab4ff;
+}
+
+.field input[type="color"] {
+  flex: none;
+}

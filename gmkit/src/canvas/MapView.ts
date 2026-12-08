@@ -1,6 +1,6 @@
 import { Application, Container, Graphics, Sprite, Texture, TextureSource } from "pixi.js";
 import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
-import type { EdgeCoord, LayerId, Terrain, WallType } from "../map/types";
+import type { EdgeCoord, LayerId, Light, LightId, Terrain, WallType } from "../map/types";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
 import type { LibraryId } from "../map/types";
@@ -9,6 +9,7 @@ import type { TerrainTextures } from "./dualgrid";
 import { VariationFilter } from "./variation";
 import { edgeVertices, placeholderWallAtlas, sliceWallAtlas, vertexEdges, vertexParts } from "./walls";
 import type { WallTextures } from "./walls";
+import { LightPass } from "./lighting";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -17,6 +18,8 @@ const CHUNK_PX = TILE_SIZE * CHUNK_SIZE;
 const ZOOM_MIN = 0.1;
 const ZOOM_MAX = 8;
 const ZOOM_START = 2;
+/** Light icon radius, screen px. */
+const LIGHT_ICON_PX = 7;
 /** Below this on-screen tile size the grid is hidden; it would be noise. */
 const GRID_MIN_PX = 8;
 
@@ -143,6 +146,11 @@ export class MapView {
   private grid = new Graphics();
   private edges = new Graphics();
   private hover = new Graphics();
+  private lightPass: LightPass;
+  /** Editor-only light icons and radius rings (design/lighting.md). */
+  private gizmos = new Graphics();
+  private gizmosDirty = true;
+  private selectedLight: LightId | null = null;
   private layers = new Map<LayerId, LayerView>();
   private pool: ChunkView[] = [];
   /** Sprites per library atlas id or `color:<rgb>` placeholder. */
@@ -164,7 +172,8 @@ export class MapView {
     private app: Application,
     private mirror: MapMirror,
   ) {
-    this.world.addChild(this.layerRoot, this.grid, this.edges, this.hover);
+    this.lightPass = new LightPass(app, mirror);
+    this.world.addChild(this.layerRoot, this.lightPass.sprite, this.grid, this.edges, this.gizmos, this.hover);
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);
     this.world.position.set(app.screen.width / 2, app.screen.height / 2);
@@ -173,8 +182,12 @@ export class MapView {
     this.unsubscribe = mirror.subscribe({
       cell: (layer, x, y) => this.onCell(layer, x, y),
       edge: (layer, edge) => this.onEdge(layer, edge),
-      structure: () => this.syncLayers(),
+      structure: () => {
+        this.syncLayers();
+        this.gizmosDirty = true;
+      },
       props: (id) => {
+        this.gizmosDirty = true;
         const l = mirror.layer(id);
         const view = this.layers.get(id);
         if (l && view) this.applyProps(l, view);
@@ -185,6 +198,7 @@ export class MapView {
         else this.applyAllProps();
       },
       applied: () => (this.edgesDirty = true),
+      light: () => (this.gizmosDirty = true),
     });
     this.syncLayers();
     app.ticker.add(this.tick);
@@ -199,6 +213,7 @@ export class MapView {
     }
     for (const textures of this.wallAtlases.values()) textures[0].source.destroy();
     for (const view of this.layers.values()) view.variation.destroy();
+    this.lightPass.destroy();
   }
 
   // Camera ------------------------------------------------------------------
@@ -283,6 +298,79 @@ export class MapView {
     this.showEdges = on;
     this.edgesDirty = on;
     if (!on) this.edges.clear();
+  }
+
+  // Lights --------------------------------------------------------------------
+
+  /** Lighting preview: the light pass over the layers. */
+  setLighting(on: boolean) {
+    this.lightPass.setEnabled(on);
+  }
+
+  /** Radius rings are shown for the selected light only. */
+  setLightGizmos(selected: LightId | null) {
+    this.selectedLight = selected;
+    this.gizmosDirty = true;
+  }
+
+  /** The topmost light whose icon is under the screen point. */
+  lightAt(sx: number, sy: number): Light | null {
+    const s = this.world.scale.x * TILE_SIZE;
+    const [wx, wy] = this.screenToWorld(sx, sy);
+    const lights = this.visibleLights();
+    for (let i = lights.length - 1; i >= 0; i--) {
+      const l = lights[i];
+      if (Math.hypot(l.pos[0] - wx, l.pos[1] - wy) * s <= LIGHT_ICON_PX + 3) return l;
+    }
+    return null;
+  }
+
+  /** Shows a light being dragged in from the panel (icon, rings and its light), or hides it. */
+  setGhost(light: Light | null) {
+    this.lightPass.ghost = light;
+    this.gizmosDirty = true;
+  }
+
+  /** Lights of visible layers, bottom layer first. */
+  private visibleLights() {
+    return this.mirror
+      .allLights()
+      .filter(({ layer }) => layer.visible)
+      .map(({ light }) => light);
+  }
+
+  /** Which radius ring of `light` is under the screen point, if any. */
+  ringAt(sx: number, sy: number, light: Light): "bright" | "dim" | null {
+    const s = this.world.scale.x * TILE_SIZE;
+    const [wx, wy] = this.screenToWorld(sx, sy);
+    const d = Math.hypot(light.pos[0] - wx, light.pos[1] - wy);
+    // Dim first: when the rings coincide, dragging outwards should grow the light.
+    if (Math.abs(d - light.dim) * s <= 6) return "dim";
+    if (Math.abs(d - light.bright) * s <= 6) return "bright";
+    return null;
+  }
+
+  private drawGizmos() {
+    this.gizmosDirty = false;
+    const g = this.gizmos.clear();
+    const px = 1 / this.world.scale.x; // one screen pixel in world units
+    const ghost = this.lightPass.ghost;
+    for (const l of [...this.visibleLights(), ...(ghost ? [ghost] : [])]) {
+      const x = l.pos[0] * TILE_SIZE;
+      const y = l.pos[1] * TILE_SIZE;
+      const selected = l.id === this.selectedLight || l === ghost;
+      if (selected) {
+        const alpha = 0.9;
+        g.circle(x, y, l.dim * TILE_SIZE).stroke({ color: l.color, alpha, width: px });
+        if (l.bright > 0) g.circle(x, y, l.bright * TILE_SIZE).stroke({ color: l.color, alpha, width: 2 * px });
+      }
+      // Icon: a filled dot (gray when off), hollow when hidden from players; white ring when selected.
+      const r = LIGHT_ICON_PX * px;
+      g.circle(x, y, r);
+      if (!l.hidden) g.fill({ color: l.on ? l.color : 0x777777 });
+      g.stroke({ color: selected ? 0xffffff : 0x000000, width: (selected ? 3 : 2) * px });
+      if (l.hidden) g.circle(x, y, r).stroke({ color: l.on ? l.color : 0x777777, width: px, alignment: 1 });
+    }
   }
 
   // Textures ------------------------------------------------------------------
@@ -550,7 +638,10 @@ export class MapView {
       this.drawGrid();
       for (const view of this.layers.values()) view.variation.setCamera(this.world);
       this.edgesDirty = true;
+      this.gizmosDirty = true;
     }
+    this.lightPass.update(this.world, performance.now() / 1000);
+    if (this.gizmosDirty) this.drawGizmos();
     if (this.showEdges && this.edgesDirty && !this.edgesLoading) void this.drawEdges();
   };
 }

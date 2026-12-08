@@ -87,6 +87,12 @@ fn blocking_edges(min: ChunkCoord, max: ChunkCoord, state: Shared<Editor>) -> Ve
     edges::blocking_edges(&state.lock().unwrap().map, min, max)
 }
 
+/// Segments that stop light, per owning chunk (design/lighting.md).
+#[tauri::command]
+fn light_edges(min: ChunkCoord, max: ChunkCoord, state: Shared<Editor>) -> Vec<(ChunkCoord, Vec<edges::Seg>)> {
+    edges::light_edges(&state.lock().unwrap().map, min, max)
+}
+
 #[tauri::command]
 fn library_list(lib: Shared<Library>) -> BTreeMap<LibraryId, LibraryEntry> {
     lib.lock().unwrap().entries()
@@ -127,6 +133,7 @@ pub fn run() {
             save_map,
             load_map,
             blocking_edges,
+            light_edges,
             library_list,
             library_import,
             library_read

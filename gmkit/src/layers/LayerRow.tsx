@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Eye, EyeOff, GripVertical, Lock, LockOpen } from "lucide-react";
+import { Eye, EyeOff, GripVertical, Lock, LockOpen, Trash2 } from "lucide-react";
 import { api } from "../map/api";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { LayerProps } from "../map/types";
+import type { LayerProps, LightId } from "../map/types";
+import { hex } from "../LightsPanel";
+import type { CSSProperties } from "react";
 
 interface Props {
   mirror: MapMirror;
@@ -14,11 +16,13 @@ interface Props {
   onSelect(): void;
   /** Select the card `delta` rows away (↑ = -1). */
   onStep(delta: -1 | 1): void;
+  selectedLight: LightId | null;
+  onSelectLight(id: LightId): void;
   run(p: Promise<unknown>): void;
 }
 
 /** One layer card. Selected cards expand to show opacity. */
-export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, run }: Props) {
+export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, selectedLight, onSelectLight, run }: Props) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: l.id,
     disabled: l.locked,
@@ -126,6 +130,37 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, run }: 
           />
           <span>{Math.round(l.opacity * 100)}%</span>
         </label>
+      )}
+      {l.lights.length > 0 && (
+        <ul className="layer-lights" aria-label={`Lights on ${l.name}`}>
+          {l.lights.map((light) => (
+            <li
+              key={light.id}
+              className={`light-row${light.id === selectedLight ? " on" : ""}${light.on ? "" : " off"}`}
+              style={{ "--light-color": hex(light.color) } as CSSProperties}
+              title={light.hidden ? "Hidden from players" : undefined}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectLight(light.id);
+              }}
+            >
+              <span className="dot" />
+              Light {light.id}
+              {light.hidden && <EyeOff size={12} />}
+              <span className="radius">
+                {Math.round(light.bright * 10) / 10}/{Math.round(light.dim * 10) / 10}
+              </span>
+              <button
+                className="icon delete"
+                title={l.locked ? "Locked layers can't be changed" : "Delete light"}
+                disabled={l.locked}
+                onClick={stop(() => run(api.apply({ type: "EditLight", layer: l.id, old: light, new: null })))}
+              >
+                <Trash2 size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </li>
   );

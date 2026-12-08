@@ -319,4 +319,52 @@ mod tests {
         ed.redo();
         assert_eq!(state(&ed), (None, None), "the failed batch left redo history alone");
     }
+
+    #[test]
+    fn lights_add_edit_remove_undo_and_save() {
+        use crate::map::{Light, LightAnim};
+        let mut ed = Editor::new(crate::map::test_terrains());
+        let torch = Light {
+            id: 0,
+            pos: (2.5, 3.5),
+            bright: 9.0,
+            dim: 8.0,
+            color: 0xffb060,
+            anim: LightAnim::Flicker,
+            shadows: true,
+            hidden: false,
+            on: true,
+        };
+        let added = ed.apply(Command::EditLight { layer: 1, old: None, new: Some(torch.clone()) }).unwrap();
+        let Some(Command::EditLight { new: Some(l), .. }) = added else { panic!("light added") };
+        assert_eq!((l.id, l.bright), (1, 8.0), "id assigned, bright clamped to dim");
+        let moved = Light { pos: (5.5, 5.5), ..l.clone() };
+        ed.apply(Command::EditLight { layer: 1, old: Some(l.clone()), new: Some(moved.clone()) }).unwrap();
+        assert_eq!(ed.map.layers[0].lights, vec![moved.clone()]);
+        assert!(ed.apply(Command::EditLight { layer: 1, old: Some(l.clone()), new: Some(moved.clone()) }).unwrap().is_none(), "no-op");
+        ed.apply(Command::EditLight { layer: 1, old: Some(moved.clone()), new: None }).unwrap();
+        assert!(ed.map.layers[0].lights.is_empty());
+        ed.undo();
+        assert_eq!(ed.map.layers[0].lights, vec![moved.clone()], "undo brings the light back");
+        ed.undo();
+        ed.undo();
+        assert!(ed.map.layers[0].lights.is_empty(), "undo of add removes it");
+        ed.redo();
+        ed.redo();
+        let next = ed.apply(Command::EditLight { layer: 1, old: None, new: Some(torch) }).unwrap();
+        assert!(matches!(next, Some(Command::EditLight { new: Some(Light { id: 2, .. }), .. })), "ids are not reused");
+        let gone = Light { id: 99, ..moved };
+        assert!(ed.apply(Command::EditLight { layer: 1, old: Some(gone), new: None }).is_err(), "unknown light");
+
+        ed.map.layers[0].locked = true;
+        assert!(ed.apply(Command::EditLight { layer: 1, old: None, new: Some(moved.clone()) }).is_err(), "locked layer");
+        ed.map.layers[0].locked = false;
+        assert!(ed.apply(Command::EditLight { layer: 7, old: None, new: Some(moved.clone()) }).is_err(), "unknown layer");
+
+        let dir = std::env::temp_dir().join("gmkit-test-lights");
+        ed.save(&dir).unwrap();
+        let mut loaded = Editor::new(crate::map::test_terrains());
+        loaded.load(&dir).unwrap();
+        assert_eq!(loaded.map.layers[0].lights, ed.map.layers[0].lights);
+    }
 }

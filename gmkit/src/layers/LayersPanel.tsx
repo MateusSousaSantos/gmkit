@@ -8,19 +8,22 @@ import { LayerRow } from "./LayerRow";
 import { api } from "../map/api";
 import { layerMeta } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { LayerId } from "../map/types";
+import type { LayerId, LightId } from "../map/types";
 
 interface Props {
   mirror: MapMirror;
   layers: LayerMirror[];
   selected: LayerId;
   onSelect(id: LayerId): void;
+  selectedLight: LightId | null;
+  /** A light row under a layer was clicked. */
+  onSelectLight(id: LightId): void;
   /** Runs a Rust call and reports its error. */
   run(p: Promise<unknown>): void;
 }
 
 /** Layer cards, top layer first. Drag a grip to reorder (design/layers-ui.md). */
-export function LayersPanel({ mirror, layers, selected, onSelect, run }: Props) {
+export function LayersPanel({ mirror, layers, selected, onSelect, selectedLight, onSelectLight, run }: Props) {
   const [open, setOpen] = useState(true);
   // Order shown between a drop and Rust's `ReorderLayer` echo, so the card doesn't snap back.
   const [pending, setPending] = useState<LayerId[] | null>(null);
@@ -76,6 +79,8 @@ export function LayersPanel({ mirror, layers, selected, onSelect, run }: Props) 
                     selected={l.id === selected}
                     onSelect={() => onSelect(l.id)}
                     onStep={(d) => shown[i + d] && onSelect(shown[i + d].id)}
+                    selectedLight={selectedLight}
+                    onSelectLight={onSelectLight}
                     run={run}
                   />
                 ))}
@@ -99,6 +104,7 @@ export function LayersPanel({ mirror, layers, selected, onSelect, run }: Props) 
                       locked: false,
                       terrains: [],
                       tiles: [],
+                      lights: [],
                     },
                   }),
                 )

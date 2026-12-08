@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, MapData, MapSettings, Terrain, TerrainId } from "./types";
+import type { Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, LightId, MapData, MapSettings, Terrain, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls"> {
@@ -28,6 +28,8 @@ export interface MirrorListener {
   props?(layer: LayerId): void;
   /** Map settings changed; `prev` is what they were (design/map-settings.md). */
   settings?(prev: MapSettings): void;
+  /** A light was added, changed or removed (`null` = the whole list, e.g. on load). */
+  light?(id: LightId | null): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
   applied?(): void;
 }
@@ -41,7 +43,7 @@ const toMirror = ({ tiles, walls, wall_types, ...meta }: Layer): LayerMirror => 
 
 export class MapMirror {
   layers: LayerMirror[] = [];
-  settings: MapSettings = { name: "", seed: 0, variation: 1 };
+  settings: MapSettings = { name: "", seed: 0, variation: 1, ambient: 0xffffff, ambient_level: 1 };
   private listeners = new Set<MirrorListener>();
 
   subscribe(l: MirrorListener) {
@@ -57,6 +59,7 @@ export class MapMirror {
     this.layers = map.layers.map(toMirror);
     this.settings = map.settings;
     this.notify("structure");
+    this.listeners.forEach((s) => s.light?.(null));
   }
 
   get(layer: LayerId | LayerMirror, x: number, y: number): TerrainId | null {
@@ -121,6 +124,32 @@ export class MapMirror {
     this.notify("structure");
   }
 
+  /** Every light with its layer, bottom layer first. */
+  allLights() {
+    return this.layers.flatMap((layer) => layer.lights.map((light) => ({ layer, light })));
+  }
+
+  light(id: LightId) {
+    return this.lightLayer(id)?.lights.find((l) => l.id === id);
+  }
+
+  /** The layer holding light `id`. */
+  lightLayer(id: LightId) {
+    return this.layers.find((l) => l.lights.some((x) => x.id === id));
+  }
+
+  /** Puts `light` in place of the one with its id on `layer` (adding it if new), or removes light `id`. Also previews drags. */
+  setLight(layer: LayerId, id: LightId, light: Light | null) {
+    const lights = this.layer(layer)?.lights;
+    if (!lights) return;
+    const i = lights.findIndex((l) => l.id === id);
+    if (light && i >= 0) lights[i] = light;
+    else if (light) lights.push(light);
+    else if (i >= 0) lights.splice(i, 1);
+    else return;
+    this.listeners.forEach((s) => s.light?.(id));
+  }
+
   /** Live settings while a slider moves; an `EditMap` command commits them. */
   previewSettings(settings: MapSettings) {
     this.setSettings(settings);
@@ -176,8 +205,13 @@ export class MapMirror {
       case "EditMap":
         this.setSettings(cmd.new);
         break;
+      case "EditLight": {
+        const light = cmd.new ?? cmd.old;
+        if (light) this.setLight(cmd.layer, light.id, cmd.new);
+        break;
+      }
     }
-    return cmd.type !== "PaintCells" && cmd.type !== "PaintEdges" && cmd.type !== "EditLayer" && cmd.type !== "EditMap";
+    return cmd.type !== "PaintCells" && cmd.type !== "PaintEdges" && cmd.type !== "EditLayer" && cmd.type !== "EditMap" && cmd.type !== "EditLight";
   }
 
   private notify(event: "structure" | "applied") {
@@ -186,4 +220,4 @@ export class MapMirror {
 }
 
 /** Layer metadata without tiles, for commands where Rust fills in the contents. */
-export const layerMeta = ({ chunks: _, wallChunks: __, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [] });
+export const layerMeta = ({ chunks: _, wallChunks: __, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], lights: [] });

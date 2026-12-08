@@ -1,17 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Eraser, PaintBucket, Paintbrush, Pipette, Settings, SquareDashed } from "lucide-react";
+import { Eraser, Lightbulb, PaintBucket, Paintbrush, Pipette, Settings, SquareDashed } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import { TerrainSwatch } from "./TerrainSwatch";
 import { WallSwatch } from "./WallSwatch";
 import { VariantWeights } from "./VariantWeights";
 import { MapSettingsDialog } from "./MapSettingsDialog";
+import { DEFAULT_LIGHT, LightsPanel } from "./LightsPanel";
 import { LayersPanel } from "./layers/LayersPanel";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
 import type { LayerMirror } from "./map/mirror";
-import type { LayerId, Terrain, TerrainId, WallTypeId } from "./map/types";
+import type { LayerId, LightId, Terrain, TerrainId, WallTypeId } from "./map/types";
 import "./App.css";
 
 type Mode = "paint" | "erase";
@@ -43,13 +44,40 @@ function App() {
   const [altHeld, setAltHeld] = useState(false);
   const picking = altHeld || tool === "pick";
   const [terrain, setTerrain] = useState<TerrainId>(0);
-  // What the draw tools act on: cells, or edge walls (design/walls.md).
-  const [target, setTarget] = useState<"tiles" | "walls">("tiles");
+  // What the draw tools act on: cells, edge walls (design/walls.md), or lights (design/lighting.md).
+  const [target, setTarget] = useState<"tiles" | "walls" | "lights">("tiles");
   const [wallType, setWallType] = useState<WallTypeId>(0);
   const drawWalls = () => {
     setTarget("walls");
     setTools(paintWith);
   };
+  // The light card is being dragged from the panel.
+  const [placing, setPlacing] = useState(false);
+  // Lights move freely unless snap mode is on (S).
+  const [snap, setSnap] = useState(false);
+  const [selectedLight, setSelectedLight] = useState<LightId | null>(null);
+  const selectedRef = useRef(selectedLight);
+  selectedRef.current = selectedLight;
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  // Lighting preview: off by default in the editor so dark maps stay editable.
+  const [lighting, setLighting] = useState(false);
+  const editLights = () => {
+    setTarget("lights");
+    setTools(paintWith);
+  };
+  /** Selects a light (from the map or the layers panel), its layer, and the lights tools. */
+  const selectLight = (id: LightId | null) => {
+    setSelectedLight(id);
+    const layer = id === null ? undefined : mirror.lightLayer(id);
+    if (!layer) return;
+    setLayerId(layer.id);
+    editLights();
+  };
+  const selectLightRef = useRef(selectLight);
+  selectLightRef.current = selectLight;
+  // Stable for children that subscribe with it.
+  const [onSelectLight] = useState(() => (id: LightId | null) => selectLightRef.current(id));
   const [showEdges, setShowEdges] = useState(false);
   const [panelsWidth, setPanelsWidth] = useState(300);
   const [status, setStatus] = useState("");
@@ -68,6 +96,8 @@ function App() {
         setMapName(mirror.settings.name);
       },
       props: () => setLayers([...mirror.layers]),
+      // Lights are listed under their layer.
+      light: () => setLayers([...mirror.layers]),
       settings: () => setMapName(mirror.settings.name),
     });
     const ready = connect(mirror);
@@ -91,7 +121,17 @@ function App() {
       else if (!e.ctrlKey && key === "g") setTools(selectTool("fill"));
       else if (!e.ctrlKey && key === "i") setTools(togglePicker);
       else if (!e.ctrlKey && key === "w") drawWalls();
-      else return;
+      else if (!e.ctrlKey && e.shiftKey && key === "l") setLighting((on) => !on);
+      else if (!e.ctrlKey && key === "l") editLights();
+      else if (!e.ctrlKey && key === "s" && targetRef.current === "lights") setSnap((on) => !on);
+      else if (key === "escape") setSelectedLight(null);
+      else if ((key === "delete" || key === "backspace") && selectedRef.current !== null) {
+        const id = selectedRef.current;
+        const light = mirror.light(id);
+        const layer = mirror.lightLayer(id);
+        if (light && layer) run(api.apply({ type: "EditLight", layer: layer.id, old: light, new: null }));
+        setSelectedLight(null);
+      } else return;
       e.preventDefault();
     };
     const onAlt = (e: KeyboardEvent) => {
@@ -136,6 +176,9 @@ function App() {
         </button>
         <button onClick={() => pickFolder(api.save)}>Save</button>
         <button onClick={() => pickFolder(api.load)}>Open</button>
+        <button className={`icon ${lighting ? "on" : ""}`} onClick={() => setLighting(!lighting)} title="Preview lighting (Shift+L)">
+          <Lightbulb size={16} />
+        </button>
         <button className={showEdges ? "on" : ""} onClick={() => setShowEdges(!showEdges)} title="Show blocking edges (debug)">
           Edges
         </button>
@@ -179,8 +222,17 @@ function App() {
           shape: picking ? "pick" : isShape(tool) ? tool : "free",
           target,
           wall: mode === "paint" ? { ty: wallType } : null,
+          snap,
         }}
         showEdges={showEdges}
+        lighting={lighting}
+        selectedLight={selectedLight}
+        onSelectLight={onSelectLight}
+        placing={placing ? DEFAULT_LIGHT : null}
+        onPlaceEnd={(err) => {
+          setPlacing(false);
+          if (err) setStatus(String(err));
+        }}
         onPick={(layer, t) => {
           setLayerId(layer);
           setTerrain(t);
@@ -194,6 +246,10 @@ function App() {
         }}
       />
 
+      {target === "lights" && (selectedLight !== null || placing) && (
+        <div className="canvas-hint">{snap ? "Snap mode: press S to move lights freely" : "Press S to go to snap mode"}</div>
+      )}
+
       <div
         className="resize"
         title="Drag to resize"
@@ -205,7 +261,15 @@ function App() {
       />
 
       <aside className="sidebar panels">
-        <LayersPanel mirror={mirror} layers={layers} selected={layerId} onSelect={setLayerId} run={run} />
+        <LayersPanel
+          mirror={mirror}
+          layers={layers}
+          selected={layerId}
+          onSelect={setLayerId}
+          selectedLight={selectedLight}
+          onSelectLight={onSelectLight}
+          run={run}
+        />
 
         <section className="tileset">
           <h2>Tileset</h2>
@@ -255,6 +319,18 @@ function App() {
             </div>
           ))}
         </section>
+
+        <LightsPanel
+          mirror={mirror}
+          onStartPlace={() => {
+            setSelectedLight(null);
+            editLights();
+            setPlacing(true);
+          }}
+          selected={selectedLight}
+          onSelect={onSelectLight}
+          run={run}
+        />
       </aside>
 
       {showSettings && <MapSettingsDialog mirror={mirror} run={run} onClose={() => setShowSettings(false)} />}

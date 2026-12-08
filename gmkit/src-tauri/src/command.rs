@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{EdgeCoord, EdgeWall, Layer, LayerId, Map, MapSettings, Terrain, TerrainId, TileCoord};
+use crate::map::{EdgeCoord, EdgeWall, Layer, LayerId, Light, MAX_LIGHT_RADIUS, Map, MapSettings, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -39,6 +39,9 @@ pub enum Command {
     EditLayer { layer: LayerId, old: LayerProps, new: LayerProps },
     /// Replaces the map-wide settings (design/map-settings.md).
     EditMap { old: MapSettings, new: MapSettings },
+    /// Adds (`old: None`), changes or removes (`new: None`) a light on a layer (design/lighting.md).
+    /// Rust assigns the id of an added light.
+    EditLight { layer: LayerId, old: Option<Light>, new: Option<Light> },
     /// Several commands as one undo step, applied in order (e.g. erasing tiles and walls together).
     Batch { commands: Vec<Command> },
 }
@@ -185,10 +188,46 @@ impl Command {
                     return Err("map name is empty".into());
                 }
                 new.variation = new.variation.clamp(0.0, 1.0);
+                new.ambient &= 0xffffff;
+                new.ambient_level = new.ambient_level.clamp(0.0, 1.0);
                 if map.settings == new {
                     return Ok(None);
                 }
                 Self::EditMap { old: map.settings.clone(), new }
+            }
+            Self::EditLight { layer, old, new } => {
+                let target = map.layer(layer).ok_or("unknown layer")?;
+                if target.locked {
+                    return Err("layer is locked".into());
+                }
+                let new = new.map(|mut l| {
+                    if !(l.pos.0.is_finite() && l.pos.1.is_finite() && l.bright.is_finite() && l.dim.is_finite()) {
+                        return Err("light has a bad position or radius");
+                    }
+                    l.dim = l.dim.clamp(0.0, MAX_LIGHT_RADIUS);
+                    l.bright = l.bright.clamp(0.0, l.dim);
+                    l.color &= 0xffffff;
+                    Ok(l)
+                });
+                let new = new.transpose()?;
+                match (old, new) {
+                    (None, None) => return Ok(None),
+                    (None, Some(mut l)) => {
+                        l.id = map.alloc_light_id();
+                        Self::EditLight { layer, old: None, new: Some(l) }
+                    }
+                    (Some(o), new) => {
+                        let id = new.as_ref().map_or(o.id, |n| n.id);
+                        if new.as_ref().is_some_and(|n| n.id != o.id) {
+                            return Err("light id changed".into());
+                        }
+                        let old = map.layer(layer).and_then(|l| l.light(id)).ok_or("unknown light")?.clone();
+                        if new.as_ref() == Some(&old) {
+                            return Ok(None);
+                        }
+                        Self::EditLight { layer, old: Some(old), new }
+                    }
+                }
             }
         };
         Ok(Some(cmd))
@@ -229,6 +268,17 @@ impl Command {
                 layer.opacity = new.opacity;
             }
             Self::EditMap { new, .. } => map.settings = new.clone(),
+            Self::EditLight { layer, old, new } => {
+                let lights = &mut map.layer_mut(*layer).expect("prepared command").lights;
+                match (old, new) {
+                    (_, Some(n)) => match lights.iter_mut().find(|l| l.id == n.id) {
+                        Some(slot) => *slot = n.clone(),
+                        None => lights.push(n.clone()),
+                    },
+                    (Some(o), None) => lights.retain(|l| l.id != o.id),
+                    (None, None) => {}
+                }
+            }
         }
     }
 
@@ -250,6 +300,7 @@ impl Command {
             Self::EditTerrain { layer, old, new } => Self::EditTerrain { layer, old: new, new: old },
             Self::EditLayer { layer, old, new } => Self::EditLayer { layer, old: new, new: old },
             Self::EditMap { old, new } => Self::EditMap { old: new, new: old },
+            Self::EditLight { layer, old, new } => Self::EditLight { layer, old: new, new: old },
         }
     }
 }

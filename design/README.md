@@ -42,7 +42,7 @@ flowchart LR
 | Doc | Covers |
 |---|---|
 | [map-data.md](map-data.md) | Data model, infinite chunks, save format |
-| [map-settings.md](map-settings.md) | Map-wide settings (name, seed, noise strength) and their dialog |
+| [map-settings.md](map-settings.md) | Map-wide settings (name, seed, noise strength, ambient light) and their dialog |
 | [dual-grid.md](dual-grid.md) | Terrain tiles: data grid vs display grid, 16-tile atlases |
 | [library.md](library.md) | Shared tile/image library: built-in and imported art, ids, loading |
 | [walls.md](walls.md) | Thick wall terrains, thin wall/door segments, blocking edges |
@@ -50,7 +50,7 @@ flowchart LR
 | [layers.md](layers.md) | Layer order, visibility, GM-only layers |
 | [layers-ui.md](layers-ui.md) | Layers panel: cards, drag reorder, opacity, lock, rename |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
-| [lighting.md](lighting.md) | Light pass, shadows, fog of war |
+| [lighting.md](lighting.md) | Lights, banded light pass, shadows, light editing; play mode TBD |
 | [tile-variety.md](tile-variety.md) | Breaking up repeated tiles: noise tint, tile variants |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |
 | [networking.md](networking.md) | Second screen window, local server, join flow |

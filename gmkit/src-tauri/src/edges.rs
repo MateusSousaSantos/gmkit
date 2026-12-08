@@ -1,4 +1,5 @@
-//! Blocking edges from wall terrains and edge walls. See design/walls.md.
+//! Blocking edges from wall terrains and edge walls. See design/walls.md;
+//! light edges for shadows: design/lighting.md.
 
 use crate::map::{CHUNK_SIZE, ChunkCoord, EdgeCoord, Map, TileCoord};
 use serde::Serialize;
@@ -32,8 +33,17 @@ fn wall_blocking(map: &Map, edge: EdgeCoord) -> (bool, bool) {
 /// Edges owned by chunks in `min..=max`, merged into straight runs.
 /// Each cell owns its left and top edge, so every edge belongs to exactly one chunk.
 pub fn blocking_edges(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<Edge> {
-    // A chunk can own edges only if it has edge walls, or it or the chunk left of or above it has cells.
-    let chunks: BTreeSet<(i32, i32)> = map
+    let mut edges = Vec::new();
+    for (cx, cy) in owning_chunks(map, min, max) {
+        chunk_edges(map, cx * CHUNK_SIZE, cy * CHUNK_SIZE, &mut edges);
+    }
+    edges
+}
+
+/// Chunks in `min..=max` that can own edges: they have edge walls, or they or the chunk
+/// left of or above them have cells.
+fn owning_chunks(map: &Map, min: ChunkCoord, max: ChunkCoord) -> BTreeSet<(i32, i32)> {
+    map
         .layers
         .iter()
         .flat_map(|l| {
@@ -41,12 +51,111 @@ pub fn blocking_edges(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<Edge> 
             l.tiles.keys().flat_map(|c| [(c.0, c.1), (c.0 + 1, c.1), (c.0, c.1 + 1)]).chain(walls)
         })
         .filter(|&(x, y)| x >= min.0 && x <= max.0 && y >= min.1 && y <= max.1)
-        .collect();
-    let mut edges = Vec::new();
-    for (cx, cy) in chunks {
-        chunk_edges(map, cx * CHUNK_SIZE, cy * CHUNK_SIZE, &mut edges);
+        .collect()
+}
+
+/// A segment that stops light, in tile units.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Seg {
+    pub a: (f32, f32),
+    pub b: (f32, f32),
+}
+
+/// Light edges of chunks in `min..=max`, grouped by owning chunk; chunks without any are left out.
+/// Edge walls block on their grid line. Light-blocking terrain blocks half a tile inside its
+/// cells, so the rim of a thick wall is lit (design/lighting.md).
+pub fn light_edges(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<(ChunkCoord, Vec<Seg>)> {
+    owning_chunks(map, min, max)
+        .into_iter()
+        .filter_map(|(cx, cy)| {
+            let segs = chunk_light_edges(map, cx * CHUNK_SIZE, cy * CHUNK_SIZE);
+            (!segs.is_empty()).then_some((ChunkCoord(cx, cy), segs))
+        })
+        .collect()
+}
+
+/// Calls `emit(line, start, end)` for each run of steps `0..len` on lines `0..len` where `on` holds.
+fn runs(len: i32, on: impl Fn(i32, i32) -> bool, mut emit: impl FnMut(i32, i32, i32)) {
+    for line in 0..len {
+        let mut start = None;
+        for step in 0..=len {
+            match (step < len && on(line, step), start) {
+                (true, None) => start = Some(step),
+                (false, Some(s)) => {
+                    emit(line, s, step);
+                    start = None;
+                }
+                _ => {}
+            }
+        }
     }
-    edges
+}
+
+fn chunk_light_edges(map: &Map, x0: i32, y0: i32) -> Vec<Seg> {
+    let mut out = Vec::new();
+    let seg = |a: (i32, i32), b: (i32, i32), unit: f32| Seg {
+        a: (a.0 as f32 * unit, a.1 as f32 * unit),
+        b: (b.0 as f32 * unit, b.1 as f32 * unit),
+    };
+
+    // Light-blocking terrain on the half-tile grid. Blocking areas are eroded by half a tile
+    // (a half-cell is solid when its cell and the three cells toward its corner all block),
+    // and parts too thin to keep a solid core block along their center line instead.
+    let n = CHUNK_SIZE + 3;
+    let cells: Vec<bool> = (0..n * n).map(|i| blocking(map, TileCoord(x0 - 2 + i % n, y0 - 2 + i / n)).0).collect();
+    let cell = |x: i32, y: i32| cells[((y - y0 + 2) * n + (x - x0 + 2)) as usize];
+    let solid = |sx: i32, sy: i32| {
+        let (x, y) = (sx.div_euclid(2), sy.div_euclid(2));
+        let dx = if sx.rem_euclid(2) == 0 { -1 } else { 1 };
+        let dy = if sy.rem_euclid(2) == 0 { -1 } else { 1 };
+        cell(x, y) && cell(x + dx, y) && cell(x, y + dy) && cell(x + dx, y + dy)
+    };
+    let isolated = |x: i32, y: i32| !(cell(x - 1, y) || cell(x + 1, y) || cell(x, y - 1) || cell(x, y + 1));
+    // Half of a blocking cell's center line, along `line` (odd = through cell centers):
+    // drawn toward a blocking neighbor, and both ways for a cell on its own.
+    let center = |horizontal: bool, line: i32, step: i32| {
+        if line.rem_euclid(2) == 0 {
+            return false;
+        }
+        let across = (line - 1).div_euclid(2);
+        let along = step.div_euclid(2);
+        let d = if step.rem_euclid(2) == 1 { 1 } else { -1 };
+        let at = |a: i32| if horizontal { cell(a, across) } else { cell(across, a) };
+        let alone = if horizontal { isolated(along, across) } else { isolated(across, along) };
+        at(along) && (at(along + d) || alone)
+    };
+    let blocks = |a: bool, b: bool, center: bool| a != b || (!a && !b && center);
+    let (sx0, sy0) = (2 * x0, 2 * y0);
+    runs(
+        2 * CHUNK_SIZE,
+        |line, step| {
+            let (sx, sy) = (sx0 + step, sy0 + line);
+            blocks(solid(sx, sy), solid(sx, sy - 1), center(true, sy, sx))
+        },
+        |line, a, b| out.push(seg((sx0 + a, sy0 + line), (sx0 + b, sy0 + line), 0.5)),
+    );
+    runs(
+        2 * CHUNK_SIZE,
+        |line, step| {
+            let (sx, sy) = (sx0 + line, sy0 + step);
+            blocks(solid(sx, sy), solid(sx - 1, sy), center(false, sx, sy))
+        },
+        |line, a, b| out.push(seg((sx0 + line, sy0 + a), (sx0 + line, sy0 + b), 0.5)),
+    );
+
+    // Edge walls, on their grid lines.
+    let wall = |edge| wall_blocking(map, edge).0;
+    runs(
+        CHUNK_SIZE,
+        |line, step| wall(EdgeCoord::top(x0 + step, y0 + line)),
+        |line, a, b| out.push(seg((x0 + a, y0 + line), (x0 + b, y0 + line), 1.0)),
+    );
+    runs(
+        CHUNK_SIZE,
+        |line, step| wall(EdgeCoord::left(x0 + line, y0 + step)),
+        |line, a, b| out.push(seg((x0 + line, y0 + a), (x0 + line, y0 + b), 1.0)),
+    );
+    out
 }
 
 fn chunk_edges(map: &Map, x0: i32, y0: i32, out: &mut Vec<Edge>) {
@@ -119,6 +228,70 @@ mod tests {
                 e((1, 0), (1, 1)),
             ]
         );
+    }
+
+    #[test]
+    fn light_stops_half_a_tile_inside_thick_walls() {
+        let mut map = Map::new(crate::map::test_terrains());
+        let layer = map.layer_mut(1).unwrap();
+        // A 3×2 block of wall at (2..5, 2..4).
+        for x in 2..5 {
+            for y in 2..4 {
+                layer.set(TileCoord(x, y), Some(WALL));
+            }
+        }
+        let chunks = light_edges(&map, ChunkCoord(-1, -1), ChunkCoord(1, 1));
+        assert_eq!(chunks.len(), 1);
+        let mut segs = chunks[0].1.clone();
+        segs.sort_by(|p, q| (p.a, p.b).partial_cmp(&(q.a, q.b)).unwrap());
+        let s = |a, b| Seg { a, b };
+        assert_eq!(
+            segs,
+            vec![
+                s((2.5, 2.5), (2.5, 3.5)),
+                s((2.5, 2.5), (4.5, 2.5)),
+                s((2.5, 3.5), (4.5, 3.5)),
+                s((4.5, 2.5), (4.5, 3.5)),
+            ]
+        );
+    }
+
+    #[test]
+    fn light_edges_keep_inner_corners_closed() {
+        let mut map = Map::new(crate::map::test_terrains());
+        let layer = map.layer_mut(1).unwrap();
+        // An L of wall: (0..3, 0) and (0, 1..3). The inner corner at (1, 1) must stay sealed.
+        for i in 0..3 {
+            layer.set(TileCoord(i, 0), Some(WALL));
+            layer.set(TileCoord(0, i), Some(WALL));
+        }
+        let segs: Vec<Seg> = light_edges(&map, ChunkCoord(-1, -1), ChunkCoord(1, 1)).into_iter().flat_map(|c| c.1).collect();
+        let touches = |p: (f32, f32)| segs.iter().filter(|s| s.a == p || s.b == p).count();
+        assert_eq!(touches((0.5, 0.5)), 2, "the inner outline turns at (0.5, 0.5)");
+        assert!(segs.contains(&Seg { a: (0.5, 0.5), b: (2.5, 0.5) }));
+        assert!(segs.contains(&Seg { a: (0.5, 0.5), b: (0.5, 2.5) }));
+    }
+
+    #[test]
+    fn single_wall_cell_blocks_with_a_cross() {
+        let mut map = Map::new(crate::map::test_terrains());
+        map.layer_mut(1).unwrap().set(TileCoord(5, 5), Some(WALL));
+        let mut segs: Vec<Seg> = light_edges(&map, ChunkCoord(0, 0), ChunkCoord(0, 0)).into_iter().flat_map(|c| c.1).collect();
+        segs.sort_by(|p, q| (p.a, p.b).partial_cmp(&(q.a, q.b)).unwrap());
+        assert_eq!(segs, vec![Seg { a: (5.0, 5.5), b: (6.0, 5.5) }, Seg { a: (5.5, 5.0), b: (5.5, 6.0) }]);
+    }
+
+    #[test]
+    fn edge_walls_block_light_on_the_grid_line() {
+        use crate::map::EdgeWall;
+        let mut map = Map::new(crate::map::test_terrains());
+        let layer = map.layer_mut(1).unwrap();
+        layer.wall_types = crate::map::test_wall_types();
+        layer.set_wall(EdgeCoord::top(3, 3), Some(EdgeWall { ty: 0 }));
+        layer.set_wall(EdgeCoord::top(4, 3), Some(EdgeWall { ty: 1 }));
+        layer.set_wall(EdgeCoord::corner(8, 8), Some(EdgeWall { ty: 0 }));
+        let segs: Vec<Seg> = light_edges(&map, ChunkCoord(0, 0), ChunkCoord(0, 0)).into_iter().flat_map(|c| c.1).collect();
+        assert_eq!(segs, vec![Seg { a: (3.0, 3.0), b: (5.0, 3.0) }], "singles block nothing");
     }
 
     #[test]
