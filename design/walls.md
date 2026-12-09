@@ -99,11 +99,17 @@ Built-in wall types live in `library/wall/walls.json` + PNGs, with the same mani
 |---|---|
 | Walls panel (W) | Under the Tileset: pick a wall type. The draw tools then act on walls until a terrain is picked. |
 | Paint | Drag along grid lines to draw walls (snaps to vertices, steps on the dominant axis). Click without dragging to place a single on the nearest corner. |
-| Erase (or right button) | Works on cells exactly like erasing tiles, in tiles or walls mode: each erased cell loses its tile and every wall and single on its 4 edges and 4 corners, in one undo step. Rectangle and bucket erase clear everything inside. |
+| Erase (or right button) | Context-driven, in tiles or walls mode. Over a wall or single (within ¼ tile), the eraser outlines that piece and removes only it; the tile stays. Elsewhere it works on cells: each erased cell loses its tile and every wall and single on its 4 edges and 4 corners, in one undo step. Rectangle and bucket follow the same rule by where they start: a rectangle started on a wall removes only the walls on its cells, the bucket on a wall removes the whole connected wall (within the view). |
 | Rectangle (paint) | Drag between two vertices to outline a room. |
 | Picker (I / Alt) | Picks the wall type of the nearest edge, or of the single on the nearest corner. |
 
 `PaintEdges { layer, edges: Vec<EdgeChange { edge, old, new }> }` is one undo step per drag, like `PaintCells`. An erase sends `Batch { commands: [PaintCells, PaintEdges] }` so both undo together.
+
+| Eraser decision | Why |
+|---|---|
+| Hit tolerance ¼ tile from the edge segment or corner, in world units | Matches the sprite thickness at every zoom; singles win over edges at a corner. |
+| A drag (freehand or rectangle) keeps the mode it started in | Starting on a wall erases only walls the pointer passes over (sampled every 0.1 tile); starting on a cell erases cells as before. No surprise tile loss mid-drag. |
+| Wall-only erase is a plain `PaintEdges` | Nothing else changes, so no `Batch`. |
 
 ## Blocking edges
 

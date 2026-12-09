@@ -29,11 +29,12 @@ struct Layer { ..., lights: Vec<Light> }   // ids unique across the map
 
 ## Look
 
-Banded falloff: full light inside `bright`, then 3 steps down to dark at `dim` (60 %, 40 %, 20 %). Distances are measured to the art pixel, so band edges are pixel-aligned like the art.
+Banded falloff: full light inside `bright`, then 3 steps down to dark at `dim` (60 %, 40 %, 20 %). Distances are measured to the art pixel, so band edges are pixel-aligned like the art. Each band edge is a 16 px ordered-dither fringe (8×8 Bayer).
 
 | Decision | Why |
 |---|---|
 | 4 bands, fixed in the shader | Suits 32 px pixel art and makes bright vs dim readable. A setting later is one uniform. |
+| Bayer dither on band edges, anchored to world pixels, at most half a band wide | Hides the hard steps in a pixel-art way; the pattern stays put when panning or flickering. Shafts get it too. |
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
 | Ambient Day (white, 100 %) skips the light pass | Outdoor maps cost nothing. |

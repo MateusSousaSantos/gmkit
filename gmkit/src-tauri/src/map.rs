@@ -338,6 +338,8 @@ pub struct Area {
     pub roof: Option<LibraryId>,
     /// Roof not drawn for players.
     pub open: bool,
+    /// Tiles light travels through openings, in and out; 0 = sealed (design/areas.md, Openings).
+    pub opening_reach: u8,
     /// Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms).
     pub parent: Option<AreaId>,
 }
@@ -355,6 +357,7 @@ impl Area {
             ambient: Ambient::Own { color: 0, level: 0.0 },
             roof: None,
             open: false,
+            opening_reach: 4,
             parent: None,
         }
     }

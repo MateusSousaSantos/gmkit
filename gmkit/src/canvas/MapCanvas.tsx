@@ -4,18 +4,20 @@ import { MapView } from "./MapView";
 import { api } from "../map/api";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, Light, LightId, TerrainId } from "../map/types";
-import { cellPieces, edgeKey, nearestEdge, rectOutline, vertexPath } from "./walls";
+import { cellPieces, connectedWalls, edgeKey, nearestEdge, rectOutline, samplePath, vertexPath, wallAt } from "./walls";
 
 export interface Brush {
   layer: LayerId;
   /** Terrain painted by the left button; `null` erases. Right button always erases. */
   terrain: TerrainId | null;
-  /** Freehand strokes, a dragged rectangle, a flood fill bounded by the view, or the terrain picker. */
-  shape: "free" | "rect" | "fill" | "pick";
+  /** Freehand strokes, a dragged rectangle, a flood fill bounded by the view, the terrain picker,
+   * or no tool (the left button pans). */
+  shape: "free" | "rect" | "fill" | "pick" | "none";
   /** Paint cells, draw edge walls along grid lines (design/walls.md), or place and edit lights (design/lighting.md). */
   target: "tiles" | "walls" | "lights" | "areas";
   /** Wall placed by the left button in walls mode (a click places a single on a corner, a drag places walls);
-   * `null` erases. Erasing works on cells in both modes and removes their tiles and walls together. */
+   * `null` erases. Erasing works on cells in both modes and removes their tiles and walls together,
+   * except an erase (freehand, rectangle or bucket) that starts on a wall or single, which removes only wall pieces. */
   wall: EdgeWall | null;
   /** Lights snap to cell centers and radii to whole tiles; otherwise they move freely. */
   snap: boolean;
@@ -216,7 +218,7 @@ function attachInput(
   let stroke: {
     layer: LayerId;
     terrain: TerrainId | null;
-    shape: Exclude<Brush["shape"], "pick">;
+    shape: Exclude<Brush["shape"], "pick" | "none">;
     cells: Map<string, Cell>;
     /** Walls removed by erasing, keyed by `edgeKey`. */
     edges: Map<string, EdgeChange>;
@@ -237,6 +239,9 @@ function attachInput(
     last: [number, number];
     moved: boolean;
   } | null = null;
+  /** An erase that started on a wall: removes only wall pieces. Freehand takes those it passes over;
+   * a rectangle (`rect` = start cell) takes those on the cells it covers. */
+  let wallErase: { layer: LayerId; edges: Map<string, EdgeChange>; last: [number, number]; rect?: [number, number] } | null = null;
   /** Painting or erasing area cells (design/areas.md); `value` is the area painted, `null` erases. */
   let areaStroke: {
     value: AreaId | null;
@@ -364,7 +369,7 @@ function attachInput(
       brush.target === "areas"
         ? !brush.erase && brush.area === null && brush.shape !== "fill" && brush.shape !== "pick"
         : mirror.layer(brush.layer)?.locked;
-    canvas.style.cursor = spaceHeld ? "grab" : brush.shape === "pick" ? PICK_CURSOR : locked ? "not-allowed" : "";
+    canvas.style.cursor = panning ? "grabbing" : spaceHeld || brush.shape === "none" ? "grab" : brush.shape === "pick" ? PICK_CURSOR : locked ? "not-allowed" : "";
   };
 
   /** The active layer's terrain if the cell has one, else the topmost visible layer's. */
@@ -399,15 +404,28 @@ function attachInput(
   };
 
   const commitWalls = () => {
-    if (!wallStroke) return;
-    const { layer, edges } = wallStroke;
-    wallStroke = null;
-    if (edges.size === 0) return;
+    const s = wallStroke ?? wallErase;
+    wallStroke = wallErase = null;
+    if (!s || s.edges.size === 0) return;
+    const { layer, edges } = s;
     const list = [...edges.values()];
     api.apply({ type: "PaintEdges", layer, edges: list }).catch((err) => {
       console.error("walls rejected:", err);
       for (const c of list) mirror.setWall(layer, c.edge, c.old);
     });
+  };
+
+  /** The active layer's wall piece under a world position, for the context eraser. */
+  const wallUnder = (layer: LayerId, [px, py]: [number, number]) => wallAt((e) => mirror.getWall(layer, e), px, py);
+  /** Freehand erase in tiles or walls mode: over a wall it erases only walls. */
+  const erasesWalls = (b: Brush) => (b.target === "tiles" || b.target === "walls") && b.erase && (b.shape === "free" || b.shape === "rect" || b.shape === "fill");
+  /** Wall pieces on the cells of the rectangle from `a` to `b`: what a rectangle erase over walls removes. */
+  const wallsInRect = (layer: LayerId, a: [number, number], b: [number, number]) => {
+    const found = new Map<string, EdgeCoord>();
+    for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++)
+      for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++)
+        for (const piece of cellPieces(x, y)) if (mirror.getWall(layer, piece)) found.set(edgeKey(piece), piece);
+    return [...found.values()];
   };
 
   // Optimistic, like `paint`.
@@ -492,7 +510,7 @@ function attachInput(
     canvas.setPointerCapture(e.pointerId);
     if (e.button === 1 || (e.button === 0 && spaceHeld)) {
       panning = true;
-      return;
+      return updateCursor();
     }
     if (e.button !== 0 && e.button !== 2) return;
     const brush = getBrush();
@@ -503,6 +521,11 @@ function attachInput(
       else if (e.button === 0 && brush.target === "walls") pickWallAt(...view.screenToWorld(e.offsetX, e.offsetY));
       else if (e.button === 0) pickAt(...tile);
       return;
+    }
+    // No tool: the left button pans.
+    if (brush.shape === "none") {
+      if (e.button === 0) panning = true;
+      return updateCursor();
     }
     // Lights belong to the map, not to a layer, so a locked layer doesn't stop them.
     if (brush.target === "lights") return lightDown(e);
@@ -518,6 +541,24 @@ function attachInput(
       return;
     }
     const terrain = e.button === 2 ? null : brush.terrain;
+    // An erase that starts on a wall or single erases only walls: freehand for the whole drag,
+    // a rectangle the walls on its cells, the bucket the whole connected wall.
+    if (terrain === null) {
+      const at = view.screenToWorld(e.offsetX, e.offsetY);
+      const hit = wallUnder(layer.id, at);
+      if (hit) {
+        wallErase = { layer: layer.id, edges: new Map(), last: at };
+        if (brush.shape === "rect") {
+          wallErase.rect = wallErase.last = tile;
+          return view.setHoverEdges(wallsInRect(layer.id, tile, tile));
+        }
+        const pieces = brush.shape === "fill" ? connectedWalls((p) => mirror.getWall(layer.id, p), hit, view.visibleCells()) : [hit];
+        for (const p of pieces) paintEdge(p, null, wallErase);
+        view.setHoverEdges([]);
+        if (brush.shape === "fill") commitWalls();
+        return;
+      }
+    }
     stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), edges: new Map(), lights: new Map(), start: tile, last: tile };
     if (brush.shape === "free") paint(...tile);
     if (brush.shape === "fill") {
@@ -530,11 +571,16 @@ function attachInput(
     const tile = view.screenToTile(e.offsetX, e.offsetY);
     view.setPointerTile(tile);
     const b = getBrush();
+    if (b.shape === "none" && !e.altKey) {
+      view.setHover(null);
+      if (panning) view.panBy(e.movementX, e.movementY);
+      return;
+    }
     if (b.target === "lights" && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
       view.setHover(null);
       return lightMove(e);
     }
-    if (getBrush().target === "walls" && getBrush().wall && getBrush().shape !== "pick" && !e.altKey && !stroke) {
+    if (getBrush().target === "walls" && getBrush().wall && getBrush().shape !== "pick" && !e.altKey && !stroke && !wallErase) {
       updateCursor();
       if (panning) return view.panBy(e.movementX, e.movementY);
       const v = vertexAt(e);
@@ -555,6 +601,29 @@ function attachInput(
     view.setHover(rectStart, tile);
     updateCursor();
     if (panning) return view.panBy(e.movementX, e.movementY);
+    if (wallErase || (!stroke && erasesWalls(b) && b.shape !== "pick" && !e.altKey)) {
+      // Outline the wall the eraser would take; during a wall erase, never the cell.
+      const at = view.screenToWorld(e.offsetX, e.offsetY);
+      const layer = wallErase?.layer ?? b.layer;
+      if (wallErase?.rect) {
+        wallErase.last = tile;
+        return view.setHoverEdges(wallsInRect(layer, wallErase.rect, tile));
+      }
+      if (wallErase) {
+        for (const p of samplePath(wallErase.last, at)) {
+          const hit = wallUnder(layer, p);
+          if (hit) paintEdge(hit, null, wallErase);
+        }
+        wallErase.last = at;
+      }
+      const hover = wallUnder(layer, at);
+      // The bucket previews the whole connected wall it would take.
+      if (hover && !wallErase && b.shape === "fill")
+        view.setHoverEdges(connectedWalls((p) => mirror.getWall(layer, p), hover, view.visibleCells()));
+      else if (hover) view.setHoverEdges([hover]);
+      else if (wallErase) view.setHover(null);
+      if (wallErase) return;
+    }
     if (areaStroke) {
       if (!areaStroke.rect) for (const [x, y] of line(areaStroke.last, tile)) paintArea(x, y);
       areaStroke.last = tile;
@@ -567,7 +636,16 @@ function attachInput(
   };
 
   const onUp = () => {
-    panning = false;
+    if (panning) {
+      panning = false;
+      updateCursor();
+    }
+    if (wallErase) {
+      const s = wallErase;
+      if (s.rect) for (const p of wallsInRect(s.layer, s.rect, s.last as [number, number])) paintEdge(p, null, s);
+      view.setHoverEdges([]);
+      return commitWalls();
+    }
     if (lightDrag) return lightUp();
     if (areaStroke) {
       const { start: a, last: b, rect } = areaStroke;

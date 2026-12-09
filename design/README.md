@@ -45,6 +45,7 @@ flowchart LR
 | [map-settings.md](map-settings.md) | Map-wide settings (name, seed, noise strength, ambient light) and their dialog |
 | [dual-grid.md](dual-grid.md) | Terrain tiles: data grid vs display grid, 16-tile atlases |
 | [library.md](library.md) | Shared tile/image library: built-in and imported art, ids, loading |
+| [editor-tools.md](editor-tools.md) | Toolbar tools, no-tool state, sidebar layout |
 | [walls.md](walls.md) | Thick wall terrains, thin wall/door segments, blocking edges |
 | [commands.md](commands.md) | Edit pipeline, undo/redo, sync messages |
 | [layers.md](layers.md) | Layer order, visibility, GM-only layers |

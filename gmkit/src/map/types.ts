@@ -112,6 +112,8 @@ export interface Area {
   roof: LibraryId | null;
   /** Roof not drawn for players. */
   open: boolean;
+  /** Tiles light travels through openings, in and out; 0 = sealed (design/areas.md, Openings). */
+  opening_reach: number;
   /** Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms). */
   parent: AreaId | null;
 }

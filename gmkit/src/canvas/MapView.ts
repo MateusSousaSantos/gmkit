@@ -23,7 +23,7 @@ const ZOOM_START = 2;
 const LIGHT_ICON_PX = 7;
 /** Below this on-screen tile size the grid is hidden; it would be noise. */
 const GRID_MIN_PX = 8;
-/** Opacity of the roof over open rooms and the room under the cursor, in the editor (design/areas.md). */
+/** Opacity of the roof over the room under the cursor, in the editor (design/areas.md). Open rooms have none. */
 const ROOF_FADE = 0.3;
 
 /**
@@ -434,8 +434,8 @@ export class MapView {
 
   /**
    * One dual-grid tiling per roofed building, over its own and its rooms' cells, in two groups:
-   * see-through cells (open, or under the pointer) faded below, the closed roof on top so its
-   * edge wraps around them (design/areas.md, Rooms).
+   * the room under the pointer faded below, the closed roof on top so its edge wraps around it.
+   * Open rooms get no roof at all; the closed roof's edge wraps around them too (design/areas.md, Rooms).
    */
   private drawRoofs() {
     this.roofsDirty = false;
@@ -453,8 +453,8 @@ export class MapView {
     const priority = new Map<AreaId, number>();
     for (const a of this.mirror.areas) {
       const i = this.roofPriority.get(a.parent ?? a.id);
-      const seeThrough = this.mirror.isOpen(a.id) || a.id === this.hoverArea;
-      priority.set(a.id, i === undefined ? -1 : 2 * i + (seeThrough ? 0 : 1));
+      const hovered = a.id === this.hoverArea;
+      priority.set(a.id, i === undefined || this.mirror.isOpen(a.id) ? -1 : 2 * i + (hovered ? 0 : 1));
     }
     const needed = new Set<string>();
     for (const key of this.mirror.areaChunks.keys()) {

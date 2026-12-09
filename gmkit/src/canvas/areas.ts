@@ -2,7 +2,7 @@
 
 import type { Graphics } from "pixi.js";
 import { CHUNK_SIZE, parseKey } from "../map/types";
-import type { AreaId } from "../map/types";
+import type { AreaId, EdgeCoord } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { TILE_SIZE } from "./dualgrid";
 
@@ -92,3 +92,96 @@ export function drawAreaAmbient(g: Graphics, mirror: MapMirror) {
 
 /** True if any area replaces the map ambient, so the light pass can't be skipped. */
 export const hasIndoorAmbient = (mirror: MapMirror) => mirror.areas.some((a) => a.parent === null && a.ambient !== "Outdoor");
+
+/** A run of border edges light passes through, both ways (design/areas.md, Openings). Tile units. */
+export interface Opening {
+  /** Building (or plain area) the light falls into; masked to its cells, rooms included. */
+  root: AreaId;
+  reach: number;
+  a: [number, number];
+  b: [number, number];
+  /** Unit normal pointing into the area. */
+  n: [number, number];
+}
+
+/** Openings of every area with its own ambient: border edges to outdoor cells that don't block light. */
+export function openings(mirror: MapMirror): Opening[] {
+  const blocks = (x: number, y: number) =>
+    mirror.layers.some((l) => {
+      const t = mirror.get(l, x, y);
+      return t !== null && !!l.terrains.find((tt) => tt.id === t)?.blocks_light;
+    });
+  const wall = (edge: EdgeCoord) => mirror.layers.some((l) => mirror.getWall(l, edge) !== null);
+  const outdoor = (x: number, y: number) => {
+    const a = mirror.areaAt(x, y);
+    return a === null || mirror.rootArea(a)?.ambient === "Outdoor";
+  };
+  // Per root, side and grid line: positions along the line of open edges.
+  const runs = new Map<string, { root: AreaId; reach: number; side: number; line: number; at: number[] }>();
+  for (const [key, chunk] of mirror.areaChunks) {
+    const [cx, cy] = parseKey(key);
+    chunk.forEach((id, i) => {
+      if (id === null) return;
+      const root = mirror.rootArea(id);
+      if (!root || root.ambient === "Outdoor" || root.opening_reach <= 0) return;
+      const x = cx * CHUNK_SIZE + (i % CHUNK_SIZE);
+      const y = cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE);
+      if (blocks(x, y)) return;
+      // side: 0 N, 1 S, 2 W, 3 E; the edge, its grid line and position along it.
+      const sides: [number, number, EdgeCoord, number, number][] = [
+        [x, y - 1, { cell: [x, y], side: "Top" }, y, x],
+        [x, y + 1, { cell: [x, y + 1], side: "Top" }, y + 1, x],
+        [x - 1, y, { cell: [x, y], side: "Left" }, x, y],
+        [x + 1, y, { cell: [x + 1, y], side: "Left" }, x + 1, y],
+      ];
+      sides.forEach(([nx, ny, edge, line, at], side) => {
+        if (!outdoor(nx, ny) || blocks(nx, ny) || wall(edge)) return;
+        const k = `${root.id}|${side}|${line}`;
+        let run = runs.get(k);
+        if (!run) runs.set(k, (run = { root: root.id, reach: root.opening_reach, side, line, at: [] }));
+        run.at.push(at);
+      });
+    });
+  }
+  const normals: [number, number][] = [
+    [0, 1],
+    [0, -1],
+    [1, 0],
+    [-1, 0],
+  ];
+  const out: Opening[] = [];
+  for (const { root, reach, side, line, at } of runs.values()) {
+    at.sort((p, q) => p - q);
+    let start = 0;
+    for (let i = 1; i <= at.length; i++) {
+      if (i < at.length && at[i] === at[i - 1] + 1) continue;
+      const [from, to] = [at[start], at[i - 1] + 1];
+      const horizontal = side < 2;
+      out.push({
+        root,
+        reach,
+        a: horizontal ? [from, line] : [line, from],
+        b: horizontal ? [to, line] : [line, to],
+        n: normals[side],
+      });
+      start = i;
+    }
+  }
+  return out;
+}
+
+/** An area's own ambient as linear 0–1 rgb (black for Outdoor): what shines out of its openings. */
+export function ownAmbient(mirror: MapMirror, id: AreaId) {
+  const a = mirror.rootArea(id)?.ambient;
+  if (!a || a === "Outdoor") return [0, 0, 0];
+  const { color, level } = a.Own;
+  return [(color >> 16) & 255, (color >> 8) & 255, color & 255].map((c) => (c / 255) * level);
+}
+
+/** Fills `g` with the cells of `root` and its rooms: the mask for its openings' light. */
+export function drawAreaMask(g: Graphics, mirror: MapMirror, root: AreaId) {
+  g.clear();
+  for (const [x, y, w, a] of areaRuns(mirror)) {
+    if (mirror.rootArea(a)?.id === root) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color: 0xffffff });
+  }
+}

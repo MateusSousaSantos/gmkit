@@ -14,6 +14,7 @@ struct Area {
   ambient: Ambient,            // default Own { black, 0 }
   roof: Option<LibraryId>,     // a terrain atlas from the library
   open: bool,                  // roof not drawn for players
+  opening_reach: u8,           // tiles light travels through openings, in and out; 0 = sealed
   parent: Option<AreaId>,      // Some = a room of that area
 }
 struct AreaChunk(Vec<Option<AreaId>>);   // 32×32, like tile chunks
@@ -47,7 +48,7 @@ flowchart LR
   L --> R["Root: parent, or itself"]
   R --> A[Ambient, roof tiles, color]
   L --> O{"Room or root open?"}
-  O -- yes --> CUT[No roof on this cell for players; faded in the editor]
+  O -- yes --> CUT[No roof on this cell, for players and in the editor]
   O -- no --> ROOF[Roof]
 ```
 
@@ -103,11 +104,40 @@ flowchart LR
 | Roofs draw above the light texture, tinted by map ambient only | A roof is outside: dark blue at night, and a lamp inside doesn't shine through it. |
 | Roofs block neither light nor movement | They are a cover drawn on top, not walls. |
 
+## Openings
+
+Light passes through an area's openings both ways, as shafts with wall shadows: a doorway or a removed wall lets daylight (or moonlight) fall a few tiles into the room, and the room's own ambient (a warm lit tavern) shine a few tiles out.
+
+An **opening** is an edge on the border of an area with its own ambient that does not block light (no edge wall, no blocking terrain) and whose other cell is outdoors (no area, or an `Outdoor` area). Consecutive opening edges on one line form one opening.
+
+```mermaid
+flowchart LR
+  B[Area border edges] --> O{"Blocks light?"}
+  O -- no, other side outdoors --> M[Merge runs on one line]
+  M --> IN["In: virtual light ½ width outside, masked to the building's cells, color = map ambient"]
+  M --> OUT["Out: virtual light ½ width inside, masked to everything else, color = area ambient"]
+  E[Light edges] --> IN & OUT
+  IN & OUT --> F["Banded falloff by distance to the opening, out to opening_reach"]
+  F --> T[Added to the light texture]
+```
+
+| Decision | Why |
+|---|---|
+| Openings are derived from walls and areas, never stored | Removing a wall opens it, building one closes it; windows later are a wall kind that blocks movement but not light, and need nothing here. |
+| A shaft is a light placed behind the opening on the side the light comes from, its polygon masked to the other side | Reuses the visibility polygons and banded shader; walls beside the opening cut the cone, and a shaft never brightens the side it comes from. |
+| Falloff measured from the opening segment, full for the first tile then the 3 bands | A wide gap lights evenly along its width and reads like the other lights. |
+| In: map ambient; out: the area's own ambient | Day gives a bright shaft in, night a dim blue one; a dark house (black ambient) sends nothing out. |
+| One `opening_reach` per area, both ways, default 4, in the area modal; rooms use their building's | A cellar can be sealed (0), a barn with big doors can take more. |
+| Only between an area and outdoors; no spill between two indoor areas | A lit room bleeding into a dark hallway is what placed lights already do. |
+| Placed lights are unchanged | They already shine out through openings, stopped only by walls. |
+| Detection's sealed doorways (gaps ≤ 2) are openings for light | Sealing is only for finding rooms, same as for movement. |
+| Recomputed with the light edge cache (tiles, walls) and on area edits | Same invalidation as lights. |
+
 ## Visibility
 
 | View | Roofs |
 |---|---|
-| Editor | Hidden unless the roof button in the top bar (Shift+R) is on; off by default like the lighting preview. When on, open cells and the room (or building) under the cursor fade to 30%; the closed roof's edge wraps around them. |
+| Editor | Hidden unless the roof button in the top bar (Shift+R) is on; off by default like the lighting preview. When on, open rooms and buildings show no roof (0%) and the room (or building) under the cursor fades to 30%; the closed roof's edge wraps around them. |
 | Player | Drawn except over open rooms and open buildings. |
 | GM in play mode | Drawn faded. |
 
@@ -121,7 +151,7 @@ Areas  (A)                       [👁]     Area: Tavern                    [x]
  ■ Tavern         [🚪] [⚙] [🗑]            Color    ■
    ■ Hall         [🚪] [⚙] [🗑]            Ambient  (•) Own ■ ▬○──── 0%
    ■ Kitchen      [🚪] [⚙] [🗑]                     ( ) Outdoor
- ■ Canopy         [🚪] [⚙] [🗑]
+ ■ Canopy         [🚪] [⚙] [🗑]            Reach    ▬▬○── 4 tiles through openings
                                           Roof     [Thatch ▾ | none]
                                           [ ] Open (players don't see the roof)
 ```

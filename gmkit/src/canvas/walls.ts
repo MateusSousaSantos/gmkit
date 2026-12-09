@@ -135,3 +135,62 @@ export const cellPieces = (x: number, y: number): EdgeCoord[] => [
   { cell: [x, y + 1], side: "Corner" },
   { cell: [x + 1, y + 1], side: "Corner" },
 ];
+
+/** How close (in tiles) the pointer must be to a wall or single for the eraser to take just that piece.
+ * A quarter tile: the placeholder wall is 1/4 tile thick, so this covers it with some slack. */
+export const WALL_HIT = 0.25;
+
+/**
+ * The wall piece under a position, if any: a single within `tol` of its corner first,
+ * else the nearest edge wall within `tol` of its segment.
+ */
+export function wallAt(get: (e: EdgeCoord) => EdgeWall | null, px: number, py: number, tol = WALL_HIT): EdgeCoord | null {
+  const vx = Math.round(px);
+  const vy = Math.round(py);
+  const corner: EdgeCoord = { cell: [vx, vy], side: "Corner" };
+  if (Math.hypot(px - vx, py - vy) <= tol && get(corner)) return corner;
+  // The cell's 4 edges and the 4 edges at the nearest vertex cover every edge within tol.
+  const x = Math.floor(px);
+  const y = Math.floor(py);
+  const candidates = [...cellPieces(x, y).slice(0, 4), ...vertexEdges(vx, vy)];
+  let best: EdgeCoord | null = null;
+  let bestD = tol;
+  for (const e of candidates) {
+    const [[ax, ay], [bx, by]] = edgeVertices(e);
+    const d = Math.hypot(px - Math.min(Math.max(px, ax), bx), py - Math.min(Math.max(py, ay), by));
+    if (d <= bestD && get(e)) [best, bestD] = [e, d];
+  }
+  return best;
+}
+
+/** Positions from `a` to `b` (inclusive of `b`) at most `step` tiles apart, so fast drags miss nothing. */
+export function* samplePath([ax, ay]: [number, number], [bx, by]: [number, number], step = 0.1) {
+  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+  for (let i = 1; i <= n; i++) yield [ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n] as [number, number];
+}
+
+/**
+ * Wall pieces joined to `start` through shared vertices (edges and singles alike), within `bounds`
+ * (cells, inclusive; the view). The bucket eraser removes these.
+ */
+export function connectedWalls(
+  get: (e: EdgeCoord) => EdgeWall | null,
+  start: EdgeCoord,
+  b: { x0: number; y0: number; x1: number; y1: number },
+): EdgeCoord[] {
+  const found = new Map<string, EdgeCoord>([[edgeKey(start), start]]);
+  const stack = [start];
+  while (stack.length) {
+    for (const [vx, vy] of edgeVertices(stack.pop()!)) {
+      if (vx < b.x0 || vx > b.x1 + 1 || vy < b.y0 || vy > b.y1 + 1) continue;
+      for (const e of [...vertexEdges(vx, vy), { cell: [vx, vy], side: "Corner" } as EdgeCoord]) {
+        const key = edgeKey(e);
+        if (!found.has(key) && get(e)) {
+          found.set(key, e);
+          stack.push(e);
+        }
+      }
+    }
+  }
+  return [...found.values()];
+}

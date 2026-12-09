@@ -13,7 +13,7 @@ interface Props {
   onClose(): void;
 }
 
-/** One area's options (design/areas.md): name, color, ambient, roof, open. */
+/** One area's options (design/areas.md): name, color, ambient, daylight reach, roof, open. */
 export function AreaDialog({ mirror, id, run, onClose }: Props) {
   const [area, setArea] = useState(() => mirror.area(id));
   // Last value Rust accepted; a rejected edit puts the preview back to it.
@@ -151,6 +151,21 @@ export function AreaDialog({ mirror, id, run, onClose }: Props) {
                     onKeyUp={() => commit(mirror.area(id)!)}
                   />
                   <span className="value">{level}%</span>
+                </label>
+              )}
+              {own && (
+                <label className="field" title="How far light passes through doorways and gaps in the walls: daylight in, this ambient out; 0 = sealed">
+                  <span className="prop">Reach</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={12}
+                    value={area.opening_reach}
+                    onChange={(e) => preview({ ...area, opening_reach: Number(e.target.value) })}
+                    onPointerUp={() => commit(mirror.area(id)!)}
+                    onKeyUp={() => commit(mirror.area(id)!)}
+                  />
+                  <span className="value">{area.opening_reach}</span>
                 </label>
               )}
             </section>

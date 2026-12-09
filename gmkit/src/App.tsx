@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Eraser, House, Lightbulb, PaintBucket, Paintbrush, Pipette, Settings, SquareDashed } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
@@ -19,15 +18,19 @@ import "./App.css";
 
 type Mode = "paint" | "erase";
 type DrawTool = Mode | "rect" | "fill";
-type Tool = DrawTool | "pick";
+/** "none": no tool selected; the left button pans the map (Alt still picks). */
+type Tool = DrawTool | "pick" | "none";
 const isShape = (t: Tool): t is "rect" | "fill" => t === "rect" || t === "fill";
 /** `prev` is the tool the picker returns to after a pick. */
-type Tools = { tool: Tool; mode: Mode; prev: DrawTool };
+type Tools = { tool: Tool; mode: Mode; prev: DrawTool | "none" };
 
 /** Paint/Erase on a shape tool first switch its mode; once the mode matches, they switch to the plain tool. */
 const pick = (m: Mode) => (s: Tools): Tools =>
   isShape(s.tool) && s.mode !== m ? { ...s, mode: m } : { tool: m, mode: m, prev: m };
 const selectTool = (t: DrawTool) => (s: Tools): Tools => ({ ...s, tool: t, prev: t });
+/** Clicking the selected tool's button again deselects it. */
+const toggle = (on: boolean, select: (s: Tools) => Tools) => (s: Tools): Tools =>
+  on ? { ...s, tool: "none", prev: "none" } : select(s);
 /** Toggles the picker, remembering the tool to go back to. */
 const togglePicker = (s: Tools): Tools => (s.tool === "pick" ? { ...s, tool: s.prev } : { ...s, tool: "pick" });
 /** After choosing a terrain, paint with it: shape tools keep their shape, others become Paint. */
@@ -100,7 +103,6 @@ function App() {
   // Stable for children that subscribe with it.
   const [onSelectLight] = useState(() => (id: LightId | null) => selectLightRef.current(id));
   const [showEdges, setShowEdges] = useState(false);
-  const [panelsWidth, setPanelsWidth] = useState(300);
   const [status, setStatus] = useState("");
   const [mapName, setMapName] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -199,7 +201,7 @@ function App() {
   };
 
   return (
-    <div className="app" style={{ "--panels-width": `${panelsWidth}px` } as CSSProperties}>
+    <div className="app">
       <header className="topbar">
         <span className="map-name">{mapName}</span>
         <button className="icon" onClick={() => setShowSettings(true)} title="Map settings">
@@ -220,10 +222,10 @@ function App() {
       </header>
 
       <aside className={`sidebar tools ${mode}`}>
-        <button className={tool === "paint" && !picking ? "on" : ""} onClick={() => setTools(pick("paint"))} title="Paint (B)">
+        <button className={tool === "paint" && !picking ? "on" : ""} onClick={() => setTools(toggle(tool === "paint" && !picking, pick("paint")))} title="Paint (B)">
           <Paintbrush size={24} />
         </button>
-        <button className={tool === "erase" && !picking ? "on" : ""} onClick={() => setTools(pick("erase"))} title="Erase (E)">
+        <button className={tool === "erase" && !picking ? "on" : ""} onClick={() => setTools(toggle(tool === "erase" && !picking, pick("erase")))} title="Erase (E)">
           <Eraser size={24} />
         </button>
         {(
@@ -236,7 +238,7 @@ function App() {
             key={t}
             className={tool === t && !picking ? "on" : ""}
             disabled={t === "fill" && target === "walls" && mode === "paint"}
-            onClick={() => setTools(selectTool(t))}
+            onClick={() => setTools(toggle(tool === t && !picking, selectTool(t)))}
             title={`${title}: ${mode === "paint" ? "paints" : "erases"}; Paint/Erase switch it`}
           >
             <Icon size={24} />
@@ -253,7 +255,7 @@ function App() {
         brush={{
           layer: layerId,
           terrain: mode === "paint" ? terrain : null,
-          shape: picking ? "pick" : isShape(tool) ? tool : "free",
+          shape: picking ? "pick" : tool === "none" ? "none" : isShape(tool) ? tool : "free",
           target,
           wall: mode === "paint" ? { ty: wallType } : null,
           snap,
@@ -290,7 +292,7 @@ function App() {
         }}
       />
 
-      {target === "areas" && (
+      {target === "areas" && tool !== "none" && (
         <div className="canvas-hint">
           {mode === "erase"
             ? "Erasing area cells"
@@ -302,16 +304,6 @@ function App() {
       {target === "lights" && (selectedLight !== null || placing) && (
         <div className="canvas-hint">{snap ? "Snap mode: press S to move lights freely" : "Press S to go to snap mode"}</div>
       )}
-
-      <div
-        className="resize"
-        title="Drag to resize"
-        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            setPanelsWidth(Math.min(600, Math.max(220, window.innerWidth - e.clientX)));
-        }}
-      />
 
       <aside className="sidebar panels">
         <LayersPanel

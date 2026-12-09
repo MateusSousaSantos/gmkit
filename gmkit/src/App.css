@@ -15,10 +15,11 @@ body,
 
 .app {
   display: grid;
-  grid-template: auto 1fr / auto 1fr auto var(--panels-width);
+  /* The right sidebar has a fixed width. */
+  grid-template: auto 1fr / auto 1fr 380px;
   grid-template-areas:
-    "top top top top"
-    "tools canvas resize panels";
+    "top top top"
+    "tools canvas panels";
   height: 100%;
 }
 
@@ -94,21 +95,10 @@ body,
 .panels {
   grid-area: panels;
   gap: 16px;
+  border-left: 1px solid #33363d;
+  min-width: 0;
 }
 
-/* Drag to resize the right sidebar. */
-.resize {
-  grid-area: resize;
-  width: 4px;
-  cursor: col-resize;
-  background: #33363d;
-  touch-action: none;
-}
-
-.resize:hover,
-.resize:active {
-  background: #8ab4ff;
-}
 
 h2 {
   margin: 0 0 6px;
