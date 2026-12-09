@@ -3,7 +3,7 @@ import { Application } from "pixi.js";
 import { MapView } from "./MapView";
 import { api } from "../map/api";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, Light, LightId, TerrainId } from "../map/types";
+import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, Light, LightId, TerrainId } from "../map/types";
 import { cellPieces, edgeKey, nearestEdge, rectOutline, vertexPath } from "./walls";
 
 export interface Brush {
@@ -13,12 +13,16 @@ export interface Brush {
   /** Freehand strokes, a dragged rectangle, a flood fill bounded by the view, or the terrain picker. */
   shape: "free" | "rect" | "fill" | "pick";
   /** Paint cells, draw edge walls along grid lines (design/walls.md), or place and edit lights (design/lighting.md). */
-  target: "tiles" | "walls" | "lights";
+  target: "tiles" | "walls" | "lights" | "areas";
   /** Wall placed by the left button in walls mode (a click places a single on a corner, a drag places walls);
    * `null` erases. Erasing works on cells in both modes and removes their tiles and walls together. */
   wall: EdgeWall | null;
   /** Lights snap to cell centers and radii to whole tiles; otherwise they move freely. */
   snap: boolean;
+  /** Areas mode (design/areas.md): the selected area, which Paint and Rectangle add cells to. */
+  area: AreaId | null;
+  /** Areas mode: Erase removes cells from their area; the bucket then clears one area's connected cells. */
+  erase: boolean;
 }
 
 /** A light's settings before it is placed: everything but its id and position. */
@@ -41,6 +45,14 @@ interface Props {
   onPick(layer: LayerId, terrain: TerrainId): void;
   /** The picker hit a wall piece on `layer` while drawing walls. */
   onPickWall(layer: LayerId, wall: EdgeWall): void;
+  /** Area overlay toggle (design/areas.md). */
+  showAreas: boolean;
+  /** Roofs toggle. */
+  roofs: boolean;
+  /** An area was picked or detected, or `null` when the picker hit no area. */
+  onSelectArea(id: AreaId | null): void;
+  /** A message for the status bar (e.g. a room that is not enclosed). */
+  onStatus(message: string): void;
 }
 
 /** Lucide's pipette, outlined so it shows on light and dark tiles; the hotspot is its tip. */
@@ -59,7 +71,10 @@ const PICK_CURSOR = (() => {
 })();
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
-export function MapCanvas({ mirror, brush, showEdges, lighting, selectedLight, onSelectLight, placing, onPlaceEnd, onPick, onPickWall }: Props) {
+export function MapCanvas(props: Props) {
+  const { mirror, brush, showEdges, lighting, selectedLight, onSelectLight, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs } = props;
+  const areaCallbacks = useRef(props);
+  areaCallbacks.current = props;
   const host = useRef<HTMLDivElement>(null);
   const brushRef = useRef(brush);
   brushRef.current = brush;
@@ -112,7 +127,11 @@ export function MapCanvas({ mirror, brush, showEdges, lighting, selectedLight, o
           (l, w) => onPickWallRef.current(l, w),
           () => selectedRef.current,
           (id) => onSelectLightRef.current(id),
+          (id) => areaCallbacks.current.onSelectArea(id),
+          (msg) => areaCallbacks.current.onStatus(msg),
         );
+        v.setAreaOverlay(areaCallbacks.current.showAreas, areaCallbacks.current.brush.area);
+        v.setRoofs(areaCallbacks.current.roofs);
         updateCursor.current = input.updateCursor;
         inputRef.current = input;
         // `resizeTo` only follows window resizes; this also catches layout changes (sidebars).
@@ -138,7 +157,9 @@ export function MapCanvas({ mirror, brush, showEdges, lighting, selectedLight, o
   useEffect(() => view.current?.setShowEdges(showEdges), [showEdges]);
   useEffect(() => view.current?.setLighting(lighting), [lighting]);
   useEffect(() => view.current?.setLightGizmos(selectedLight), [selectedLight]);
-  useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer]);
+  useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer, brush.target, brush.area, brush.erase]);
+  useEffect(() => view.current?.setAreaOverlay(showAreas, brush.area), [showAreas, brush.area]);
+  useEffect(() => view.current?.setRoofs(roofs), [roofs]);
 
   // Dragging a light from the panel: follow the pointer anywhere in the window, drop on release.
   useEffect(() => {
@@ -187,6 +208,8 @@ function attachInput(
   onPickWall: (layer: LayerId, wall: EdgeWall) => void,
   getSelected: () => LightId | null,
   onSelectLight: (id: LightId | null) => void,
+  onSelectArea: (id: AreaId | null) => void,
+  onStatus: (message: string) => void,
 ) {
   let spaceHeld = false;
   let panning = false;
@@ -213,6 +236,14 @@ function attachInput(
     start: [number, number];
     last: [number, number];
     moved: boolean;
+  } | null = null;
+  /** Painting or erasing area cells (design/areas.md); `value` is the area painted, `null` erases. */
+  let areaStroke: {
+    value: AreaId | null;
+    rect: boolean;
+    cells: Map<string, AreaCell>;
+    start: [number, number];
+    last: [number, number];
   } | null = null;
   /** Moving a light, or dragging one of its radius rings. */
   let lightDrag: { layer: LayerId; orig: Light; part: "move" | "bright" | "dim"; moved: boolean } | null = null;
@@ -329,7 +360,10 @@ function attachInput(
 
   const updateCursor = () => {
     const brush = getBrush();
-    const locked = mirror.layer(brush.layer)?.locked;
+    const locked =
+      brush.target === "areas"
+        ? !brush.erase && brush.area === null && brush.shape !== "fill" && brush.shape !== "pick"
+        : mirror.layer(brush.layer)?.locked;
     canvas.style.cursor = spaceHeld ? "grab" : brush.shape === "pick" ? PICK_CURSOR : locked ? "not-allowed" : "";
   };
 
@@ -374,6 +408,44 @@ function attachInput(
       console.error("walls rejected:", err);
       for (const c of list) mirror.setWall(layer, c.edge, c.old);
     });
+  };
+
+  // Optimistic, like `paint`.
+  const paintArea = (x: number, y: number) => {
+    const s = areaStroke!;
+    const key = `${x},${y}`;
+    const cell = s.cells.get(key);
+    if (cell) cell.new = s.value;
+    else s.cells.set(key, { pos: [x, y], old: mirror.areaAt(x, y), new: s.value });
+    mirror.setAreaAt(x, y, s.value);
+  };
+
+  const commitAreas = () => {
+    if (!areaStroke) return;
+    const cells = [...areaStroke.cells.values()];
+    areaStroke = null;
+    if (!cells.length) return;
+    api.apply({ type: "PaintAreas", cells }).catch((err) => {
+      onStatus(String(err));
+      for (const c of cells) mirror.setAreaAt(c.pos[0], c.pos[1], c.old);
+    });
+  };
+
+  const areaDown = (e: PointerEvent, tile: [number, number]) => {
+    const brush = getBrush();
+    const erase = e.button === 2 || brush.erase;
+    if (brush.shape === "fill" && !erase) {
+      // Detection runs in Rust, which knows the walls of every layer.
+      api.detectArea(tile, brush.area).then(onSelectArea, (err) => onStatus(String(err)));
+      return;
+    }
+    if (!erase && brush.area === null) return onStatus("Select an area to paint, or use the bucket to detect a room");
+    areaStroke = { value: erase ? null : brush.area, rect: brush.shape === "rect", cells: new Map(), start: tile, last: tile };
+    if (brush.shape === "fill") {
+      for (const [x, y] of floodArea(mirror, tile, view.visibleCells())) paintArea(x, y);
+      return commitAreas();
+    }
+    if (brush.shape === "free") paintArea(...tile);
   };
 
   // Optimistic: paint the mirror now, remember the first old value per cell for rollback.
@@ -427,12 +499,15 @@ function attachInput(
     const tile = view.screenToTile(e.offsetX, e.offsetY);
     // Alt is checked on the event too, in case its keydown went elsewhere (another window).
     if (brush.shape === "pick" || e.altKey) {
-      if (e.button === 0 && brush.target === "walls") pickWallAt(...view.screenToWorld(e.offsetX, e.offsetY));
+      if (e.button === 0 && brush.target === "areas") onSelectArea(mirror.areaAt(...tile));
+      else if (e.button === 0 && brush.target === "walls") pickWallAt(...view.screenToWorld(e.offsetX, e.offsetY));
       else if (e.button === 0) pickAt(...tile);
       return;
     }
     // Lights belong to the map, not to a layer, so a locked layer doesn't stop them.
     if (brush.target === "lights") return lightDown(e);
+    // Areas belong to the map too.
+    if (brush.target === "areas") return areaDown(e, tile);
     const layer = mirror.layer(brush.layer);
     if (!layer || layer.locked) return;
     if (brush.target === "walls" && e.button === 0 && brush.wall) {
@@ -453,6 +528,7 @@ function attachInput(
 
   const onMove = (e: PointerEvent) => {
     const tile = view.screenToTile(e.offsetX, e.offsetY);
+    view.setPointerTile(tile);
     const b = getBrush();
     if (b.target === "lights" && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
       view.setHover(null);
@@ -475,9 +551,15 @@ function attachInput(
       s.last = v;
       return view.setHoverEdges([]);
     }
-    view.setHover(stroke?.shape === "rect" ? stroke.start : tile, tile);
+    const rectStart = stroke?.shape === "rect" ? stroke.start : areaStroke?.rect ? areaStroke.start : tile;
+    view.setHover(rectStart, tile);
     updateCursor();
     if (panning) return view.panBy(e.movementX, e.movementY);
+    if (areaStroke) {
+      if (!areaStroke.rect) for (const [x, y] of line(areaStroke.last, tile)) paintArea(x, y);
+      areaStroke.last = tile;
+      return;
+    }
     if (!stroke) return;
     if (stroke.shape === "rect") return void (stroke.last = tile);
     for (const [x, y] of line(stroke.last, tile)) paint(x, y);
@@ -487,6 +569,15 @@ function attachInput(
   const onUp = () => {
     panning = false;
     if (lightDrag) return lightUp();
+    if (areaStroke) {
+      const { start: a, last: b, rect } = areaStroke;
+      if (rect) {
+        for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++)
+          for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++) paintArea(x, y);
+        view.setHover(b);
+      }
+      return commitAreas();
+    }
     if (wallStroke) {
       const s = wallStroke;
       if (s.rect && s.moved) for (const edge of rectOutline(s.start, s.last)) paintEdge(edge, s.wall);
@@ -521,7 +612,14 @@ function attachInput(
     [canvas, "pointerdown", onDown as EventListener],
     [canvas, "pointermove", onMove as EventListener],
     [canvas, "pointerup", onUp],
-    [canvas, "pointerleave", () => view.setHover(null)],
+    [
+      canvas,
+      "pointerleave",
+      () => {
+        view.setHover(null);
+        view.setPointerTile(null);
+      },
+    ],
     [canvas, "contextmenu", (e) => e.preventDefault()],
     [canvas, "wheel", onWheel as EventListener],
     [window, "keydown", onKey as EventListener],
@@ -554,6 +652,24 @@ function flood(
     const [x, y] = stack.pop()!;
     const key = `${x},${y}`;
     if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1 || seen.has(key) || mirror.get(layer, x, y) !== target) continue;
+    seen.add(key);
+    cells.push([x, y]);
+    stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+  return cells;
+}
+
+/** Cells 4-connected to `start` in the same area (none if it has no area), within `bounds` (the view). */
+function floodArea(mirror: MapMirror, [sx, sy]: [number, number], b: { x0: number; y0: number; x1: number; y1: number }) {
+  const target = mirror.areaAt(sx, sy);
+  if (target === null) return [];
+  const seen = new Set<string>();
+  const cells: [number, number][] = [];
+  const stack: [number, number][] = [[sx, sy]];
+  while (stack.length) {
+    const [x, y] = stack.pop()!;
+    const key = `${x},${y}`;
+    if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1 || seen.has(key) || mirror.areaAt(x, y) !== target) continue;
     seen.add(key);
     cells.push([x, y]);
     stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);

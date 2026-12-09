@@ -6,6 +6,7 @@ export type TerrainId = number;
 export type WallTypeId = number;
 export type LayerId = number;
 export type LightId = number;
+export type AreaId = number;
 export type LibraryId = string;
 export type TileCoord = [number, number];
 export type ChunkCoord = [number, number];
@@ -97,9 +98,29 @@ export interface Light {
   on: boolean;
 }
 
+/** Light inside an area: the map's ambient, or its own (design/areas.md). */
+export type Ambient = "Outdoor" | { Own: { color: number; level: number } };
+
+/** A named set of cells with its own ambient and an optional roof (design/areas.md). */
+export interface Area {
+  id: AreaId;
+  name: string;
+  /** Editor overlay color, 0xRRGGBB. */
+  color: number;
+  ambient: Ambient;
+  /** Terrain atlas from the library drawn over the area's cells. */
+  roof: LibraryId | null;
+  /** Roof not drawn for players. */
+  open: boolean;
+  /** Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms). */
+  parent: AreaId | null;
+}
+
 export interface MapData {
   settings: MapSettings;
   layers: Layer[];
+  areas: Area[];
+  area_cells: [ChunkCoord, (AreaId | null)[]][];
 }
 
 export interface Cell {
@@ -112,6 +133,12 @@ export interface EdgeChange {
   edge: EdgeCoord;
   old: EdgeWall | null;
   new: EdgeWall | null;
+}
+
+export interface AreaCell {
+  pos: TileCoord;
+  old: AreaId | null;
+  new: AreaId | null;
 }
 
 /** Undoable layer properties; visibility and lock are `LayerView`. */
@@ -138,6 +165,9 @@ export type Command =
   | { type: "EditMap"; old: MapSettings; new: MapSettings }
   /** Add (`old: null`), change, or remove (`new: null`) a light on a layer; Rust assigns an added light's id. */
   | { type: "EditLight"; layer: LayerId; old: Light | null; new: Light | null }
+  /** Add (`old: null`), change, or remove (`new: null`, also clears its cells) an area. */
+  | { type: "EditArea"; old: Area | null; new: Area | null }
+  | { type: "PaintAreas"; cells: AreaCell[] }
   /** Several commands as one undo step (e.g. erasing tiles and walls together). */
   | { type: "Batch"; commands: Command[] };
 

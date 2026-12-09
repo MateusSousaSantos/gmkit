@@ -1,3 +1,4 @@
+mod areas;
 mod command;
 mod edges;
 mod editor;
@@ -8,7 +9,7 @@ use command::Command;
 use edges::Edge;
 use editor::Editor;
 use library::{AssetKind, Library, LibraryEntry};
-use map::{ChunkCoord, LayerId, LibraryId, Map};
+use map::{AreaId, ChunkCoord, LayerId, LibraryId, Map, TileCoord};
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Response, path::BaseDirectory};
 
@@ -93,6 +94,34 @@ fn light_edges(min: ChunkCoord, max: ChunkCoord, state: Shared<Editor>) -> Vec<(
     edges::light_edges(&state.lock().unwrap().map, min, max)
 }
 
+/// Adds the room enclosed around `cell` to `area`, or to a new area; returns the area's id
+/// (design/areas.md).
+#[tauri::command]
+fn detect_area(cell: TileCoord, area: Option<AreaId>, app: AppHandle, state: Shared<Editor>) -> Result<AreaId, String> {
+    let mut editor = state.lock().unwrap();
+    let cells = areas::room_at(&editor.map, cell, area)?;
+    let (cmd, id) = areas::fill_command(&editor.map, cells, area);
+    if let Some(cmd) = editor.apply(cmd)? {
+        emit(&app, EV_COMMAND, cmd)?;
+    }
+    Ok(id)
+}
+
+/// Adds an area for every enclosed room not in one yet; returns how many.
+#[tauri::command]
+fn detect_rooms(app: AppHandle, state: Shared<Editor>) -> Result<usize, String> {
+    let mut editor = state.lock().unwrap();
+    let rooms = areas::rooms(&editor.map);
+    let count = rooms.len();
+    if count > 0 {
+        let cmd = areas::rooms_command(&editor.map, areas::buildings(rooms));
+        if let Some(cmd) = editor.apply(cmd)? {
+            emit(&app, EV_COMMAND, cmd)?;
+        }
+    }
+    Ok(count)
+}
+
 #[tauri::command]
 fn library_list(lib: Shared<Library>) -> BTreeMap<LibraryId, LibraryEntry> {
     lib.lock().unwrap().entries()
@@ -134,6 +163,8 @@ pub fn run() {
             load_map,
             blocking_edges,
             light_edges,
+            detect_area,
+            detect_rooms,
             library_list,
             library_import,
             library_read

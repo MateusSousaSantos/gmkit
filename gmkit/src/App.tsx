@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Eraser, Lightbulb, PaintBucket, Paintbrush, Pipette, Settings, SquareDashed } from "lucide-react";
+import { Eraser, House, Lightbulb, PaintBucket, Paintbrush, Pipette, Settings, SquareDashed } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import { TerrainSwatch } from "./TerrainSwatch";
 import { WallSwatch } from "./WallSwatch";
@@ -9,10 +9,12 @@ import { VariantWeights } from "./VariantWeights";
 import { MapSettingsDialog } from "./MapSettingsDialog";
 import { DEFAULT_LIGHT, LightsPanel } from "./LightsPanel";
 import { LayersPanel } from "./layers/LayersPanel";
+import { AreasPanel } from "./AreasPanel";
+import { AreaDialog } from "./AreaDialog";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
 import type { LayerMirror } from "./map/mirror";
-import type { LayerId, LightId, Terrain, TerrainId, WallTypeId } from "./map/types";
+import type { AreaId, LayerId, LightId, Terrain, TerrainId, WallTypeId } from "./map/types";
 import "./App.css";
 
 type Mode = "paint" | "erase";
@@ -44,8 +46,9 @@ function App() {
   const [altHeld, setAltHeld] = useState(false);
   const picking = altHeld || tool === "pick";
   const [terrain, setTerrain] = useState<TerrainId>(0);
-  // What the draw tools act on: cells, edge walls (design/walls.md), or lights (design/lighting.md).
-  const [target, setTarget] = useState<"tiles" | "walls" | "lights">("tiles");
+  // What the draw tools act on: cells, edge walls (design/walls.md), lights (design/lighting.md),
+  // or area cells (design/areas.md).
+  const [target, setTarget] = useState<"tiles" | "walls" | "lights" | "areas">("tiles");
   const [wallType, setWallType] = useState<WallTypeId>(0);
   const drawWalls = () => {
     setTarget("walls");
@@ -60,6 +63,24 @@ function App() {
   selectedRef.current = selectedLight;
   const targetRef = useRef(target);
   targetRef.current = target;
+  const [selectedArea, setSelectedArea] = useState<AreaId | null>(null);
+  const selectedAreaRef = useRef(selectedArea);
+  selectedAreaRef.current = selectedArea;
+  const [areaDialog, setAreaDialog] = useState<AreaId | null>(null);
+  // Area overlay (eye in the Areas panel); entering Areas mode shows it.
+  const [showAreas, setShowAreas] = useState(false);
+  // Roofs: off by default so the editor shows insides.
+  const [roofs, setRoofs] = useState(false);
+  const editAreas = () => {
+    setTarget("areas");
+    setShowAreas(true);
+    setTools(paintWith);
+  };
+  /** Selects an area (or none) and the Areas tools. */
+  const selectArea = (id: AreaId | null) => {
+    setSelectedArea(id);
+    editAreas();
+  };
   // Lighting preview: off by default in the editor so dark maps stay editable.
   const [lighting, setLighting] = useState(false);
   const editLights = () => {
@@ -99,6 +120,8 @@ function App() {
       // Lights are listed under their layer.
       light: () => setLayers([...mirror.layers]),
       settings: () => setMapName(mirror.settings.name),
+      // An area removed (e.g. by undo) can't stay selected.
+      area: () => setSelectedArea((cur) => (cur !== null && !mirror.area(cur) ? null : cur)),
     });
     const ready = connect(mirror);
     return () => {
@@ -117,15 +140,23 @@ function App() {
       else if (e.ctrlKey && key === "y") run(api.redo());
       else if (!e.ctrlKey && key === "b") setTools(pick("paint"));
       else if (!e.ctrlKey && key === "e") setTools(pick("erase"));
-      else if (!e.ctrlKey && key === "r") setTools(selectTool("rect"));
+      else if (!e.ctrlKey && !e.shiftKey && key === "r") setTools(selectTool("rect"));
       else if (!e.ctrlKey && key === "g") setTools(selectTool("fill"));
       else if (!e.ctrlKey && key === "i") setTools(togglePicker);
       else if (!e.ctrlKey && key === "w") drawWalls();
       else if (!e.ctrlKey && e.shiftKey && key === "l") setLighting((on) => !on);
       else if (!e.ctrlKey && key === "l") editLights();
       else if (!e.ctrlKey && key === "s" && targetRef.current === "lights") setSnap((on) => !on);
-      else if (key === "escape") setSelectedLight(null);
-      else if ((key === "delete" || key === "backspace") && selectedRef.current !== null) {
+      else if (!e.ctrlKey && e.shiftKey && key === "r") setRoofs((on) => !on);
+      else if (!e.ctrlKey && key === "a") editAreas();
+      else if (key === "escape") {
+        setSelectedLight(null);
+        if (targetRef.current === "areas") setSelectedArea(null);
+      } else if ((key === "delete" || key === "backspace") && targetRef.current === "areas" && selectedAreaRef.current !== null) {
+        const area = mirror.area(selectedAreaRef.current);
+        if (area) run(api.apply({ type: "EditArea", old: area, new: null }));
+        setSelectedArea(null);
+      } else if ((key === "delete" || key === "backspace") && selectedRef.current !== null) {
         const id = selectedRef.current;
         const light = mirror.light(id);
         const layer = mirror.lightLayer(id);
@@ -179,6 +210,9 @@ function App() {
         <button className={`icon ${lighting ? "on" : ""}`} onClick={() => setLighting(!lighting)} title="Preview lighting (Shift+L)">
           <Lightbulb size={16} />
         </button>
+        <button className={`icon ${roofs ? "on" : ""}`} onClick={() => setRoofs(!roofs)} title="Show roofs (Shift+R)">
+          <House size={16} />
+        </button>
         <button className={showEdges ? "on" : ""} onClick={() => setShowEdges(!showEdges)} title="Show blocking edges (debug)">
           Edges
         </button>
@@ -223,7 +257,17 @@ function App() {
           target,
           wall: mode === "paint" ? { ty: wallType } : null,
           snap,
+          area: selectedArea,
+          erase: mode === "erase",
         }}
+        showAreas={showAreas}
+        roofs={roofs}
+        onSelectArea={(id) => {
+          setSelectedArea(id);
+          setTools(paintWith);
+          if (id !== null) setStatus("");
+        }}
+        onStatus={setStatus}
         showEdges={showEdges}
         lighting={lighting}
         selectedLight={selectedLight}
@@ -246,6 +290,15 @@ function App() {
         }}
       />
 
+      {target === "areas" && (
+        <div className="canvas-hint">
+          {mode === "erase"
+            ? "Erasing area cells"
+            : selectedArea !== null
+              ? `Painting ${mirror.area(selectedArea)?.name ?? "area"}: the bucket adds a closed room to it`
+              : "Bucket inside a closed room to make an area, or select one to paint it"}
+        </div>
+      )}
       {target === "lights" && (selectedLight !== null || placing) && (
         <div className="canvas-hint">{snap ? "Snap mode: press S to move lights freely" : "Press S to go to snap mode"}</div>
       )}
@@ -331,8 +384,20 @@ function App() {
           onSelect={onSelectLight}
           run={run}
         />
+
+        <AreasPanel
+          mirror={mirror}
+          selected={selectedArea}
+          onSelect={selectArea}
+          onOpen={setAreaDialog}
+          overlay={showAreas}
+          onToggleOverlay={() => setShowAreas(!showAreas)}
+          run={run}
+          onStatus={setStatus}
+        />
       </aside>
 
+      {areaDialog !== null && <AreaDialog key={areaDialog} mirror={mirror} id={areaDialog} run={run} onClose={() => setAreaDialog(null)} />}
       {showSettings && <MapSettingsDialog mirror={mirror} run={run} onClose={() => setShowSettings(false)} />}
     </div>
   );

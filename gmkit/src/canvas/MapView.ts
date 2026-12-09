@@ -1,6 +1,6 @@
 import { Application, Container, Graphics, Sprite, Texture, TextureSource } from "pixi.js";
 import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
-import type { EdgeCoord, LayerId, Light, LightId, Terrain, WallType } from "../map/types";
+import type { AreaId, EdgeCoord, LayerId, Light, LightId, Terrain, WallType } from "../map/types";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
 import type { LibraryId } from "../map/types";
@@ -10,6 +10,7 @@ import { VariationFilter } from "./variation";
 import { edgeVertices, placeholderWallAtlas, sliceWallAtlas, vertexEdges, vertexParts } from "./walls";
 import type { WallTextures } from "./walls";
 import { LightPass } from "./lighting";
+import { drawAreaOverlay } from "./areas";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -22,6 +23,8 @@ const ZOOM_START = 2;
 const LIGHT_ICON_PX = 7;
 /** Below this on-screen tile size the grid is hidden; it would be noise. */
 const GRID_MIN_PX = 8;
+/** Opacity of the roof over open rooms and the room under the cursor, in the editor (design/areas.md). */
+const ROOF_FADE = 0.3;
 
 /**
  * Display objects for one 32×32 chunk of display tiles. One sub-container per
@@ -39,6 +42,12 @@ class ChunkView {
 
   clear() {
     for (const g of this.groups) for (const s of g.sprites) if (s) s.visible = false;
+  }
+
+  /** Opacity of one priority's sprites (see-through roof cells fade). */
+  setGroupAlpha(priority: number, alpha: number) {
+    const g = this.groups[priority];
+    if (g) g.container.alpha = alpha;
   }
 
   /** Display tile `i` of this chunk is world tile (x, y); the position seeds variant choice. */
@@ -151,6 +160,23 @@ export class MapView {
   private gizmos = new Graphics();
   private gizmosDirty = true;
   private selectedLight: LightId | null = null;
+  /** Roofs over areas, above the light pass (design/areas.md). Not pooled: some of their groups fade. */
+  private roofRoot = new Container();
+  private roofChunks = new Map<string, ChunkView>();
+  /** Roofed building id → its index; its groups are 2i (see-through) and 2i + 1 (closed). */
+  private roofPriority = new Map<AreaId, number>();
+  private roofTextures: TerrainTextures[] = [];
+  private roofsOn = false;
+  private roofsDirty = true;
+  /** The area (room or building) under the pointer; the roof over it fades. */
+  private hoverArea: AreaId | null = null;
+  /** Editor overlay: every area in its color. */
+  private areaOverlay = new Graphics();
+  private showAreas = false;
+  private selectedArea: AreaId | null = null;
+  private overlayDirty = true;
+  /** Visible chunk range and zoom at the last redraw. */
+  private lastView = "";
   private layers = new Map<LayerId, LayerView>();
   private pool: ChunkView[] = [];
   /** Sprites per library atlas id or `color:<rgb>` placeholder. */
@@ -173,7 +199,7 @@ export class MapView {
     private mirror: MapMirror,
   ) {
     this.lightPass = new LightPass(app, mirror);
-    this.world.addChild(this.layerRoot, this.lightPass.sprite, this.grid, this.edges, this.gizmos, this.hover);
+    this.world.addChild(this.layerRoot, this.lightPass.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);
     this.world.position.set(app.screen.width / 2, app.screen.height / 2);
@@ -199,6 +225,14 @@ export class MapView {
       },
       applied: () => (this.edgesDirty = true),
       light: () => (this.gizmosDirty = true),
+      area: () => {
+        this.roofsDirty = true;
+        this.overlayDirty = true;
+      },
+      areaCell: () => {
+        this.roofsDirty = true;
+        this.overlayDirty = true;
+      },
     });
     this.syncLayers();
     app.ticker.add(this.tick);
@@ -212,6 +246,7 @@ export class MapView {
       textures.variants[0]?.source.destroy();
     }
     for (const textures of this.wallAtlases.values()) textures[0].source.destroy();
+    for (const chunk of this.roofChunks.values()) chunk.container.destroy({ children: true });
     for (const view of this.layers.values()) view.variation.destroy();
     this.lightPass.destroy();
   }
@@ -373,10 +408,90 @@ export class MapView {
     }
   }
 
+  // Areas and roofs ------------------------------------------------------------
+
+  /** Editor overlay of areas in their colors; the selected one is outlined in white. */
+  setAreaOverlay(on: boolean, selected: AreaId | null) {
+    this.showAreas = on;
+    this.selectedArea = selected;
+    this.areaOverlay.visible = on;
+    this.overlayDirty = true;
+  }
+
+  /** Roofs are drawn only while on (the editor's roof toggle). */
+  setRoofs(on: boolean) {
+    this.roofsOn = on;
+    this.roofsDirty = true;
+  }
+
+  /** The cell under the pointer, or null; the roof over its room (or area) fades so its inside shows. */
+  setPointerTile(tile: [number, number] | null) {
+    const area = tile ? this.mirror.areaAt(tile[0], tile[1]) : null;
+    if (area === this.hoverArea) return;
+    this.hoverArea = area;
+    if (this.roofsOn) this.roofsDirty = true;
+  }
+
+  /**
+   * One dual-grid tiling per roofed building, over its own and its rooms' cells, in two groups:
+   * see-through cells (open, or under the pointer) faded below, the closed roof on top so its
+   * edge wraps around them (design/areas.md, Rooms).
+   */
+  private drawRoofs() {
+    this.roofsDirty = false;
+    for (const chunk of this.roofChunks.values()) chunk.container.destroy({ children: true });
+    this.roofChunks.clear();
+    if (!this.roofsOn) return;
+    const roofed = this.mirror.areas.filter((a) => a.parent === null && a.roof);
+    this.roofPriority = new Map(roofed.map((a, i) => [a.id, i]));
+    this.roofTextures = roofed.flatMap((a) => {
+      const t = this.texturesFor({ atlas: a.roof, color: a.color });
+      return [t, t];
+    });
+    if (!roofed.length) return;
+    // Area (room or building) → priority of its cells, or -1 for no roof.
+    const priority = new Map<AreaId, number>();
+    for (const a of this.mirror.areas) {
+      const i = this.roofPriority.get(a.parent ?? a.id);
+      const seeThrough = this.mirror.isOpen(a.id) || a.id === this.hoverArea;
+      priority.set(a.id, i === undefined ? -1 : 2 * i + (seeThrough ? 0 : 1));
+    }
+    const needed = new Set<string>();
+    for (const key of this.mirror.areaChunks.keys()) {
+      const [cx, cy] = parseKey(key);
+      for (const [x, y] of tilesTouching(cx, cy)) if (this.inRange(x, y)) needed.add(chunkKey(x, y));
+    }
+    const seed = this.mirror.settings.seed;
+    for (const key of needed) {
+      const [cx, cy] = parseKey(key);
+      const chunk = new ChunkView();
+      chunk.place(cx, cy);
+      for (let i = 0; i < CHUNK_SIZE * CHUNK_SIZE; i++) {
+        const x = cx * CHUNK_SIZE + (i % CHUNK_SIZE);
+        const y = cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE);
+        const corners = CORNERS.map(([dx, dy]) => {
+          const a = this.mirror.areaAt(x + dx, y + dy);
+          return a === null ? -1 : (priority.get(a) ?? -1);
+        });
+        if (corners.some((c) => c >= 0)) chunk.setTile(i, tileParts(corners), this.roofTextures, x, y, seed);
+      }
+      for (let p = 0; p < this.roofTextures.length; p += 2) chunk.setGroupAlpha(p, ROOF_FADE);
+      this.roofRoot.addChild(chunk.container);
+      this.roofChunks.set(key, chunk);
+    }
+  }
+
+  /** Roofs are outside: lit by the map ambient only, while the lighting preview is on. */
+  private tintRoofs() {
+    const { ambient, ambient_level: a } = this.mirror.settings;
+    const rgb = [(ambient >> 16) & 255, (ambient >> 8) & 255, ambient & 255].map((c) => Math.round(c * a));
+    this.roofRoot.tint = this.lightPass.isEnabled ? (rgb[0] << 16) | (rgb[1] << 8) | rgb[2] : 0xffffff;
+  }
+
   // Textures ------------------------------------------------------------------
 
   /** A terrain's sprites: its library atlas once loaded, a color placeholder until then. */
-  private texturesFor(t: Terrain): TerrainTextures {
+  private texturesFor(t: Pick<Terrain, "atlas" | "color">): TerrainTextures {
     const placeholder = `color:${t.color}`;
     if (t.atlas) {
       const ready = this.atlases.get(t.atlas);
@@ -478,6 +593,7 @@ export class MapView {
     });
     this.dirty = true;
     this.edgesDirty = true;
+    this.roofsDirty = true;
   }
 
   /** Visibility and opacity from the layer's props; noise tint from the map settings. */
@@ -639,6 +755,19 @@ export class MapView {
       for (const view of this.layers.values()) view.variation.setCamera(this.world);
       this.edgesDirty = true;
       this.gizmosDirty = true;
+      // Roofs follow the visible chunks; the overlay's line width follows the zoom.
+      const view = `${this.range.x0},${this.range.y0},${this.range.x1},${this.range.y1}|${this.world.scale.x}`;
+      if (view !== this.lastView) {
+        if (view.split("|")[0] !== this.lastView.split("|")[0]) this.roofsDirty = true;
+        this.overlayDirty = true;
+        this.lastView = view;
+      }
+    }
+    if (this.roofsDirty) this.drawRoofs();
+    this.tintRoofs();
+    if (this.showAreas && this.overlayDirty) {
+      this.overlayDirty = false;
+      drawAreaOverlay(this.areaOverlay, this.mirror, this.selectedArea, 1 / this.world.scale.x);
     }
     this.lightPass.update(this.world, performance.now() / 1000);
     if (this.gizmosDirty) this.drawGizmos();

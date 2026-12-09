@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{EdgeCoord, EdgeWall, Layer, LayerId, Light, MAX_LIGHT_RADIUS, Map, MapSettings, Terrain, TerrainId, TileCoord};
+use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, Light, MAX_LIGHT_RADIUS, Map, MapSettings, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -16,6 +16,13 @@ pub struct EdgeChange {
     pub edge: EdgeCoord,
     pub old: Option<EdgeWall>,
     pub new: Option<EdgeWall>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AreaCell {
+    pub pos: TileCoord,
+    pub old: Option<AreaId>,
+    pub new: Option<AreaId>,
 }
 
 /// Undoable layer properties (visibility and lock are view state, see design/layers-ui.md).
@@ -42,6 +49,11 @@ pub enum Command {
     /// Adds (`old: None`), changes or removes (`new: None`) a light on a layer (design/lighting.md).
     /// Rust assigns the id of an added light.
     EditLight { layer: LayerId, old: Option<Light>, new: Option<Light> },
+    /// Adds (`old: None`), changes or removes (`new: None`) an area (design/areas.md).
+    /// Rust assigns the id of an added area; removing one also clears its cells.
+    EditArea { old: Option<Area>, new: Option<Area> },
+    /// Moves cells into, out of, or between areas.
+    PaintAreas { cells: Vec<AreaCell> },
     /// Several commands as one undo step, applied in order (e.g. erasing tiles and walls together).
     Batch { commands: Vec<Command> },
 }
@@ -229,6 +241,87 @@ impl Command {
                     }
                 }
             }
+            Self::EditArea { old, new } => {
+                let new = match new {
+                    Some(mut a) => {
+                        a.name = a.name.trim().to_owned();
+                        if a.name.is_empty() {
+                            return Err("area name is empty".into());
+                        }
+                        a.color &= 0xffffff;
+                        if let Some(p) = a.parent {
+                            let parent = map.area(p).ok_or("unknown parent area")?;
+                            if p == a.id || parent.parent.is_some() {
+                                return Err("rooms can't have rooms".into());
+                            }
+                            if old.as_ref().is_some_and(|o| map.rooms_of(o.id).next().is_some()) {
+                                return Err("an area with rooms can't become a room".into());
+                            }
+                        }
+                        if let Ambient::Own { color, level } = &mut a.ambient {
+                            *color &= 0xffffff;
+                            *level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
+                        }
+                        Some(a)
+                    }
+                    None => None,
+                };
+                match (old, new) {
+                    (None, None) => return Ok(None),
+                    (None, Some(mut a)) => {
+                        a.id = map.alloc_area_id();
+                        Self::EditArea { old: None, new: Some(a) }
+                    }
+                    (Some(o), Some(n)) => {
+                        if n.id != o.id {
+                            return Err("area id changed".into());
+                        }
+                        let old = map.area(o.id).ok_or("unknown area")?.clone();
+                        if old == n {
+                            return Ok(None);
+                        }
+                        Self::EditArea { old: Some(old), new: Some(n) }
+                    }
+                    (Some(o), None) => {
+                        // Its rooms go with it, and every cell is cleared first so none points at a missing area.
+                        let old = map.area(o.id).ok_or("unknown area")?.clone();
+                        let gone: Vec<Area> = map.rooms_of(old.id).cloned().chain([old]).collect();
+                        let cells: Vec<AreaCell> = gone
+                            .iter()
+                            .flat_map(|a| map.area_cells_of(a.id).into_iter().map(|pos| AreaCell { pos, old: Some(a.id), new: None }))
+                            .collect();
+                        let mut commands: Vec<Self> = gone.into_iter().map(|a| Self::EditArea { old: Some(a), new: None }).collect();
+                        if !cells.is_empty() {
+                            commands.insert(0, Self::PaintAreas { cells });
+                        }
+                        match commands.len() {
+                            1 => commands.pop().unwrap(),
+                            _ => Self::Batch { commands },
+                        }
+                    }
+                }
+            }
+            Self::PaintAreas { cells } => {
+                let mut index: HashMap<TileCoord, usize> = HashMap::new();
+                let mut merged: Vec<AreaCell> = Vec::with_capacity(cells.len());
+                for AreaCell { pos, new, .. } in cells {
+                    if let Some(id) = new {
+                        map.area(id).ok_or("unknown area")?;
+                    }
+                    match index.get(&pos) {
+                        Some(&i) => merged[i].new = new,
+                        None => {
+                            index.insert(pos, merged.len());
+                            merged.push(AreaCell { pos, old: map.area_at(pos), new });
+                        }
+                    }
+                }
+                merged.retain(|c| c.old != c.new);
+                if merged.is_empty() {
+                    return Ok(None);
+                }
+                Self::PaintAreas { cells: merged }
+            }
         };
         Ok(Some(cmd))
     }
@@ -279,6 +372,19 @@ impl Command {
                     (None, None) => {}
                 }
             }
+            Self::EditArea { old, new } => match (old, new) {
+                (_, Some(n)) => match map.areas.iter_mut().find(|a| a.id == n.id) {
+                    Some(slot) => *slot = n.clone(),
+                    None => map.areas.push(n.clone()),
+                },
+                (Some(o), None) => map.areas.retain(|a| a.id != o.id),
+                (None, None) => {}
+            },
+            Self::PaintAreas { cells } => {
+                for c in cells {
+                    map.set_area_at(c.pos, c.new);
+                }
+            }
         }
     }
 
@@ -301,6 +407,10 @@ impl Command {
             Self::EditLayer { layer, old, new } => Self::EditLayer { layer, old: new, new: old },
             Self::EditMap { old, new } => Self::EditMap { old: new, new: old },
             Self::EditLight { layer, old, new } => Self::EditLight { layer, old: new, new: old },
+            Self::EditArea { old, new } => Self::EditArea { old: new, new: old },
+            Self::PaintAreas { cells } => Self::PaintAreas {
+                cells: cells.into_iter().map(|c| AreaCell { pos: c.pos, old: c.new, new: c.old }).collect(),
+            },
         }
     }
 }

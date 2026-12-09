@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, LightId, MapData, MapSettings, Terrain, TerrainId } from "./types";
+import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, LightId, MapData, MapSettings, Terrain, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls"> {
@@ -30,6 +30,10 @@ export interface MirrorListener {
   settings?(prev: MapSettings): void;
   /** A light was added, changed or removed (`null` = the whole list, e.g. on load). */
   light?(id: LightId | null): void;
+  /** An area's cell changed. */
+  areaCell?(x: number, y: number): void;
+  /** An area was added, changed or removed (`null` = all, e.g. on load). */
+  area?(id: AreaId | null): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
   applied?(): void;
 }
@@ -44,6 +48,9 @@ const toMirror = ({ tiles, walls, wall_types, ...meta }: Layer): LayerMirror => 
 export class MapMirror {
   layers: LayerMirror[] = [];
   settings: MapSettings = { name: "", seed: 0, variation: 1, ambient: 0xffffff, ambient_level: 1 };
+  areas: Area[] = [];
+  /** Per chunk: the area of each cell (design/areas.md). */
+  areaChunks = new Map<string, (AreaId | null)[]>();
   private listeners = new Set<MirrorListener>();
 
   subscribe(l: MirrorListener) {
@@ -58,8 +65,11 @@ export class MapMirror {
   load(map: MapData) {
     this.layers = map.layers.map(toMirror);
     this.settings = map.settings;
+    this.areas = map.areas;
+    this.areaChunks = new Map(map.area_cells.map(([[cx, cy], a]) => [chunkKey(cx, cy), a]));
     this.notify("structure");
     this.listeners.forEach((s) => s.light?.(null));
+    this.listeners.forEach((s) => s.area?.(null));
   }
 
   get(layer: LayerId | LayerMirror, x: number, y: number): TerrainId | null {
@@ -150,6 +160,55 @@ export class MapMirror {
     this.listeners.forEach((s) => s.light?.(id));
   }
 
+  area(id: AreaId) {
+    return this.areas.find((a) => a.id === id);
+  }
+
+  /** The area whose ambient, roof and color apply: a room's building, else the area itself. */
+  rootArea(id: AreaId) {
+    const a = this.area(id);
+    return a?.parent != null ? this.area(a.parent) : a;
+  }
+
+  /** Revealed: the room or its building is open. */
+  isOpen(id: AreaId) {
+    return !!(this.area(id)?.open || this.rootArea(id)?.open);
+  }
+
+  /** Rooms of an area, in list order. */
+  roomsOf(id: AreaId) {
+    return this.areas.filter((a) => a.parent === id);
+  }
+
+  areaAt(x: number, y: number): AreaId | null {
+    const { key, index } = splitTile(x, y);
+    return this.areaChunks.get(key)?.[index] ?? null;
+  }
+
+  setAreaAt(x: number, y: number, area: AreaId | null) {
+    const { key, index } = splitTile(x, y);
+    let chunk = this.areaChunks.get(key);
+    if (!chunk) {
+      if (area === null) return;
+      chunk = new Array(CELLS).fill(null);
+      this.areaChunks.set(key, chunk);
+    }
+    if (chunk[index] === area) return;
+    chunk[index] = area;
+    if (area === null && chunk.every((a) => a === null)) this.areaChunks.delete(key);
+    this.listeners.forEach((s) => s.areaCell?.(x, y));
+  }
+
+  /** Puts `area` in place of the one with its id (adding it if new), or removes area `id`. Also previews the area dialog. */
+  setArea(id: AreaId, area: Area | null) {
+    const i = this.areas.findIndex((a) => a.id === id);
+    if (area && i >= 0) this.areas[i] = area;
+    else if (area) this.areas.push(area);
+    else if (i >= 0) this.areas.splice(i, 1);
+    else return;
+    this.listeners.forEach((s) => s.area?.(id));
+  }
+
   /** Live settings while a slider moves; an `EditMap` command commits them. */
   previewSettings(settings: MapSettings) {
     this.setSettings(settings);
@@ -210,8 +269,17 @@ export class MapMirror {
         if (light) this.setLight(cmd.layer, light.id, cmd.new);
         break;
       }
+      case "EditArea": {
+        const area = cmd.new ?? cmd.old;
+        if (area) this.setArea(area.id, cmd.new);
+        break;
+      }
+      case "PaintAreas":
+        for (const c of cmd.cells) this.setAreaAt(c.pos[0], c.pos[1], c.new);
+        break;
     }
-    return cmd.type !== "PaintCells" && cmd.type !== "PaintEdges" && cmd.type !== "EditLayer" && cmd.type !== "EditMap" && cmd.type !== "EditLight";
+    const local = ["PaintCells", "PaintEdges", "EditLayer", "EditMap", "EditLight", "EditArea", "PaintAreas"];
+    return !local.includes(cmd.type);
   }
 
   private notify(event: "structure" | "applied") {

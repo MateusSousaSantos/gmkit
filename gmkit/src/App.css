@@ -661,3 +661,126 @@ body.placing-light * {
 .field input[type="color"] {
   flex: none;
 }
+
+/* Areas (design/areas.md) */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+.toggle-overlay.off {
+  color: #ffb74d;
+}
+
+.areas .detect {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.area-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.area-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.area-row:hover {
+  background: #2c2f36;
+}
+
+.area-row.on {
+  background: #3a4a66;
+}
+
+.area-row .swatch-dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--area-color);
+}
+
+.area-row .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.area-row .icon {
+  opacity: 0;
+}
+
+.area-row:hover .icon,
+.area-row.on .icon {
+  opacity: 1;
+}
+
+.area-row .delete:hover:not(:disabled) {
+  color: #ff8a80;
+}
+
+.areas .hint {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #8b8f98;
+}
+
+.dialog .field select {
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: #1b1d22;
+  border: 1px solid #33363d;
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+.area-row.room {
+  padding-left: 22px;
+}
+
+.area-row .icon.door {
+  opacity: 0.6;
+}
+
+.area-row .icon.door.shown {
+  opacity: 1;
+  color: #ffb74d;
+}
+
+.area-row.drop {
+  outline: 1px solid #8ab4ff;
+}
+
+.area-row.dragging {
+  opacity: 0.5;
+}
+
+.areas.drop-top .area-list {
+  outline: 1px dashed #8ab4ff;
+  border-radius: 4px;
+}
+
+.dialog .note {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #8b8f98;
+}

@@ -12,6 +12,7 @@ enum Command {
   ReorderLayer{ from, to },
   EditMap     { old: MapSettings, new: MapSettings },  // map-settings.md
   AddLight / EditLight / RemoveLight,
+  EditArea    { old: Option<Area>, new: Option<Area> }, PaintAreas { cells },  // areas.md
   MoveToken   { id, from, to },
   Batch       { commands: Vec<Command> },   // built: erase sends PaintCells + PaintEdges as one
 }

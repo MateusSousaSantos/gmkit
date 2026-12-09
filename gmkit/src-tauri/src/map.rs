@@ -12,6 +12,7 @@ pub type TerrainId = u16;
 pub type WallTypeId = u16;
 pub type LayerId = u32;
 pub type LightId = u32;
+pub type AreaId = u32;
 /// Image id in the shared library: `builtin:<kind>/<id>` or a content hash (design/library.md).
 pub type LibraryId = String;
 
@@ -316,6 +317,82 @@ pub struct Light {
     pub on: bool,
 }
 
+/// Light inside an area (design/areas.md).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Ambient {
+    /// Follows the map ambient: a cover such as a canopy.
+    Outdoor,
+    /// Replaces the map ambient: black for a building lit only by its own lights.
+    Own { color: u32, level: f32 },
+}
+
+/// A named set of cells with its own ambient and an optional roof (design/areas.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub id: AreaId,
+    pub name: String,
+    /// Editor overlay color, 0xRRGGBB.
+    pub color: u32,
+    pub ambient: Ambient,
+    /// Terrain atlas from the library drawn over the area's cells.
+    pub roof: Option<LibraryId>,
+    /// Roof not drawn for players.
+    pub open: bool,
+    /// Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms).
+    pub parent: Option<AreaId>,
+}
+
+/// Overlay colors handed to new areas in turn.
+const AREA_COLORS: [u32; 8] = [0xe6194b, 0x3cb44b, 0x4363d8, 0xf58231, 0x911eb4, 0x42d4f4, 0xf032e6, 0xbfef45];
+
+impl Area {
+    /// A building: no ambient inside, no roof.
+    pub fn new(id: AreaId) -> Self {
+        Self {
+            id,
+            name: format!("Area {id}"),
+            color: AREA_COLORS[id as usize % AREA_COLORS.len()],
+            ambient: Ambient::Own { color: 0, level: 0.0 },
+            roof: None,
+            open: false,
+            parent: None,
+        }
+    }
+}
+
+/// Which area each cell of a chunk belongs to.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Option<AreaId>>", into = "Vec<Option<AreaId>>")]
+pub struct AreaChunk(Vec<Option<AreaId>>);
+
+impl Default for AreaChunk {
+    fn default() -> Self {
+        Self(vec![None; CHUNK_CELLS])
+    }
+}
+
+impl TryFrom<Vec<Option<AreaId>>> for AreaChunk {
+    type Error = String;
+    fn try_from(cells: Vec<Option<AreaId>>) -> Result<Self, String> {
+        match cells.len() {
+            CHUNK_CELLS => Ok(Self(cells)),
+            n => Err(format!("area chunk has {n} cells, expected {CHUNK_CELLS}")),
+        }
+    }
+}
+
+impl From<AreaChunk> for Vec<Option<AreaId>> {
+    fn from(chunk: AreaChunk) -> Self {
+        chunk.0
+    }
+}
+
+impl AreaChunk {
+    pub fn cells(&self) -> &[Option<AreaId>] {
+        &self.0
+    }
+}
+
 /// Largest light radius, in tiles.
 pub const MAX_LIGHT_RADIUS: f32 = 60.0;
 
@@ -326,6 +403,11 @@ pub struct Map {
     next_layer_id: LayerId,
     /// Light ids are unique across the map, so a light keeps its id if it changes layer.
     next_light_id: LightId,
+    /// Map-wide, since ambient is (design/areas.md).
+    pub areas: Vec<Area>,
+    #[serde(with = "chunk_list")]
+    pub area_cells: HashMap<ChunkCoord, AreaChunk>,
+    next_area_id: AreaId,
 }
 
 /// Not cryptographic; only needs to differ between maps.
@@ -342,6 +424,9 @@ impl Map {
             layers: vec![Layer::new(1, "Ground", terrains)],
             next_layer_id: 2,
             next_light_id: 1,
+            areas: Vec::new(),
+            area_cells: HashMap::new(),
+            next_area_id: 1,
         }
     }
 
@@ -361,6 +446,57 @@ impl Map {
     pub fn alloc_light_id(&mut self) -> LightId {
         self.next_light_id += 1;
         self.next_light_id - 1
+    }
+
+    /// The id the next added area gets.
+    pub fn next_area_id(&self) -> AreaId {
+        self.next_area_id
+    }
+
+    pub fn alloc_area_id(&mut self) -> AreaId {
+        self.next_area_id += 1;
+        self.next_area_id - 1
+    }
+
+    pub fn area(&self, id: AreaId) -> Option<&Area> {
+        self.areas.iter().find(|a| a.id == id)
+    }
+
+    /// Rooms of an area.
+    pub fn rooms_of(&self, id: AreaId) -> impl Iterator<Item = &Area> {
+        self.areas.iter().filter(move |a| a.parent == Some(id))
+    }
+
+    pub fn area_at(&self, pos: TileCoord) -> Option<AreaId> {
+        let (chunk, i) = pos.split();
+        self.area_cells.get(&chunk).and_then(|c| c.0[i])
+    }
+
+    /// Sets a cell's area, creating the chunk on first use and dropping it once empty.
+    pub fn set_area_at(&mut self, pos: TileCoord, area: Option<AreaId>) {
+        let (coord, i) = pos.split();
+        if area.is_none() && !self.area_cells.contains_key(&coord) {
+            return;
+        }
+        let chunk = self.area_cells.entry(coord).or_default();
+        chunk.0[i] = area;
+        if area.is_none() && chunk.0.iter().all(Option::is_none) {
+            self.area_cells.remove(&coord);
+        }
+    }
+
+    /// Every cell of an area.
+    pub fn area_cells_of(&self, id: AreaId) -> Vec<TileCoord> {
+        let mut out = Vec::new();
+        for (c, chunk) in &self.area_cells {
+            for (i, a) in chunk.0.iter().enumerate() {
+                if *a == Some(id) {
+                    let i = i as i32;
+                    out.push(TileCoord(c.0 * CHUNK_SIZE + i % CHUNK_SIZE, c.1 * CHUNK_SIZE + i / CHUNK_SIZE));
+                }
+            }
+        }
+        out
     }
 }
 

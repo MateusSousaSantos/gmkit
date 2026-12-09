@@ -1,13 +1,14 @@
 // Light pass: banded radial lights, shadowed by Rust's light edges, rendered into
 // a screen-sized texture that multiplies over the map layers. See design/lighting.md.
 
-import { Container, Geometry, Mesh, RenderTexture, Shader, Sprite } from "pixi.js";
+import { Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite } from "pixi.js";
 import type { Application } from "pixi.js";
 import { CHUNK_SIZE, chunkKey } from "../map/types";
 import type { Light, LightId, Seg } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { api } from "../map/api";
 import { TILE_SIZE } from "./dualgrid";
+import { drawAreaAmbient, hasIndoorAmbient } from "./areas";
 
 const vertex = /* glsl */ `
 in vec2 aPosition;
@@ -152,6 +153,9 @@ export class LightPass {
   private inner = new Container();
   private texture = RenderTexture.create({ width: 1, height: 1 });
   private meshes = new Map<LightId, LightMesh>();
+  /** Areas with their own ambient, drawn over the cleared map ambient before lights add (design/areas.md). */
+  private areaAmbient = new Graphics();
+  private areasDirty = true;
   /** Light edges per chunk key; a chunk without an entry has not been fetched. */
   private edges = new Map<string, Seg[]>();
   /** Bumped when tiles or walls change; polygons built from an older version are rebuilt. */
@@ -167,6 +171,7 @@ export class LightPass {
     private mirror: MapMirror,
   ) {
     this.root.addChild(this.inner);
+    this.inner.addChild(this.areaAmbient);
     this.sprite.texture = this.texture;
     this.sprite.blendMode = "multiply";
     this.sprite.visible = false;
@@ -175,13 +180,19 @@ export class LightPass {
       this.version++;
     };
     // Rust's edges only change once a command lands there.
-    this.unsubscribe = mirror.subscribe({ applied: stale, structure: stale });
+    const areas = () => void (this.areasDirty = true);
+    this.unsubscribe = mirror.subscribe({ applied: stale, structure: stale, area: areas, areaCell: areas });
   }
 
   destroy() {
     this.unsubscribe();
     for (const { mesh } of this.meshes.values()) mesh.destroy();
+    this.areaAmbient.destroy();
     this.texture.destroy(true);
+  }
+
+  get isEnabled() {
+    return this.enabled;
   }
 
   setEnabled(on: boolean) {
@@ -192,7 +203,7 @@ export class LightPass {
   /** Re-renders the light texture for the current camera. */
   update(world: Container, time: number) {
     const { ambient, ambient_level } = this.mirror.settings;
-    const daylight = ambient === 0xffffff && ambient_level >= 1;
+    const daylight = ambient === 0xffffff && ambient_level >= 1 && !hasIndoorAmbient(this.mirror);
     this.sprite.visible = this.enabled && !daylight;
     if (!this.sprite.visible) return;
 
@@ -208,6 +219,10 @@ export class LightPass {
     this.inner.position.copyFrom(world.position);
     this.inner.scale.copyFrom(world.scale);
 
+    if (this.areasDirty) {
+      this.areasDirty = false;
+      drawAreaAmbient(this.areaAmbient, this.mirror);
+    }
     this.syncMeshes(time);
     const a = ambient_level;
     const rgb = [(ambient >> 16) & 255, (ambient >> 8) & 255, ambient & 255].map((c) => (c / 255) * a);

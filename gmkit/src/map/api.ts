@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MapMirror } from "./mirror";
-import type { ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData, Seg } from "./types";
+import type { AreaId, ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData, Seg, TileCoord } from "./types";
 
 /** Thin wrappers over the Tauri commands in src-tauri/src/lib.rs. */
 export const api = {
@@ -13,6 +13,10 @@ export const api = {
   load: (dir: string) => invoke<void>("load_map", { dir }),
   blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),
   lightEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, Seg[]][]>("light_edges", { min, max }),
+  /** Adds the room enclosed around `cell` to `area`, or a new area; resolves to the area's id. */
+  detectArea: (cell: TileCoord, area: AreaId | null) => invoke<AreaId>("detect_area", { cell, area }),
+  /** Adds an area per enclosed room not in one yet; resolves to how many. */
+  detectRooms: () => invoke<number>("detect_rooms"),
   libraryList: () => invoke<Record<LibraryId, LibraryEntry>>("library_list"),
   /** Library entries, fetched once per session (built-ins can't change while running). */
   library: () => (library ??= invoke<Record<LibraryId, LibraryEntry>>("library_list").catch(() => ({}) as Record<LibraryId, LibraryEntry>)),
