@@ -6,7 +6,7 @@ A large area of one terrain repeats the same 32×32 full tile (mask 15) in a vis
 
 | Option | What it does | Art needed | Cost | Verdict |
 |---|---|---|---|---|
-| **A. Noise tint pass** | World-space noise slightly darkens, lightens and warms/cools the layer in large soft patches. | None | One filter per terrain layer, ~1 extra GPU pass | **Do first.** Works on every terrain today. |
+| **A. Noise tint pass** | World-space noise slightly darkens and lightens the layer in large soft patches. | None | One filter per terrain layer, ~1 extra GPU pass | **Do first.** Works on every terrain today. |
 | **B. Tile variants** | Each display tile with mask 15 picks one of several full-tile drawings by a hash of its position. | A 3×3 `_variants` sheet per terrain | Free at runtime (texture swap, still batched) | **Do second.** Biggest gain, but waits on art. |
 | C. Detail scatter | Small decals (tufts, pebbles, flowers) placed on interior cells by hash. | A few 32×32 decal sprites per terrain | One extra sprite per decorated cell | Later. Overlaps with manual props. |
 | D. Edge shadow / AO | Darkens floor along walls and higher terrains for depth. | None (generated) | One mask pass | Later, after [walls.md](walls.md) and lighting land. |
@@ -30,7 +30,7 @@ flowchart LR
 | Noise sampled at `floor(world px)` via the inverse camera matrix | Anchored to the map, so it doesn't swim when panning, and each art pixel gets one value, so pixel art stays sharp at any zoom. |
 | Two octaves of value noise: ~10-tile patches + ~3-tile detail | Large patches kill the grid look; the small octave stops patches looking like blobs. |
 | Output quantized to 4 steps with a 4×4 Bayer dither (arithmetic form, compiles as GLSL ES 1 and 3) | Smooth gradients look wrong on pixel art; dithered steps read as hand-painted shading. |
-| Tint = brightness ±10% plus a slight warm/cool hue shift | Pure darkening looks dirty; a hue shift looks like natural variation (sun-dried vs. lush grass). |
+| Tint = value ±10% only (r, g, b scaled equally); hue and saturation unchanged | The art's painted colours stay exact. Mateus chose this over a warm/cool hue shift and over a value+saturation ramp (2026-12-09). |
 | Strength is one map-wide value (`MapSettings.variation`, default 1), edited in [map-settings.md](map-settings.md) | A map reads as one place; per-layer strength was a knob nobody needed. |
 | Terrain layers only; tokens, props and UI are never tinted | Agreed with Mateus. Every tiled layer is a terrain layer. |
 | Filter is detached when strength is 0 | No extra render pass for layers that don't use it. |

@@ -106,7 +106,7 @@ flowchart LR
 
 ## Openings
 
-Light passes through an area's openings both ways, as shafts with wall shadows: a doorway or a removed wall lets daylight (or moonlight) fall a few tiles into the room, and the room's own ambient (a warm lit tavern) shine a few tiles out.
+Light passes through an area's openings both ways, spreading evenly from the gap: a doorway or a removed wall lets daylight (or moonlight) fall a few tiles into the room, and the room's own ambient (a warm lit tavern) shine a few tiles out.
 
 An **opening** is an edge on the border of an area with its own ambient that does not block light (no edge wall, no blocking terrain) and whose other cell is outdoors (no area, or an `Outdoor` area). Consecutive opening edges on one line form one opening.
 
@@ -114,8 +114,8 @@ An **opening** is an edge on the border of an area with its own ambient that doe
 flowchart LR
   B[Area border edges] --> O{"Blocks light?"}
   O -- no, other side outdoors --> M[Merge runs on one line]
-  M --> IN["In: virtual light ½ width outside, masked to the building's cells, color = map ambient"]
-  M --> OUT["Out: virtual light ½ width inside, masked to everything else, color = area ambient"]
+  M --> IN["In: 8 light points along the opening, just inside, masked to the building's cells, color = map ambient"]
+  M --> OUT["Out: 8 light points along the opening, just outside, masked to everything else, color = area ambient"]
   E[Light edges] --> IN & OUT
   IN & OUT --> F["Banded falloff by distance to the opening, out to opening_reach"]
   F --> T[Added to the light texture]
@@ -124,8 +124,8 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | Openings are derived from walls and areas, never stored | Removing a wall opens it, building one closes it; windows later are a wall kind that blocks movement but not light, and need nothing here. |
-| A shaft is a light placed behind the opening on the side the light comes from, its polygon masked to the other side | Reuses the visibility polygons and banded shader; walls beside the opening cut the cone, and a shaft never brightens the side it comes from. |
-| Falloff measured from the opening segment, full for the first tile then the 3 bands | A wide gap lights evenly along its width and reads like the other lights. |
+| The opening is an area light: 8 points along it, 0.05 tile past it on the side the light falls to, one per pixel by Bayer threshold (like a light's disc, [lighting.md](lighting.md) Shadows); polygons masked to that side | Each point sees the whole side, so light spreads evenly from the gap with no cone or triangles beside the jambs (Mateus 2026-12-09); interior walls still cast soft shadows. A shaft never brightens the side it comes from. |
+| Falloff measured from the opening segment, full for the first tile then the dim bands | A wide gap lights evenly along its width and reads like the other lights. |
 | In: map ambient; out: the area's own ambient | Day gives a bright shaft in, night a dim blue one; a dark house (black ambient) sends nothing out. |
 | One `opening_reach` per area, both ways, default 4, in the area modal; rooms use their building's | A cellar can be sealed (0), a barn with big doors can take more. |
 | Only between an area and outdoors; no spill between two indoor areas | A lit room bleeding into a dark hallway is what placed lights already do. |

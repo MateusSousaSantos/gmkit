@@ -1,19 +1,18 @@
 // Light pass: banded radial lights, shadowed by Rust's light edges, rendered into
 // a screen-sized texture that multiplies over the map layers. See design/lighting.md.
 
-import { Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite } from "pixi.js";
+import { Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite, UniformGroup } from "pixi.js";
 import type { Application } from "pixi.js";
 import { CHUNK_SIZE, chunkKey } from "../map/types";
 import type { AreaId, Light, LightId, Seg } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { api } from "../map/api";
 import { TILE_SIZE } from "./dualgrid";
-import { drawAreaAmbient, drawAreaMask, hasIndoorAmbient, openings, ownAmbient } from "./areas";
+import { drawAreaAmbient, drawAreaMask, drawCellsMask, hasIndoorAmbient, openings, ownAmbient } from "./areas";
 import type { Opening } from "./areas";
 
 const vertex = /* glsl */ `
 in vec2 aPosition;
-out vec2 vPos;
 
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
@@ -22,19 +21,31 @@ uniform mat3 uTransformMatrix;
 void main(void) {
   mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
   gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
-  vPos = aPosition;
 }
 `;
 
+/** Points on a shadowed light's disc, each casting its own polygon (design/lighting.md, Shadows). */
+const SAMPLES = 8;
+/** Radius of that disc, tiles. */
+const SOURCE_RADIUS = 0.35;
+/** How far past an opening its light samples sit, tiles. */
+const OPENING_INSET = 0.05;
+/** Share of a light its shadow keeps inside the light's own area. */
+const FILL = 0.3;
+
 /**
- * Full light inside `uBright`, then 3 bands (60, 40, 20 %) out to `uDim`, measured from the segment
+ * Full light inside `uBright`, then 7 bands (70, 60 … 10 %) out to `uDim`, measured from the segment
  * uA–uB: a point for a light, the opening for daylight through it (design/areas.md). World px.
- * Band edges are Bayer-dithered (design/lighting.md "Look").
+ * Band edges are Bayer-dithered (design/lighting.md "Look"). With `uSlots` > 0 the mesh is one of a
+ * light's disc samples and only draws the pixels whose Bayer threshold picks sample `uSlot`.
  */
 const fragment = /* glsl */ `
 precision highp float;
-in vec2 vPos;
 out vec4 finalColor;
+
+// World px = gl_FragCoord * xy + zw. Taken from the fragment, not interpolated per mesh, so every
+// disc sample's mesh sees the exact same world pixel and picks the same sample.
+uniform vec4 uFragToWorld;
 
 uniform vec2 uA;
 uniform vec2 uB;
@@ -42,6 +53,8 @@ uniform float uBright;
 uniform float uDim;
 uniform vec3 uLightColor;
 uniform float uIntensity;
+uniform float uSlot;
+uniform float uSlots;
 
 // 8x8 Bayer threshold in [0, 1), anchored to world pixels so the pattern stays put on the map.
 // Arithmetic, not a lookup table: the array constructor fails to compile under Pixi.
@@ -49,19 +62,24 @@ float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75);
 float bayer8(vec2 a) { return (bayer2(a * 0.25) * 0.25 + bayer2(a * 0.5)) * 0.25 + bayer2(a); }
 // Width of the dithered fringe on each band edge, world (art) px.
 const float DITHER_PX = 16.0;
+// Bands between bright and dim; each is 10 % of the light.
+const float STEPS = 7.0;
 
 void main(void) {
+  vec2 vPos = gl_FragCoord.xy * uFragToWorld.xy + uFragToWorld.zw;
+  float b = bayer8(vPos);
+  if (uSlots > 0.0 && floor(b * uSlots) != uSlot) discard;
   // Measured from the art pixel's center so band edges follow the pixel grid.
   vec2 p = floor(vPos) + 0.5;
   vec2 ab = uB - uA;
   float d = distance(p, uA + ab * clamp(dot(p - uA, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0));
-  // Band position: 0 at uDim, 3 at uBright, above 3 inside it.
-  float bandPx = max(uDim - uBright, 0.001) / 3.0;
+  // Band position: 0 at uDim, STEPS at uBright, above it inside.
+  float bandPx = max(uDim - uBright, 0.001) / STEPS;
   float x = (uDim - d) / bandPx;
   // Shift each pixel by a Bayer threshold, at most half a band, so band edges dither.
-  float t = bayer8(vPos) + 0.5 / 64.0 - 0.5;
-  float band = clamp(ceil(x + clamp(t * DITHER_PX / bandPx, -0.5, 0.5)), 0.0, 4.0);
-  float level = band >= 4.0 ? 1.0 : 0.2 * band;
+  float t = b + 0.5 / 64.0 - 0.5;
+  float band = clamp(ceil(x + clamp(t * DITHER_PX / bandPx, -0.5, 0.5)), 0.0, STEPS + 1.0);
+  float level = band > STEPS ? 1.0 : 0.1 * band;
   // Alpha 0: additive blending leaves the target's alpha at 1.
   finalColor = vec4(uLightColor * level * uIntensity, 0.0);
 }
@@ -72,8 +90,9 @@ const EPS = 1e-4;
 /**
  * Points (tile units, flat x,y pairs, sorted by angle) of the area lit from (cx, cy) within the
  * square of half-size `r`, given the segments that stop light. Rays go to every segment end.
+ * `outer` has, per point, where its ray meets the square: the shadow lies between the two.
  */
-export function visibility(cx: number, cy: number, r: number, segs: Seg[]): number[] {
+export function visibility(cx: number, cy: number, r: number, segs: Seg[]): { points: number[]; outer: number[] } {
   const [x0, y0, x1, y1] = [cx - r, cy - r, cx + r, cy + r];
   const walls: number[][] = [
     [x0, y0, x1, y0],
@@ -94,11 +113,13 @@ export function visibility(cx: number, cy: number, r: number, segs: Seg[]): numb
   }
   angles.sort((p, q) => p - q);
   const out: number[] = [];
+  const outer: number[] = [];
   for (const t of angles) {
     const dx = Math.cos(t);
     const dy = Math.sin(t);
     let best = Infinity;
-    for (const [ax, ay, bx, by] of walls) {
+    let edge = Infinity;
+    for (const [i, [ax, ay, bx, by]] of walls.entries()) {
       const ex = bx - ax;
       const ey = by - ay;
       const den = dx * ey - dy * ex;
@@ -107,11 +128,43 @@ export function visibility(cx: number, cy: number, r: number, segs: Seg[]): numb
       const qy = ay - cy;
       const d = (qx * ey - qy * ex) / den;
       const u = (qx * dy - qy * dx) / den;
-      if (d >= 0 && u >= -1e-9 && u <= 1 + 1e-9 && d < best) best = d;
+      if (d < 0 || u < -1e-9 || u > 1 + 1e-9) continue;
+      if (d < best) best = d;
+      if (i < 4 && d < edge) edge = d;
     }
-    if (best < Infinity) out.push(cx + dx * best, cy + dy * best);
+    if (best < Infinity && edge < Infinity) {
+      out.push(cx + dx * best, cy + dy * best);
+      outer.push(cx + dx * edge, cy + dy * edge);
+    }
   }
-  return out;
+  return { points: out, outer };
+}
+
+/** Distance from (cx, cy) along unit (dx, dy) to the nearest segment, or Infinity. */
+function rayHit(cx: number, cy: number, dx: number, dy: number, segs: Seg[]) {
+  let best = Infinity;
+  for (const { a, b } of segs) {
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const qx = a[0] - cx;
+    const qy = a[1] - cy;
+    const d = (qx * ey - qy * ex) / den;
+    const u = (qx * dy - qy * dx) / den;
+    if (d >= 0 && u >= 0 && u <= 1 && d < best) best = d;
+  }
+  return best;
+}
+
+/** Points on a light's disc, pulled in where a wall is closer than the disc's edge. */
+function discSamples(cx: number, cy: number, segs: Seg[]): [number, number][] {
+  return Array.from({ length: SAMPLES }, (_, k) => {
+    const t = ((k + 0.5) * 2 * Math.PI) / SAMPLES;
+    const [dx, dy] = [Math.cos(t), Math.sin(t)];
+    const r = Math.min(SOURCE_RADIUS, rayHit(cx, cy, dx, dy, segs) * 0.5);
+    return [cx + dx * r, cy + dy * r];
+  });
 }
 
 /** Liang–Barsky: the part of segment a→b inside the box, or null. */
@@ -160,6 +213,18 @@ interface LightMesh {
   key: string;
 }
 
+/** A placed light: one lit mesh per disc sample, and their shadows' fill masked to the light's area. */
+interface LightMeshes {
+  lit: Mesh<Geometry, Shader>[];
+  /** Holds `fills` under `fillMask`; hidden when the light has no fill. */
+  fillGroup: Container;
+  fillMask: Graphics;
+  fills: Mesh<Geometry, Shader>[];
+  key: string;
+  /** Area the fill mask was drawn for, with the areas version. */
+  maskKey: string;
+}
+
 /** Chunk range (inclusive) a light can reach. */
 function reach(l: Caster) {
   const c = (v: number) => Math.floor(v / CHUNK_SIZE);
@@ -176,12 +241,16 @@ export class LightPass {
   /** Carries the camera transform; holds one mesh per light. */
   private inner = new Container();
   private texture = RenderTexture.create({ width: 1, height: 1 });
-  private meshes = new Map<LightId, LightMesh>();
+  private meshes = new Map<LightId, LightMeshes>();
+  /** Shared by every light mesh's shader; set once per frame from the camera. */
+  private view = new UniformGroup({ uFragToWorld: { value: new Float32Array(4), type: "vec4<f32>" } });
+  /** Bumped when areas or their cells change; fill masks drawn for an older version are redrawn. */
+  private areasVersion = 0;
   /** Areas with their own ambient, drawn over the cleared map ambient before lights add (design/areas.md). */
   private areaAmbient = new Graphics();
   private areasDirty = true;
-  /** Light through openings: per building and direction, its cells as a mask over one mesh per opening. */
-  private shafts: { group: Container; root: AreaId; inward: boolean; items: { opening: Opening; caster: Caster; mesh: LightMesh }[] }[] = [];
+  /** Light through openings: per building and direction, its cells as a mask over the openings' sample meshes. */
+  private shafts: { group: Container; root: AreaId; inward: boolean; items: { opening: Opening; caster: Caster; slot: number; mesh: LightMesh }[] }[] = [];
   private shaftsDirty = true;
   /** Light edges per chunk key; a chunk without an entry has not been fetched. */
   private edges = new Map<string, Seg[]>();
@@ -208,13 +277,16 @@ export class LightPass {
       this.shaftsDirty = true;
     };
     // Rust's edges only change once a command lands there.
-    const areas = () => void (this.areasDirty = this.shaftsDirty = true);
+    const areas = () => {
+      this.areasDirty = this.shaftsDirty = true;
+      this.areasVersion++;
+    };
     this.unsubscribe = mirror.subscribe({ applied: stale, structure: stale, area: areas, areaCell: areas });
   }
 
   destroy() {
     this.unsubscribe();
-    for (const { mesh } of this.meshes.values()) mesh.destroy();
+    for (const m of this.meshes.values()) this.destroyLight(m);
     for (const { group } of this.shafts) group.destroy({ children: true });
     this.areaAmbient.destroy();
     this.texture.destroy(true);
@@ -247,6 +319,11 @@ export class LightPass {
     this.sprite.scale.set(1 / s);
     this.inner.position.copyFrom(world.position);
     this.inner.scale.copyFrom(world.scale);
+    // Render textures aren't flipped: gl_FragCoord's origin is the screen's top left.
+    const f = this.view.uniforms.uFragToWorld;
+    f[0] = f[1] = 1 / (resolution * s);
+    f[2] = -world.x / s;
+    f[3] = -world.y / s;
 
     if (this.areasDirty) {
       this.areasDirty = false;
@@ -265,7 +342,7 @@ export class LightPass {
     const ids = new Set(lit.map((l) => l.id));
     for (const [id, m] of this.meshes) {
       if (ids.has(id)) continue;
-      m.mesh.destroy();
+      this.destroyLight(m);
       this.meshes.delete(id);
     }
     const missing = this.missingChunks(lit);
@@ -273,26 +350,83 @@ export class LightPass {
     for (const l of lit) {
       let m = this.meshes.get(l.id);
       if (!m) {
-        m = { mesh: this.newMesh(), key: "" };
+        const fillGroup = new Container();
+        const fillMask = new Graphics();
+        fillGroup.addChild(fillMask);
+        fillGroup.setMask({ mask: fillMask });
+        m = { lit: [], fillGroup, fillMask, fills: [], key: "", maskKey: "" };
+        for (let k = 0; k < SAMPLES; k++) {
+          m.lit.push(this.newMesh());
+          m.fills.push(this.newMesh());
+        }
+        fillGroup.addChild(...m.fills);
+        this.inner.addChild(...m.lit, fillGroup);
         this.meshes.set(l.id, m);
-        this.inner.addChild(m.mesh);
       }
+      const area = l.shadows ? this.fillArea(l) : null;
       const ready = !l.shadows || !missing || !this.overlaps(l, missing);
       const key = `${l.pos},${l.dim},${l.shadows},${this.version}`;
       if (ready && m.key !== key) {
         m.key = key;
-        this.setPolygon(m.mesh, l);
+        this.setLightPolygons(m, l);
       }
-      const u = m.mesh.shader!.resources.light.uniforms;
-      u.uA[0] = u.uB[0] = l.pos[0] * TILE_SIZE;
-      u.uA[1] = u.uB[1] = l.pos[1] * TILE_SIZE;
-      u.uBright = l.bright * TILE_SIZE;
-      u.uDim = l.dim * TILE_SIZE;
-      u.uLightColor[0] = ((l.color >> 16) & 255) / 255;
-      u.uLightColor[1] = ((l.color >> 8) & 255) / 255;
-      u.uLightColor[2] = (l.color & 255) / 255;
-      u.uIntensity = intensity(l, time);
+      const maskKey = `${area},${this.areasVersion}`;
+      if (area !== null && m.maskKey !== maskKey) {
+        m.maskKey = maskKey;
+        drawCellsMask(m.fillMask, this.mirror, area);
+      }
+      m.fillGroup.visible = area !== null;
+      const slots = l.shadows ? SAMPLES : 0;
+      const f = intensity(l, time);
+      m.lit.forEach((mesh, k) => this.setLightUniforms(mesh, l, k, slots, f));
+      if (area !== null) m.fills.forEach((mesh, k) => this.setLightUniforms(mesh, l, k, slots, f * FILL));
     }
+  }
+
+  /** The area whose shadows a light fills: the cell's area (room or building), if it has its own ambient. */
+  private fillArea(l: Light): AreaId | null {
+    const id = this.mirror.areaAt(Math.floor(l.pos[0]), Math.floor(l.pos[1]));
+    if (id === null) return null;
+    const root = this.mirror.rootArea(id);
+    return root && root.ambient !== "Outdoor" ? id : null;
+  }
+
+  /** Lit polygon per disc sample and the shadow around each; a light without shadows is one square. */
+  private setLightPolygons(m: LightMeshes, l: Light) {
+    const [cx, cy] = l.pos;
+    const r = l.dim + 0.5;
+    if (!l.shadows) {
+      this.setFan(m.lit[0], cx, cy, [cx - r, cy - r, cx + r, cy - r, cx + r, cy + r, cx - r, cy + r]);
+      m.lit.forEach((mesh, k) => (mesh.visible = k === 0));
+      return;
+    }
+    const segs = this.segmentsFor(l);
+    discSamples(cx, cy, segs).forEach(([sx, sy], k) => {
+      // The square stays centered on the light so every sample covers the same reach.
+      const { points, outer } = visibility(sx, sy, r + SOURCE_RADIUS, segs);
+      this.setFan(m.lit[k], sx, sy, points);
+      this.setShadow(m.fills[k], points, outer);
+      m.lit[k].visible = true;
+    });
+  }
+
+  private setLightUniforms(mesh: Mesh<Geometry, Shader>, l: Light, slot: number, slots: number, intensity: number) {
+    const u = mesh.shader!.resources.light.uniforms;
+    u.uA[0] = u.uB[0] = l.pos[0] * TILE_SIZE;
+    u.uA[1] = u.uB[1] = l.pos[1] * TILE_SIZE;
+    u.uBright = l.bright * TILE_SIZE;
+    u.uDim = l.dim * TILE_SIZE;
+    u.uLightColor[0] = ((l.color >> 16) & 255) / 255;
+    u.uLightColor[1] = ((l.color >> 8) & 255) / 255;
+    u.uLightColor[2] = (l.color & 255) / 255;
+    u.uIntensity = intensity;
+    u.uSlot = slot;
+    u.uSlots = slots;
+  }
+
+  private destroyLight(m: LightMeshes) {
+    for (const mesh of m.lit) mesh.destroy();
+    m.fillGroup.destroy({ children: true });
   }
 
   /**
@@ -312,18 +446,21 @@ export class LightPass {
           drawAreaMask(mask, this.mirror, root);
           group.addChild(mask);
           group.setMask({ mask, inverse: !inward });
-          const items = list.map((opening) => {
-            // A point half the opening's width behind it (on the side the light comes from):
-            // walls beside the opening cut its rays into a cone.
+          const items = list.flatMap((opening) => {
+            // The opening is an area light: points spread along it, just past it on the side the
+            // light falls to, so each sees that whole side and the room is lit evenly from the gap.
             const [ax, ay] = opening.a;
             const [bx, by] = opening.b;
             const w = Math.hypot(bx - ax, by - ay);
-            const k = inward ? -w / 2 : w / 2;
-            const pos: [number, number] = [(ax + bx) / 2 + opening.n[0] * k, (ay + by) / 2 + opening.n[1] * k];
-            const caster: Caster = { pos, dim: w + opening.reach + 0.5, shadows: true };
-            const mesh = { mesh: this.newMesh(), key: "" };
-            group.addChild(mesh.mesh);
-            return { opening, caster, mesh };
+            const inset = inward ? OPENING_INSET : -OPENING_INSET;
+            return Array.from({ length: SAMPLES }, (_, slot) => {
+              const t = (slot + 0.5) / SAMPLES;
+              const pos: [number, number] = [ax + (bx - ax) * t + opening.n[0] * inset, ay + (by - ay) * t + opening.n[1] * inset];
+              const caster: Caster = { pos, dim: w + opening.reach + 0.5, shadows: true };
+              const mesh = { mesh: this.newMesh(), key: "" };
+              group.addChild(mesh.mesh);
+              return { opening, caster, slot, mesh };
+            });
           });
           this.inner.addChild(group);
           this.shafts.push({ group, root, inward, items });
@@ -335,7 +472,7 @@ export class LightPass {
     if (missing) void this.fetch(missing);
     for (const { root, inward, items } of this.shafts) {
       const rgb = inward ? outdoor : ownAmbient(this.mirror, root);
-      for (const { opening, caster, mesh } of items) {
+      for (const { opening, caster, slot, mesh } of items) {
         if (missing && this.overlaps(caster, missing)) continue;
         if (mesh.key !== `${this.version}`) {
           mesh.key = `${this.version}`;
@@ -350,6 +487,8 @@ export class LightPass {
         u.uDim = opening.reach * TILE_SIZE;
         u.uLightColor.set(rgb);
         u.uIntensity = 1;
+        u.uSlot = slot;
+        u.uSlots = SAMPLES;
       }
     }
   }
@@ -362,6 +501,7 @@ export class LightPass {
     const shader = Shader.from({
       gl: { vertex, fragment, name: "light" },
       resources: {
+        view: this.view,
         light: {
           uA: { value: new Float32Array(2), type: "vec2<f32>" },
           uB: { value: new Float32Array(2), type: "vec2<f32>" },
@@ -369,6 +509,8 @@ export class LightPass {
           uDim: { value: 0, type: "f32" },
           uLightColor: { value: new Float32Array(3), type: "vec3<f32>" },
           uIntensity: { value: 1, type: "f32" },
+          uSlot: { value: 0, type: "f32" },
+          uSlots: { value: 0, type: "f32" },
         },
       },
     });
@@ -377,11 +519,16 @@ export class LightPass {
     return mesh;
   }
 
-  /** Triangle fan from the light over its visibility polygon (or its square, without shadows). */
+  /** Triangle fan from the caster over its visibility polygon (or its square, without shadows). */
   private setPolygon(mesh: Mesh<Geometry, Shader>, l: Caster) {
     const [cx, cy] = l.pos;
     const r = l.dim + 0.5;
-    const points = l.shadows ? visibility(cx, cy, r, this.segmentsFor(l)) : [cx - r, cy - r, cx + r, cy - r, cx + r, cy + r, cx - r, cy + r];
+    const points = l.shadows ? visibility(cx, cy, r, this.segmentsFor(l)).points : [cx - r, cy - r, cx + r, cy - r, cx + r, cy + r, cx - r, cy + r];
+    this.setFan(mesh, cx, cy, points);
+  }
+
+  /** Triangle fan from (cx, cy) over `points` (tile units, sorted by angle). */
+  private setFan(mesh: Mesh<Geometry, Shader>, cx: number, cy: number, points: number[]) {
     const n = points.length / 2;
     const positions = new Float32Array(2 + points.length);
     positions[0] = cx * TILE_SIZE;
@@ -389,6 +536,40 @@ export class LightPass {
     points.forEach((v, i) => (positions[2 + i] = v * TILE_SIZE));
     const indices = new Uint32Array(3 * n);
     for (let i = 0; i < n; i++) indices.set([0, 1 + i, 1 + ((i + 1) % n)], 3 * i);
+    this.setGeometry(mesh, positions, indices);
+  }
+
+  /**
+   * The square minus the visibility polygon: per pair of neighbouring rays, the quad between the
+   * polygon's edge and the square. Its two inner corners may make it concave, so the diagonal is
+   * taken from the corner where it stays inside.
+   */
+  private setShadow(mesh: Mesh<Geometry, Shader>, points: number[], outer: number[]) {
+    const n = points.length / 2;
+    const positions = new Float32Array(4 * n);
+    for (let i = 0; i < n; i++) {
+      positions.set([points[2 * i] * TILE_SIZE, points[2 * i + 1] * TILE_SIZE], 2 * i);
+      positions.set([outer[2 * i] * TILE_SIZE, outer[2 * i + 1] * TILE_SIZE], 2 * (n + i));
+    }
+    const at = (v: number) => [positions[2 * v], positions[2 * v + 1]];
+    const side = (o: number, a: number, b: number) => {
+      const [ox, oy] = at(o);
+      const [ax, ay] = at(a);
+      const [bx, by] = at(b);
+      return (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+    };
+    const indices = new Uint32Array(6 * n);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const [p, q, pj, qj] = [i, n + i, j, n + j];
+      // Diagonal p–qj works when q and pj lie on opposite sides of it.
+      const tris = side(p, qj, q) * side(p, qj, pj) <= 0 ? [p, q, qj, p, qj, pj] : [pj, p, q, pj, q, qj];
+      indices.set(tris, 6 * i);
+    }
+    this.setGeometry(mesh, positions, indices);
+  }
+
+  private setGeometry(mesh: Mesh<Geometry, Shader>, positions: Float32Array, indices: Uint32Array) {
     mesh.geometry.getBuffer("aPosition").data = positions;
     mesh.geometry.indexBuffer.data = indices;
   }

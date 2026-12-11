@@ -29,24 +29,34 @@ struct Layer { ..., lights: Vec<Light> }   // ids unique across the map
 
 ## Look
 
-Banded falloff: full light inside `bright`, then 3 steps down to dark at `dim` (60 %, 40 %, 20 %). Distances are measured to the art pixel, so band edges are pixel-aligned like the art. Each band edge is a 16 px ordered-dither fringe (8×8 Bayer).
+Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (70 %, 60 % … 10 %). Distances are measured to the art pixel, so band edges are pixel-aligned like the art. Each band edge is a 16 px ordered-dither fringe (8×8 Bayer).
 
 | Decision | Why |
 |---|---|
-| 4 bands, fixed in the shader | Suits 32 px pixel art and makes bright vs dim readable. A setting later is one uniform. |
+| 8 bands (full + 7 steps of 10 %), fixed in the shader | Suits 32 px pixel art and keeps bright vs dim readable; 10 % steps with dithered edges read as a smooth fade (4 bands showed visible rings). A setting later is one uniform. |
 | Bayer dither on band edges, anchored to world pixels, at most half a band wide | Hides the hard steps in a pixel-art way; the pattern stays put when panning or flickering. Shafts get it too. |
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
 | Ambient Day (white, 100 %) skips the light pass | Outdoor maps cost nothing. |
+
+### Shadows
+
+A shadowed light is a small disc (radius 0.35 tile), not a point: 8 visibility polygons from points on that disc, and each art pixel takes one of them by its Bayer threshold. Edges fade in dithered steps, wider the farther they are from the wall. Inside an area with its own ambient, shadows keep 30 % of the light (still banded): the polygons' complements fill at 30 %, masked to the area cells the light stands in.
+
+| Decision | Why |
+|---|---|
+| Soft edges by sampling the disc, one sample per pixel picked by the Bayer pattern | Dithered penumbra in the band style with no extra pass; the sum stays one sample per pixel, so bands keep their levels. |
+| Fill = 30 % of the light in its shadow, only in the light's own area (room, or building cells outside rooms) | Pure black indoors reads fake; the fill stands for light bouncing off walls, which stays in the room. Outdoors has no walls to bounce off. |
+| Fixed disc size and fill strength | One look for every light; settings later are one uniform each. |
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
   R[Rust: light edges per chunk] --> C[Edge cache, dropped when tiles or walls change]
-  C --> V[Visibility polygon per light, cached]
+  C --> V[8 visibility polygons per light, cached]
   L[Lights in mirror] --> V
-  V --> M[One mesh per light: banded falloff shader, additive]
+  V --> M[8 lit + 8 fill meshes per light: banded falloff shader, additive]
   A[Ambient] --> T
   M --> T[Light texture, screen-sized, cleared to ambient]
   T --> X[Multiply over map layers] --> O[Editor gizmos on top]

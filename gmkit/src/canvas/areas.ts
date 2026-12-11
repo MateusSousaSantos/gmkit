@@ -185,3 +185,11 @@ export function drawAreaMask(g: Graphics, mirror: MapMirror, root: AreaId) {
     if (mirror.rootArea(a)?.id === root) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color: 0xffffff });
   }
 }
+
+/** Fills `g` with the cells of area `id` alone (a room, or a building's cells outside its rooms). */
+export function drawCellsMask(g: Graphics, mirror: MapMirror, id: AreaId) {
+  g.clear();
+  for (const [x, y, w, a] of areaRuns(mirror)) {
+    if (a === id) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color: 0xffffff });
+  }
+}

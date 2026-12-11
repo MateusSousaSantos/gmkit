@@ -73,10 +73,9 @@ void main(void) {
   // 4 brightness steps, dithered: reads as pixel-art shading, not a blur.
   float level = clamp(floor(v * 3.0 + bayer4(px)), 0.0, 3.0) / 3.0;
   float shade = (level * 2.0 - 1.0) * uStrength;
-  float warm = (valueNoise(p / 480.0 + 57.0) * 2.0 - 1.0) * uStrength;
 
-  vec3 tint = vec3(1.0 + 0.10 * shade) * vec3(1.0 + 0.04 * warm, 1.0 + 0.01 * warm, 1.0 - 0.04 * warm);
-  finalColor = vec4(color.rgb * tint, color.a); // premultiplied: tinting rgb keeps alpha valid
+  // Scaling r, g, b equally changes only HSV value: hue and saturation stay as painted.
+  finalColor = vec4(color.rgb * (1.0 + 0.10 * shade), color.a); // premultiplied: scaling rgb keeps alpha valid
 }
 `;
 

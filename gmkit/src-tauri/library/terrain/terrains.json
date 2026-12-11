@@ -1,9 +1,11 @@
 [
   { "id": "water", "name": "Water", "file": "water.png", "tag": "natural", "color": "#2f6fb5" },
+  { "id": "calm_water", "name": "Calm Water", "file": "calm_water.png", "tag": "natural", "color": "#2f6fb5" },
   { "id": "sand", "name": "Sand", "file": "sand.png", "tag": "natural", "color": "#d8c07a" },
   { "id": "grass", "name": "Grass", "file": "grass.png", "tag": "natural", "color": "#4f9a48" },
   { "id": "clear-stone","name":"Clear-Stone","file":"clear_stone.png","tag":"city","color":"#4f9a48"},
-  { "id": "passeio", "name": "Passeio", "file": "passeio.png", "tag": "house", "color": "#8a8d91" },
+  { "id": "passeio", "name": "Passeio", "file": "passeio.png", "tag": "city", "color": "#8a8d91" },
   { "id": "water-swap", "name":"Swamp", "file":"swamp_water.png","tag":"natural","color":"#2f6fb5"},
-  { "id": "wood", "name":"Wood", "file":"wood.png","tag":"house","color":"#2f6fb5"}
+  { "id": "wood", "name":"Wood", "file":"wood.png","tag":"house","color":"#2f6fb5"},
+  { "id":"asphalt", "name":"Asphalt", "file":"asphalt.png", "tag":"city","color":"#2f6fb5"}
 ]
