@@ -22,7 +22,12 @@ const SHIFT_KEYS: Record<string, EditorEvent> = {
   r: { type: "view", flag: "roofs" },
 };
 
-export function useEditorKeys(state: EditorState, dispatch: (e: EditorEvent) => void, mirror: MapMirror, run: (p: Promise<unknown>) => void) {
+export function useEditorKeys(
+  state: EditorState,
+  dispatch: (e: EditorEvent) => void,
+  mirror: MapMirror,
+  run: (p: Promise<unknown>) => void,
+) {
   const ref = useRef({ state, dispatch, run });
   ref.current = { state, dispatch, run };
 
@@ -36,7 +41,15 @@ export function useEditorKeys(state: EditorState, dispatch: (e: EditorEvent) => 
       } else if (s.light !== null) {
         const light = mirror.light(s.light);
         const layer = mirror.lightLayer(s.light);
-        if (light && layer) run(api.apply({ type: "EditLight", layer: layer.id, old: light, new: null }));
+        if (light && layer)
+          run(
+            api.apply({
+              type: "EditLight",
+              layer: layer.id,
+              old: light,
+              new: null,
+            }),
+          );
       } else return false;
       return true;
     };
@@ -51,7 +64,11 @@ export function useEditorKeys(state: EditorState, dispatch: (e: EditorEvent) => 
       else if (e.shiftKey && SHIFT_KEYS[key]) dispatch(SHIFT_KEYS[key]);
       else if (!e.shiftKey && KEYS[key]) dispatch(KEYS[key]);
       else if (key === "escape") dispatch({ type: "escape" });
-      else if ((key === "delete" || key === "backspace") && deleteSelection(state)) dispatch({ type: "deleted" });
+      else if (
+        (key === "delete" || key === "backspace") &&
+        deleteSelection(state)
+      )
+        dispatch({ type: "deleted" });
       else return;
       e.preventDefault();
     };
