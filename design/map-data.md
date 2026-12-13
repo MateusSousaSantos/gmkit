@@ -3,10 +3,9 @@
 ## Model
 
 ```rust
-struct Map    { id, settings: MapSettings, layers: Vec<Layer>, lights: Vec<Light>, tokens: Vec<Token> } // settings: map-settings.md
-struct Layer  { id, name, visible, opacity, gm_only, terrains: Vec<Terrain>, tiles: HashMap<ChunkCoord, Chunk>, walls: Vec<WallSegment>, props: Vec<Prop> }
+struct Map    { id, settings: MapSettings, layers: Vec<Layer>, tokens: Vec<Token> } // settings: map-settings.md
+struct Layer  { id, name, visible, opacity, gm_only, terrains: Vec<Terrain>, tiles: HashMap<ChunkCoord, Chunk>, walls, objects: Vec<MapObject> } // objects: hierarchy.md
 struct Chunk  { cells: [Option<TerrainId>; 32 * 32] }   // data grid; drawn via dual grid, see dual-grid.md
-struct Prop   { id, asset: LibraryId, pos: Vec2, rotation, scale, z, blocks_light: Option<Shape> }
 ```
 
 | Decision | Why |

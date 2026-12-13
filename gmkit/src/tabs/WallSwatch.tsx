@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { libraryImage } from "./map/api";
-import type { WallType } from "./map/types";
+import { libraryImage } from "../map/api";
+import type { WallType } from "../map/types";
 
 interface Props {
   wall: WallType;

@@ -1,3 +1,23 @@
 [
-  { "id": "base_wall", "name": "Base Wall", "file": "base_wall.png", "tag": "house", "color": "#6e6e73" }
+  {
+    "id": "base_wall",
+    "name": "Base Wall",
+    "file": "base_wall.png",
+    "tag": "house",
+    "color": "#6e6e73"
+  },
+  {
+    "id": "clear_stone_wall",
+    "name": "Clear Stone Wall",
+    "file": "clear_stone_wall.png",
+    "tag": "nature",
+    "color": "#6e6e73"
+  },
+  {
+    "id": "large_stone_wall",
+    "name": "large Stone Wall",
+    "file": "large_stone_wall.png",
+    "tag": "nature",
+    "color": "#6e6e73"
+  }
 ]

@@ -202,6 +202,7 @@ impl Command {
                 new.variation = new.variation.clamp(0.0, 1.0);
                 new.ambient &= 0xffffff;
                 new.ambient_level = new.ambient_level.clamp(0.0, 1.0);
+                new.time = new.time.clamp(0.0, 24.0);
                 if map.settings == new {
                     return Ok(None);
                 }

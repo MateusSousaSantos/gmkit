@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { libraryImage } from "./map/api";
-import type { Terrain } from "./map/types";
+import { libraryImage } from "../map/api";
+import type { Terrain } from "../map/types";
 
 interface Props {
   terrain: Terrain;

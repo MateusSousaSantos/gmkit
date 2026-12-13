@@ -281,11 +281,13 @@ pub struct MapSettings {
     pub ambient: u32,
     /// Ambient light level, 0–1. White at 1 is daylight: no light pass.
     pub ambient_level: f32,
+    /// Hour of day, 0–24: where the time arc's sun sits. Sets ambient in the UI, not read by rendering.
+    pub time: f32,
 }
 
 impl Default for MapSettings {
     fn default() -> Self {
-        Self { name: "Untitled".into(), seed: random_seed(), variation: 1.0, ambient: 0xffffff, ambient_level: 1.0 }
+        Self { name: "Untitled".into(), seed: random_seed(), variation: 1.0, ambient: 0xffffff, ambient_level: 1.0, time: 12.0 }
     }
 }
 

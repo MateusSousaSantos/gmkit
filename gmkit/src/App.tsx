@@ -1,121 +1,55 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Eraser, House, Lightbulb, PaintBucket, Paintbrush, Pipette, Settings, SquareDashed } from "lucide-react";
+import { Armchair, Bug, Flame, FolderOpen, Grid2x2, House, LandPlot, Lightbulb, Save, Settings } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
-import { TerrainSwatch } from "./TerrainSwatch";
-import { WallSwatch } from "./WallSwatch";
-import { VariantWeights } from "./VariantWeights";
-import { MapSettingsDialog } from "./MapSettingsDialog";
-import { DEFAULT_LIGHT, LightsPanel } from "./LightsPanel";
+import { TilesTab } from "./tabs/TilesTab";
+import { PropsTab } from "./tabs/PropsTab";
+import { DEFAULT_LIGHT, LightsTab } from "./tabs/LightsTab";
+import { AreasTab } from "./tabs/AreasTab";
+import { ConfigTab } from "./tabs/ConfigTab";
 import { LayersPanel } from "./layers/LayersPanel";
-import { AreasPanel } from "./AreasPanel";
 import { AreaDialog } from "./AreaDialog";
+import { Toolbar } from "./editor/Toolbar";
+import { brushShape, initialState, paintingTarget, reduce } from "./editor/state";
+import { useEditorKeys } from "./editor/useEditorKeys";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
 import type { LayerMirror } from "./map/mirror";
-import type { AreaId, LayerId, LightId, Terrain, TerrainId, WallTypeId } from "./map/types";
+import type { AreaId, LightId } from "./map/types";
 import "./App.css";
 
-type Mode = "paint" | "erase";
-type DrawTool = Mode | "rect" | "fill";
-/** "none": no tool selected; the left button pans the map (Alt still picks). */
-type Tool = DrawTool | "pick" | "none";
-const isShape = (t: Tool): t is "rect" | "fill" => t === "rect" || t === "fill";
-/** `prev` is the tool the picker returns to after a pick. */
-type Tools = { tool: Tool; mode: Mode; prev: DrawTool | "none" };
-
-/** Paint/Erase on a shape tool first switch its mode; once the mode matches, they switch to the plain tool. */
-const pick = (m: Mode) => (s: Tools): Tools =>
-  isShape(s.tool) && s.mode !== m ? { ...s, mode: m } : { tool: m, mode: m, prev: m };
-const selectTool = (t: DrawTool) => (s: Tools): Tools => ({ ...s, tool: t, prev: t });
-/** Clicking the selected tool's button again deselects it. */
-const toggle = (on: boolean, select: (s: Tools) => Tools) => (s: Tools): Tools =>
-  on ? { ...s, tool: "none", prev: "none" } : select(s);
-/** Toggles the picker, remembering the tool to go back to. */
-const togglePicker = (s: Tools): Tools => (s.tool === "pick" ? { ...s, tool: s.prev } : { ...s, tool: "pick" });
-/** After choosing a terrain, paint with it: shape tools keep their shape, others become Paint. */
-const paintWith = (s: Tools): Tools => {
-  const t = s.tool === "pick" ? s.prev : s.tool;
-  return isShape(t) ? { tool: t, mode: "paint", prev: t } : { tool: "paint", mode: "paint", prev: "paint" };
-};
+const TABS = [
+  ["tiles", Grid2x2, "Tiles", "Terrains and walls"],
+  ["props", Armchair, "Props", "Props (not built yet)"],
+  ["lights", Flame, "Lights", "Lights (L)"],
+  ["areas", LandPlot, "Areas", "Areas (A)"],
+  ["config", Settings, "Config", "Map settings"],
+] as const;
 
 function App() {
   const [mirror] = useState(() => new MapMirror());
   const [layers, setLayers] = useState<LayerMirror[]>([]);
-  const [layerId, setLayerId] = useState<LayerId>(0);
-  // `mode` is the last of Paint/Erase used; the rectangle and bucket tools paint or erase by it.
-  const [{ tool, mode }, setTools] = useState<Tools>({ tool: "paint", mode: "paint", prev: "paint" });
-  // Holding Alt picks without leaving the current tool.
-  const [altHeld, setAltHeld] = useState(false);
-  const picking = altHeld || tool === "pick";
-  const [terrain, setTerrain] = useState<TerrainId>(0);
-  // What the draw tools act on: cells, edge walls (design/walls.md), lights (design/lighting.md),
-  // or area cells (design/areas.md).
-  const [target, setTarget] = useState<"tiles" | "walls" | "lights" | "areas">("tiles");
-  const [wallType, setWallType] = useState<WallTypeId>(0);
-  const drawWalls = () => {
-    setTarget("walls");
-    setTools(paintWith);
-  };
-  // The light card is being dragged from the panel.
-  const [placing, setPlacing] = useState(false);
-  // Lights move freely unless snap mode is on (S).
-  const [snap, setSnap] = useState(false);
-  const [selectedLight, setSelectedLight] = useState<LightId | null>(null);
-  const selectedRef = useRef(selectedLight);
-  selectedRef.current = selectedLight;
-  const targetRef = useRef(target);
-  targetRef.current = target;
-  const [selectedArea, setSelectedArea] = useState<AreaId | null>(null);
-  const selectedAreaRef = useRef(selectedArea);
-  selectedAreaRef.current = selectedArea;
+  // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
+  const [state, dispatch] = useReducer(reduce, initialState);
+  const { mode, target, tab, terrain, wallType, snap, placing, view } = state;
+  const layerId = state.layer;
+  const selectedLight = state.light;
+  const selectedArea = state.area;
+  // Stable for children that subscribe with it; a found light also selects its layer and the Lights tools.
+  const [onSelectLight] = useState(() => (id: LightId | null) => dispatch({ type: "light", id, layer: id === null ? undefined : mirror.lightLayer(id)?.id }));
   const [areaDialog, setAreaDialog] = useState<AreaId | null>(null);
-  // Area overlay (eye in the Areas panel); entering Areas mode shows it.
-  const [showAreas, setShowAreas] = useState(false);
-  // Roofs: off by default so the editor shows insides.
-  const [roofs, setRoofs] = useState(false);
-  const editAreas = () => {
-    setTarget("areas");
-    setShowAreas(true);
-    setTools(paintWith);
-  };
-  /** Selects an area (or none) and the Areas tools. */
-  const selectArea = (id: AreaId | null) => {
-    setSelectedArea(id);
-    editAreas();
-  };
-  // Lighting preview: off by default in the editor so dark maps stay editable.
-  const [lighting, setLighting] = useState(false);
-  const editLights = () => {
-    setTarget("lights");
-    setTools(paintWith);
-  };
-  /** Selects a light (from the map or the layers panel), its layer, and the lights tools. */
-  const selectLight = (id: LightId | null) => {
-    setSelectedLight(id);
-    const layer = id === null ? undefined : mirror.lightLayer(id);
-    if (!layer) return;
-    setLayerId(layer.id);
-    editLights();
-  };
-  const selectLightRef = useRef(selectLight);
-  selectLightRef.current = selectLight;
-  // Stable for children that subscribe with it.
-  const [onSelectLight] = useState(() => (id: LightId | null) => selectLightRef.current(id));
-  const [showEdges, setShowEdges] = useState(false);
   const [status, setStatus] = useState("");
   const [mapName, setMapName] = useState("");
-  const [showSettings, setShowSettings] = useState(false);
 
-  // Keep the toolbar in sync with the mirror; select a layer when it appears.
+  // Keep the layers list in sync with the mirror; select a layer when it appears.
   useEffect(() => {
-    let known = new Set<LayerId>();
+    let known = new Set<number>();
     const off = mirror.subscribe({
       structure: () => {
         const added = mirror.layers.find((l) => !known.has(l.id));
         known = new Set(mirror.layers.map((l) => l.id));
         setLayers([...mirror.layers]);
-        setLayerId((cur) => (added ? added.id : known.has(cur) ? cur : (mirror.layers[0]?.id ?? 0)));
+        dispatch({ type: "layers", ids: mirror.layers.map((l) => l.id), added: added?.id });
         setMapName(mirror.settings.name);
       },
       props: () => setLayers([...mirror.layers]),
@@ -123,7 +57,7 @@ function App() {
       light: () => setLayers([...mirror.layers]),
       settings: () => setMapName(mirror.settings.name),
       // An area removed (e.g. by undo) can't stay selected.
-      area: () => setSelectedArea((cur) => (cur !== null && !mirror.area(cur) ? null : cur)),
+      area: () => dispatch({ type: "areasChanged", exists: (id) => !!mirror.area(id) }),
     });
     const ready = connect(mirror);
     return () => {
@@ -133,67 +67,9 @@ function App() {
   }, [mirror]);
 
   const run = (p: Promise<unknown>) => p.then(() => setStatus("")).catch((e) => setStatus(String(e)));
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
-      const key = e.key.toLowerCase();
-      if (e.ctrlKey && key === "z") run(e.shiftKey ? api.redo() : api.undo());
-      else if (e.ctrlKey && key === "y") run(api.redo());
-      else if (!e.ctrlKey && key === "b") setTools(pick("paint"));
-      else if (!e.ctrlKey && key === "e") setTools(pick("erase"));
-      else if (!e.ctrlKey && !e.shiftKey && key === "r") setTools(selectTool("rect"));
-      else if (!e.ctrlKey && key === "g") setTools(selectTool("fill"));
-      else if (!e.ctrlKey && key === "i") setTools(togglePicker);
-      else if (!e.ctrlKey && key === "w") drawWalls();
-      else if (!e.ctrlKey && e.shiftKey && key === "l") setLighting((on) => !on);
-      else if (!e.ctrlKey && key === "l") editLights();
-      else if (!e.ctrlKey && key === "s" && targetRef.current === "lights") setSnap((on) => !on);
-      else if (!e.ctrlKey && e.shiftKey && key === "r") setRoofs((on) => !on);
-      else if (!e.ctrlKey && key === "a") editAreas();
-      else if (key === "escape") {
-        setSelectedLight(null);
-        if (targetRef.current === "areas") setSelectedArea(null);
-      } else if ((key === "delete" || key === "backspace") && targetRef.current === "areas" && selectedAreaRef.current !== null) {
-        const area = mirror.area(selectedAreaRef.current);
-        if (area) run(api.apply({ type: "EditArea", old: area, new: null }));
-        setSelectedArea(null);
-      } else if ((key === "delete" || key === "backspace") && selectedRef.current !== null) {
-        const id = selectedRef.current;
-        const light = mirror.light(id);
-        const layer = mirror.lightLayer(id);
-        if (light && layer) run(api.apply({ type: "EditLight", layer: layer.id, old: light, new: null }));
-        setSelectedLight(null);
-      } else return;
-      e.preventDefault();
-    };
-    const onAlt = (e: KeyboardEvent) => {
-      if (e.key !== "Alt") return;
-      e.preventDefault();
-      setAltHeld(e.type === "keydown");
-    };
-    const onBlur = () => setAltHeld(false);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("keydown", onAlt);
-    window.addEventListener("keyup", onAlt);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("keydown", onAlt);
-      window.removeEventListener("keyup", onAlt);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, []);
+  useEditorKeys(state, dispatch, mirror, run);
 
   const active = layers.find((l) => l.id === layerId);
-  const selectedTerrain = active?.terrains.find((t) => t.id === terrain);
-
-  /** Asks for a 128×128 PNG, adds it to the shared library and assigns it to the terrain. */
-  const importAtlas = async (t: Terrain) => {
-    const path = await open({ filters: [{ name: "Terrain atlas (4×4 tiles of 32px)", extensions: ["png"] }] });
-    if (!path || !active) return;
-    run(api.importAtlas(path).then((atlas) => api.apply({ type: "EditTerrain", layer: active.id, old: t, new: { ...t, atlas } })));
-  };
 
   const pickFolder = async (action: (dir: string) => Promise<void>) => {
     const dir = await open({ directory: true });
@@ -204,95 +80,65 @@ function App() {
     <div className="app">
       <header className="topbar">
         <span className="map-name">{mapName}</span>
-        <button className="icon" onClick={() => setShowSettings(true)} title="Map settings">
-          <Settings size={16} />
+        <button className="icon" onClick={() => pickFolder(api.save)} title="Save map">
+          <Save size={16} />
+          <span>Save</span>
         </button>
-        <button onClick={() => pickFolder(api.save)}>Save</button>
-        <button onClick={() => pickFolder(api.load)}>Open</button>
-        <button className={`icon ${lighting ? "on" : ""}`} onClick={() => setLighting(!lighting)} title="Preview lighting (Shift+L)">
+        <button className="icon" onClick={() => pickFolder(api.load)} title="Open map">
+          <FolderOpen size={16} />
+          <span>Open</span>
+        </button>
+        <span className="divider" />
+        <button className={`icon ${view.lighting ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "lighting" })} title="Preview lighting (Shift+L)">
           <Lightbulb size={16} />
+          <span>Lighting</span>
         </button>
-        <button className={`icon ${roofs ? "on" : ""}`} onClick={() => setRoofs(!roofs)} title="Show roofs (Shift+R)">
+        <button className={`icon ${view.roofs ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "roofs" })} title="Show roofs (Shift+R)">
           <House size={16} />
+          <span>Roofs</span>
         </button>
-        <button className={showEdges ? "on" : ""} onClick={() => setShowEdges(!showEdges)} title="Show blocking edges (debug)">
-          Edges
+        <button className={`icon ${view.edges ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "edges" })} title="Show blocking edges (debug)">
+          <Bug size={16} />
+          <span>Edges</span>
         </button>
         <span className="status">{status}</span>
       </header>
 
-      <aside className={`sidebar tools ${mode}`}>
-        <button className={tool === "paint" && !picking ? "on" : ""} onClick={() => setTools(toggle(tool === "paint" && !picking, pick("paint")))} title="Paint (B)">
-          <Paintbrush size={24} />
-        </button>
-        <button className={tool === "erase" && !picking ? "on" : ""} onClick={() => setTools(toggle(tool === "erase" && !picking, pick("erase")))} title="Erase (E)">
-          <Eraser size={24} />
-        </button>
-        {(
-          [
-            ["rect", SquareDashed, "Rectangle (R)"],
-            ["fill", PaintBucket, "Bucket fill (G)"],
-          ] as const
-        ).map(([t, Icon, title]) => (
-          <button
-            key={t}
-            className={tool === t && !picking ? "on" : ""}
-            disabled={t === "fill" && target === "walls" && mode === "paint"}
-            onClick={() => setTools(toggle(tool === t && !picking, selectTool(t)))}
-            title={`${title}: ${mode === "paint" ? "paints" : "erases"}; Paint/Erase switch it`}
-          >
-            <Icon size={24} />
-            <span className={`badge ${mode}`}>{mode === "paint" ? <Paintbrush size={11} /> : <Eraser size={11} />}</span>
-          </button>
-        ))}
-        <button className={`picker ${picking ? "on" : ""}`} onClick={() => setTools(togglePicker)} title="Pick terrain (I, or hold Alt)">
-          <Pipette size={24} />
-        </button>
-      </aside>
+      <Toolbar state={state} dispatch={dispatch} />
 
       <MapCanvas
         mirror={mirror}
         brush={{
           layer: layerId,
           terrain: mode === "paint" ? terrain : null,
-          shape: picking ? "pick" : tool === "none" ? "none" : isShape(tool) ? tool : "free",
+          shape: brushShape(state),
           target,
           wall: mode === "paint" ? { ty: wallType } : null,
           snap,
           area: selectedArea,
           erase: mode === "erase",
         }}
-        showAreas={showAreas}
-        roofs={roofs}
+        showAreas={view.areas}
+        roofs={view.roofs}
         onSelectArea={(id) => {
-          setSelectedArea(id);
-          setTools(paintWith);
+          dispatch({ type: "area", id, from: "map" });
           if (id !== null) setStatus("");
         }}
         onStatus={setStatus}
-        showEdges={showEdges}
-        lighting={lighting}
+        showEdges={view.edges}
+        lighting={view.lighting}
         selectedLight={selectedLight}
         onSelectLight={onSelectLight}
         placing={placing ? DEFAULT_LIGHT : null}
         onPlaceEnd={(err) => {
-          setPlacing(false);
+          dispatch({ type: "placeEnd" });
           if (err) setStatus(String(err));
         }}
-        onPick={(layer, t) => {
-          setLayerId(layer);
-          setTerrain(t);
-          setTarget("tiles");
-          setTools(paintWith);
-        }}
-        onPickWall={(layer, w) => {
-          setLayerId(layer);
-          setWallType(w.ty);
-          drawWalls();
-        }}
+        onPick={(layer, t) => dispatch({ type: "terrain", id: t, layer })}
+        onPickWall={(layer, w) => dispatch({ type: "wall", id: w.ty, layer })}
       />
 
-      {target === "areas" && tool !== "none" && (
+      {target === "areas" && state.tool.kind !== "none" && (
         <div className="canvas-hint">
           {mode === "erase"
             ? "Erasing area cells"
@@ -306,91 +152,74 @@ function App() {
       )}
 
       <aside className="sidebar panels">
-        <LayersPanel
-          mirror={mirror}
-          layers={layers}
-          selected={layerId}
-          onSelect={setLayerId}
-          selectedLight={selectedLight}
-          onSelectLight={onSelectLight}
-          run={run}
-        />
+        {tab !== "config" && (
+          <LayersPanel
+            mirror={mirror}
+            layers={layers}
+            selected={layerId}
+            onSelect={(id) => dispatch({ type: "layer", id })}
+            selectedLight={selectedLight}
+            onSelectLight={onSelectLight}
+            run={run}
+          />
+        )}
 
-        <section className="tileset">
-          <h2>Tileset</h2>
-          {Object.entries(Object.groupBy(active?.terrains ?? [], (t) => t.tag || "other")).map(([tag, terrains]) => (
-            <div key={tag}>
-              <span className="tag">{tag}</span>
-              <div className="swatches">
-                {terrains!.map((t) => (
-                  <TerrainSwatch
-                    key={t.id}
-                    terrain={t}
-                    selected={terrain === t.id && mode === "paint" && target === "tiles"}
-                    onSelect={() => {
-                      setTerrain(t.id);
-                      setTarget("tiles");
-                      setTools(paintWith);
-                    }}
-                    onImport={() => importAtlas(t)}
-                  />
-                ))}
-              </div>
-            </div>
+        <nav className="tabs" role="tablist">
+          {TABS.map(([t, Icon, label, title]) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => dispatch({ type: "tab", tab: t })} title={title}>
+              <Icon size={16} />
+              <span>{label}</span>
+            </button>
           ))}
-          {active && selectedTerrain && (
-            <VariantWeights key={selectedTerrain.atlas} mirror={mirror} layer={active.id} terrain={selectedTerrain} run={run} />
-          )}
-        </section>
+        </nav>
 
-        <section className="walls">
-          <h2>Walls</h2>
-          {Object.entries(Object.groupBy(active?.wall_types ?? [], (w) => w.tag || "other")).map(([tag, walls]) => (
-            <div key={tag}>
-              <span className="tag">{tag}</span>
-              <div className="swatches">
-                {walls!.map((w) => (
-                  <WallSwatch
-                    key={w.id}
-                    wall={w}
-                    selected={target === "walls" && wallType === w.id && mode === "paint"}
-                    onSelect={() => {
-                      setWallType(w.id);
-                      drawWalls();
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
-        </section>
+        {/* Tabs stay mounted when hidden, so scroll and open sections survive switching. */}
+        <div className="tab" hidden={tab !== "tiles"}>
+          <TilesTab
+            mirror={mirror}
+            layer={active}
+            terrain={terrain}
+            wallType={wallType}
+            painting={paintingTarget(state)}
+            onPickTerrain={(id) => dispatch({ type: "terrain", id })}
+            onPickWall={(id) => dispatch({ type: "wall", id })}
+            run={run}
+          />
+        </div>
 
-        <LightsPanel
-          mirror={mirror}
-          onStartPlace={() => {
-            setSelectedLight(null);
-            editLights();
-            setPlacing(true);
-          }}
-          selected={selectedLight}
-          onSelect={onSelectLight}
-          run={run}
-        />
+        <div className="tab" hidden={tab !== "props"}>
+          <PropsTab />
+        </div>
 
-        <AreasPanel
-          mirror={mirror}
-          selected={selectedArea}
-          onSelect={selectArea}
-          onOpen={setAreaDialog}
-          overlay={showAreas}
-          onToggleOverlay={() => setShowAreas(!showAreas)}
-          run={run}
-          onStatus={setStatus}
-        />
+        <div className="tab" hidden={tab !== "lights"}>
+          <LightsTab
+            mirror={mirror}
+            onStartPlace={() => dispatch({ type: "placeStart" })}
+            selected={selectedLight}
+            onSelect={onSelectLight}
+            run={run}
+          />
+        </div>
+
+        <div className="tab" hidden={tab !== "areas"}>
+          <AreasTab
+            mirror={mirror}
+            selected={selectedArea}
+            onSelect={(id) => dispatch({ type: "area", id, from: "tab" })}
+            onOpen={setAreaDialog}
+            overlay={view.areas}
+            onToggleOverlay={() => dispatch({ type: "view", flag: "areas" })}
+            run={run}
+            onStatus={setStatus}
+          />
+        </div>
+
+        <div className="tab" hidden={tab !== "config"}>
+          <ConfigTab mirror={mirror} run={run} />
+        </div>
       </aside>
 
       {areaDialog !== null && <AreaDialog key={areaDialog} mirror={mirror} id={areaDialog} run={run} onClose={() => setAreaDialog(null)} />}
-      {showSettings && <MapSettingsDialog mirror={mirror} run={run} onClose={() => setShowSettings(false)} />}
     </div>
   );
 }

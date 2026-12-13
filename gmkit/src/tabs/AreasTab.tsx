@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { DoorClosed, DoorOpen, Eye, EyeOff, ScanSearch, Settings, Trash2 } from "lucide-react";
-import { api } from "./map/api";
-import type { MapMirror } from "./map/mirror";
-import type { Area, AreaId } from "./map/types";
-import { hex } from "./LightsPanel";
-import { areaColors } from "./canvas/areas";
+import { api } from "../map/api";
+import type { MapMirror } from "../map/mirror";
+import type { Area, AreaId } from "../map/types";
+import { hex } from "./LightsTab";
+import { areaColors } from "../canvas/areas";
 
 interface Props {
   mirror: MapMirror;
@@ -28,7 +28,7 @@ const DRAG_PX = 4;
  * overlay toggle and room detection. Dragging a row onto another nests it (pointer events,
  * not HTML5 drag and drop, which Tauri's file drop breaks on Windows).
  */
-export function AreasPanel({ mirror, selected, onSelect, onOpen, overlay, onToggleOverlay, run, onStatus }: Props) {
+export function AreasTab({ mirror, selected, onSelect, onOpen, overlay, onToggleOverlay, run, onStatus }: Props) {
   const [areas, setAreas] = useState<Area[]>(() => [...mirror.areas]);
   useEffect(() => mirror.subscribe({ area: () => setAreas([...mirror.areas]) }), [mirror]);
   const [drag, setDrag] = useState<{ id: AreaId; over: AreaId | "top" | null } | null>(null);

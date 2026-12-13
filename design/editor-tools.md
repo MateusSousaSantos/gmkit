@@ -2,6 +2,8 @@
 
 The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they act on (tiles, walls, lights, areas) is chosen in the right sidebar.
 
+All of this is driven by one state machine: [editor-state.md](editor-state.md).
+
 | Decision | Why |
 |---|---|
 | Clicking the selected tool's button deselects it ("no tool") | A quick way to stop editing without picking another tool. Shortcut keys still only select. |
@@ -9,4 +11,47 @@ The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they
 | The picker button keeps toggling back to the previous tool (or to no tool) | Unchanged behaviour. |
 | Right sidebar is a fixed 380 px, not resizable | Wide enough for swatches and layer cards; one less control. |
 
+## Sidebar tabs
+
+The right sidebar is the layers list, then a row of tabs, then the open tab's content.
+
+```
+Layers ...                 (not in Config)
+[Tiles] [Props] [Lights] [Areas] [Config]
+<tab content>
+```
+
+| Tab | Content | Draw tools act on |
+|---|---|---|
+| Tiles | Tileset (terrains, variant chances) and Walls | tiles, or walls once a wall is picked |
+| Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)), not built | unchanged |
+| Lights | Lights panel ([lighting.md](lighting.md)) | lights |
+| Areas | Areas panel ([areas.md](areas.md)) | areas |
+| Config | Map settings ([map-settings.md](map-settings.md)) | unchanged |
+
+```mermaid
+flowchart LR
+  Tab[Click a tab] --> T[Tiles / Lights / Areas: set the draw target]
+  Key[W, L, A, picking on the map] --> Target[Draw target changes] --> Sync[Its tab opens]
+  T --> Sync
+```
+
+| Decision | Why |
+|---|---|
+| Tabs are icon plus one-word label, same as the top bar | One button pattern across the editor. |
+| The tab and the draw target follow each other | What the tools paint is always the open tab's thing; shortcuts and Alt-picking open the right tab. |
+| Layers stay above the tabs, hidden in Config | Tiles, walls, lights and props all go on the selected layer. |
+| Walls live in the Tiles tab | Walls are painted with the same tools and per layer, like terrains. |
+| Config replaces the Settings button and the old settings dialog | Settings sit beside the map, so their effect is visible while editing. |
+| Tabs stay mounted when hidden | Scroll and open sections survive switching. |
+
 Eraser behaviour over walls: see [walls.md](walls.md#editing).
+
+## Top bar
+
+Map name, then two groups split by a thin divider: **file** (save, open), **view** (lighting preview, roofs, blocking edges). Map settings are the sidebar's Config tab. Errors show as red text at the right end.
+
+| Decision | Why |
+|---|---|
+| Every button is a 16 px icon plus a one-word label (Save, Open, Lighting, Roofs, Edges); the tooltip adds the shortcut | One pattern; labels keep rarely used buttons readable. |
+| View toggles use the shared "on" highlight | A toggle's state is visible without opening anything. |

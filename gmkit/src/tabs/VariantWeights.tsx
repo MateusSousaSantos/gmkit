@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, libraryImage } from "./map/api";
-import type { MapMirror } from "./map/mirror";
-import type { LayerId, LibraryEntry, Terrain } from "./map/types";
-import { findVariantCells } from "./canvas/dualgrid";
+import { api, libraryImage } from "../map/api";
+import type { MapMirror } from "../map/mirror";
+import type { LayerId, LibraryEntry, Terrain } from "../map/types";
+import { findVariantCells } from "../canvas/dualgrid";
 
 /** Slider range per variant; library defaults above this widen it. */
 const MAX_WEIGHT = 10;

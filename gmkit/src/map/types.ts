@@ -74,6 +74,8 @@ export interface MapSettings {
   ambient: number;
   /** Ambient light level, 0–1. White at 1 is daylight: no light pass. */
   ambient_level: number;
+  /** Hour of day, 0–24: where the time arc's sun sits; sets ambient in the dialog (design/map-settings.md). */
+  time: number;
 }
 
 export type LightAnim = "None" | "Flicker" | "Pulse";

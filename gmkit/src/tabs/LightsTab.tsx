@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { Trash2 } from "lucide-react";
-import { api } from "./map/api";
-import { CheckButton } from "./CheckButton";
-import type { MapMirror } from "./map/mirror";
-import type { LightAnim, LightId } from "./map/types";
-import type { LightDraft } from "./canvas/MapCanvas";
+import { api } from "../map/api";
+import { CheckButton } from "../CheckButton";
+import type { MapMirror } from "../map/mirror";
+import type { LightAnim, LightId } from "../map/types";
+import type { LightDraft } from "../canvas/MapCanvas";
 
 export const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
 
@@ -25,7 +25,7 @@ interface Props {
  * Lights section (design/lighting.md): a light card to drag onto the map, and the settings
  * of the selected light. With no light selected only the card shows.
  */
-export function LightsPanel({ mirror, onStartPlace, selected, onSelect, run }: Props) {
+export function LightsTab({ mirror, onStartPlace, selected, onSelect, run }: Props) {
   return (
     <section className="lights">
       <h2>Lights</h2>

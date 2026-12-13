@@ -42,14 +42,16 @@ flowchart LR
 | Doc | Covers |
 |---|---|
 | [map-data.md](map-data.md) | Data model, infinite chunks, save format |
-| [map-settings.md](map-settings.md) | Map-wide settings (name, seed, noise strength, ambient light) and their dialog |
+| [map-settings.md](map-settings.md) | Map-wide settings (name, seed, noise strength, time of day, ambient light) and their panel |
 | [dual-grid.md](dual-grid.md) | Terrain tiles: data grid vs display grid, 16-tile atlases |
 | [library.md](library.md) | Shared tile/image library: built-in and imported art, ids, loading |
-| [editor-tools.md](editor-tools.md) | Toolbar tools, no-tool state, sidebar layout |
+| [editor-tools.md](editor-tools.md) | Top bar, toolbar tools, no-tool state, sidebar layout |
+| [editor-state.md](editor-state.md) | Editor state machine: tool, draw target, tab, selections, shortcuts |
 | [walls.md](walls.md) | Thick wall terrains, thin wall/door segments, blocking edges |
 | [commands.md](commands.md) | Edit pipeline, undo/redo, sync messages |
 | [layers.md](layers.md) | Layer order, visibility, GM-only layers |
 | [layers-ui.md](layers-ui.md) | Layers panel: cards, drag reorder, opacity, lock, rename |
+| [hierarchy.md](hierarchy.md) | Map objects (props, lights, props with lights) and the layer tree (proposal) |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
 | [lighting.md](lighting.md) | Lights, banded light pass, shadows, light editing; play mode TBD |
 | [areas.md](areas.md) | Areas: indoor ambient, roofs, room detection |

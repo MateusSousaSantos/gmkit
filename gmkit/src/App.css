@@ -33,6 +33,22 @@ body,
   border-bottom: 1px solid #33363d;
 }
 
+/* Top bar: every button is an icon plus a short label; groups split by a divider. */
+.topbar button.icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+}
+
+.topbar .divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: #33363d;
+}
+
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -773,4 +789,114 @@ body.placing-light * {
   margin: 4px 0;
   font-size: 12px;
   color: #8b8f98;
+}
+
+/* Time of day (design/map-settings.md) */
+.time-arc {
+  display: block;
+  width: 100%;
+  margin: 4px 0 2px;
+  outline: none;
+  user-select: none;
+}
+
+.time-arc .track path {
+  fill: none;
+  stroke-width: 10;
+  cursor: pointer;
+}
+
+.time-arc .track path.hit {
+  stroke: transparent;
+  stroke-width: 28;
+}
+
+.time-arc .marker {
+  cursor: pointer;
+}
+
+.time-arc .marker line {
+  stroke: #5a5e68;
+  stroke-width: 2;
+}
+
+.time-arc .marker text {
+  font-size: 11px;
+  fill: #8b8f98;
+}
+
+.time-arc .marker:hover text,
+.time-arc .marker.on text {
+  fill: #d8dbe0;
+}
+
+.time-arc .marker.on line {
+  stroke: #8ab4ff;
+}
+
+.time-arc .clock {
+  font-size: 20px;
+  font-weight: 600;
+  fill: #d8dbe0;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-arc .thumb circle {
+  fill: #25282e;
+  stroke: #d8dbe0;
+  stroke-width: 2;
+}
+
+.time-arc .thumb svg {
+  color: #ffd36a;
+}
+
+.time-arc:focus-visible .thumb circle {
+  stroke: #8ab4ff;
+}
+
+/* Sidebar tabs (design/editor-tools.md); map settings are the Config tab */
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #33363d;
+}
+
+.tabs button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.tab {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tab[hidden] {
+  display: none;
+}
+
+.tab > .note {
+  margin: 0;
+  font-size: 12px;
+  color: #8b8f98;
+}
+
+.dialog.docked {
+  width: auto;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }

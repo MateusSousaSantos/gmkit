@@ -1,0 +1,165 @@
+// Editor state machine (design/editor-state.md): tool, draw target, open tab, selections.
+// A pure reducer: components and shortcuts send events, map edits happen outside.
+import type { AreaId, LayerId, LightId, TerrainId, WallTypeId } from "../map/types";
+
+export type Mode = "paint" | "erase";
+/** Free brush, rectangle or bucket; each paints or erases by the mode. */
+export type Shape = "free" | "rect" | "fill";
+/** The toolbar's buttons: Paint and Erase are the free brush in that mode. */
+export type ToolButton = Mode | "rect" | "fill";
+export type Tool =
+  | { kind: "none" } // no tool: left drag pans, Alt still picks
+  | { kind: "draw"; shape: Shape }
+  | { kind: "pick"; back: Shape | null }; // `back`: where the picker returns
+/** What the draw tools act on. */
+export type Target = "tiles" | "walls" | "lights" | "areas";
+/** Right sidebar tabs (design/editor-tools.md, Sidebar tabs). */
+export type Tab = "tiles" | "props" | "lights" | "areas" | "config";
+
+export interface EditorState {
+  tool: Tool;
+  /** Last of Paint/Erase used; kept while no tool or the picker is active. */
+  mode: Mode;
+  /** Alt held: picks without leaving the tool. */
+  alt: boolean;
+  target: Target;
+  tab: Tab;
+  layer: LayerId;
+  terrain: TerrainId;
+  wallType: WallTypeId;
+  light: LightId | null;
+  area: AreaId | null;
+  /** A light card is being dragged from the Lights tab. */
+  placing: boolean;
+  /** Lights snap to cell centres (S). */
+  snap: boolean;
+  view: { lighting: boolean; roofs: boolean; edges: boolean; areas: boolean };
+}
+
+export type EditorEvent =
+  | { type: "toolKey"; tool: ToolButton } // B, E, R, G: always select
+  | { type: "toolButton"; tool: ToolButton } // clicking the selected one deselects it
+  | { type: "picker" } // I or the picker button
+  | { type: "alt"; down: boolean }
+  | { type: "target"; target: Target } // W, L, A
+  | { type: "tab"; tab: Tab }
+  | { type: "layer"; id: LayerId }
+  | { type: "layers"; ids: LayerId[]; added?: LayerId } // the mirror's layer list changed
+  | { type: "terrain"; id: TerrainId; layer?: LayerId } // from the Tiles tab, or picked on the map
+  | { type: "wall"; id: WallTypeId; layer?: LayerId }
+  /** `layer` is the light's layer; without it only the selection changes. */
+  | { type: "light"; id: LightId | null; layer?: LayerId }
+  /** From the Areas tab (enters Areas) or the map (stays in Areas). */
+  | { type: "area"; id: AreaId | null; from: "tab" | "map" }
+  | { type: "areasChanged"; exists: (id: AreaId) => boolean }
+  | { type: "placeStart" }
+  | { type: "placeEnd" }
+  | { type: "snap" }
+  | { type: "escape" }
+  | { type: "deleted" } // the selection under Delete was removed
+  | { type: "view"; flag: keyof EditorState["view"] };
+
+export const initialState: EditorState = {
+  tool: { kind: "draw", shape: "free" },
+  mode: "paint",
+  alt: false,
+  target: "tiles",
+  tab: "tiles",
+  layer: 0,
+  terrain: 0,
+  wallType: 0,
+  light: null,
+  area: null,
+  placing: false,
+  snap: false,
+  view: { lighting: false, roofs: false, edges: false, areas: false },
+};
+
+const draw = (shape: Shape): Tool => ({ kind: "draw", shape });
+const NONE: Tool = { kind: "none" };
+
+/** The toolbar button shown as selected, if any (not while picking). */
+export function activeButton(s: EditorState): ToolButton | null {
+  if (s.alt || s.tool.kind !== "draw") return null;
+  return s.tool.shape === "free" ? s.mode : s.tool.shape;
+}
+
+/** B / E: on Rectangle or Bucket switch the mode first; once it matches, go to the free brush. */
+function selectTool(s: EditorState, b: ToolButton): EditorState {
+  if (b === "rect" || b === "fill") return { ...s, tool: draw(b) };
+  const shape = s.tool.kind === "draw" ? s.tool.shape : null;
+  if ((shape === "rect" || shape === "fill") && s.mode !== b) return { ...s, mode: b };
+  return { ...s, tool: draw("free"), mode: b };
+}
+
+/** After choosing something to paint with: paint mode; shapes stay, anything else becomes the free brush. */
+function paintWith(s: EditorState): EditorState {
+  const shape = s.tool.kind === "draw" ? s.tool.shape : s.tool.kind === "pick" ? s.tool.back : null;
+  return { ...s, mode: "paint", tool: draw(shape === "rect" || shape === "fill" ? shape : "free") };
+}
+
+/** Sets the target; its tab opens and Areas shows its overlay. */
+function enter(s: EditorState, target: Target): EditorState {
+  const view = target === "areas" ? { ...s.view, areas: true } : s.view;
+  return { ...s, target, tab: target === "walls" ? "tiles" : target, view };
+}
+
+export function reduce(s: EditorState, e: EditorEvent): EditorState {
+  switch (e.type) {
+    case "toolKey":
+      return selectTool(s, e.tool);
+    case "toolButton":
+      return activeButton(s) === e.tool ? { ...s, tool: NONE } : selectTool(s, e.tool);
+    case "picker":
+      if (s.tool.kind === "pick") return { ...s, tool: s.tool.back ? draw(s.tool.back) : NONE };
+      return { ...s, tool: { kind: "pick", back: s.tool.kind === "draw" ? s.tool.shape : null } };
+    case "alt":
+      return s.alt === e.down ? s : { ...s, alt: e.down };
+    case "target":
+      return paintWith(enter(s, e.target));
+    case "tab":
+      if (e.tab === "lights" || e.tab === "areas") return paintWith(enter(s, e.tab));
+      if (e.tab === "tiles" && s.target !== "walls") return paintWith(enter(s, "tiles"));
+      return { ...s, tab: e.tab };
+    case "layer":
+      return { ...s, layer: e.id };
+    case "layers": {
+      const layer = e.added ?? (e.ids.includes(s.layer) ? s.layer : (e.ids[0] ?? 0));
+      return layer === s.layer ? s : { ...s, layer };
+    }
+    case "terrain":
+      return paintWith(enter({ ...s, terrain: e.id, layer: e.layer ?? s.layer }, "tiles"));
+    case "wall":
+      return paintWith(enter({ ...s, wallType: e.id, layer: e.layer ?? s.layer }, "walls"));
+    case "light":
+      if (e.id === null || e.layer === undefined) return { ...s, light: e.id };
+      return paintWith(enter({ ...s, light: e.id, layer: e.layer }, "lights"));
+    case "area":
+      return e.from === "tab" ? paintWith(enter({ ...s, area: e.id }, "areas")) : paintWith({ ...s, area: e.id });
+    case "areasChanged":
+      return s.area !== null && !e.exists(s.area) ? { ...s, area: null } : s;
+    case "placeStart":
+      return { ...paintWith(enter(s, "lights")), light: null, placing: true };
+    case "placeEnd":
+      return { ...s, placing: false };
+    case "snap":
+      return s.target === "lights" ? { ...s, snap: !s.snap } : s;
+    case "escape":
+      return { ...s, light: null, area: s.target === "areas" ? null : s.area };
+    case "deleted":
+      return s.target === "areas" && s.area !== null ? { ...s, area: null } : { ...s, light: null };
+    case "view":
+      return { ...s, view: { ...s.view, [e.flag]: !s.view[e.flag] } };
+  }
+}
+
+/** True while picking: the picker tool or Alt held. */
+export const isPicking = (s: EditorState) => s.alt || s.tool.kind === "pick";
+
+/** The canvas brush shape. */
+export const brushShape = (s: EditorState): Shape | "pick" | "none" =>
+  isPicking(s) ? "pick" : s.tool.kind === "draw" ? s.tool.shape : "none";
+
+/** Which Tiles tab swatch kind shows as painting, if any. */
+export const paintingTarget = (s: EditorState): "tiles" | "walls" | null =>
+  s.tool.kind !== "none" && s.mode === "paint" && (s.target === "tiles" || s.target === "walls") ? s.target : null;

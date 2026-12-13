@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { api } from "./map/api";
 import { CheckButton } from "./CheckButton";
-import { hex } from "./LightsPanel";
+import { hex } from "./tabs/LightsTab";
 import type { MapMirror } from "./map/mirror";
 import type { Area, AreaId, LibraryId } from "./map/types";
 

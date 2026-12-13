@@ -17,6 +17,7 @@ struct Light {
   hidden: bool,         // GM only; never sent to players
   on: bool,             // switched off without deleting (a torch put out)
 }
+// Being replaced: a light becomes the light part of a MapObject (hierarchy.md)
 struct Layer { ..., lights: Vec<Light> }   // ids unique across the map
 ```
 
@@ -25,7 +26,7 @@ struct Layer { ..., lights: Vec<Light> }   // ids unique across the map
 | Lights belong to a layer and are listed under it in the layers panel | One hierarchy for everything placed; hiding or removing a layer hides or removes its lights. Light up every layer regardless. |
 | Bright + dim radius in tiles | How GMs already think (torch 4/8); play mode can read "in dim light" from it. |
 | One `EditLight { layer, old: Option<Light>, new: Option<Light> }` | Add (`old: None`), change and delete in one shape; undo swaps them. Rust assigns the id on add. |
-| Ambient color + level in `MapSettings` ([map-settings.md](map-settings.md)), edited by `EditMap` | Map-wide, so it lives with the other map settings; no new command. |
+| Ambient color + level in `MapSettings` ([map-settings.md](map-settings.md)), edited by `EditMap`, set by hand or from a time of day | Map-wide, so it lives with the other map settings; no new command. |
 
 ## Look
 
@@ -37,7 +38,7 @@ Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (
 | Bayer dither on band edges, anchored to world pixels, at most half a band wide | Hides the hard steps in a pixel-art way; the pattern stays put when panning or flickering. Shafts get it too. |
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
-| Ambient Day (white, 100 %) skips the light pass | Outdoor maps cost nothing. |
+| Ambient white at 100 % (midday) skips the light pass | Outdoor maps cost nothing. |
 
 ### Shadows
 

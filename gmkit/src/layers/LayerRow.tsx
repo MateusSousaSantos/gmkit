@@ -6,7 +6,7 @@ import { Eye, EyeOff, GripVertical, Lock, LockOpen, Trash2 } from "lucide-react"
 import { api } from "../map/api";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import type { LayerProps, LightId } from "../map/types";
-import { hex } from "../LightsPanel";
+import { hex } from "../tabs/LightsTab";
 import type { CSSProperties } from "react";
 
 interface Props {

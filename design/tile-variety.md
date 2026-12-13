@@ -78,6 +78,8 @@ _variants sheet → panel       [img] [img] [img]  ...
 shows below the swatches
 ```
 
+The panel shows only while a terrain is being painted with (its swatch highlighted). It closes with no tool, on Erase, or when the draw target leaves tiles (walls, lights, areas).
+
 ```mermaid
 flowchart LR
   Slider[Weight slider moves] --> Prev[Mirror preview: re-pick visible full tiles]
