@@ -4,28 +4,26 @@ Lights live on layers, render as a banded light texture multiplied over the laye
 
 ## Model
 
+A light is the light part of a map object ([hierarchy.md](hierarchy.md)): a bare light is an object with only that part, a torch is a prop with one.
+
 ```rust
-type LightId = u32;
 enum LightAnim { None, Flicker, Pulse }
-struct Light {
-  id: LightId,
-  pos: (f32, f32),      // tile units; free, or a cell center in snap mode
+struct ObjLight {
+  offset: (f32, f32),    // tiles from the object's center, before its turn and scale
   bright: f32, dim: f32, // radii in tiles, 0 ≤ bright ≤ dim
-  color: u32,           // 0xRRGGBB
+  color: u32,            // 0xRRGGBB
   anim: LightAnim,
-  shadows: bool,        // false = a glow that ignores walls
-  hidden: bool,         // GM only; never sent to players
-  on: bool,             // switched off without deleting (a torch put out)
+  shadows: bool,         // false = a glow that ignores walls
+  on: bool,              // switched off without deleting (a torch put out)
 }
-// Being replaced: a light becomes the light part of a MapObject (hierarchy.md)
-struct Layer { ..., lights: Vec<Light> }   // ids unique across the map
+// MapObject { ..., hidden, light: Option<ObjLight> }: `hidden` (GM only) is the object's
 ```
 
 | Decision | Why |
 |---|---|
 | Lights belong to a layer and are listed under it in the layers panel | One hierarchy for everything placed; hiding or removing a layer hides or removes its lights. Light up every layer regardless. |
 | Bright + dim radius in tiles | How GMs already think (torch 4/8); play mode can read "in dim light" from it. |
-| One `EditLight { layer, old: Option<Light>, new: Option<Light> }` | Add (`old: None`), change and delete in one shape; undo swaps them. Rust assigns the id on add. |
+| Edited with the object's `EditObject` ([hierarchy.md](hierarchy.md#commands)) | One command for props and lights. |
 | Ambient color + level in `MapSettings` ([map-settings.md](map-settings.md)), edited by `EditMap`, set by hand or from a time of day | Map-wide, so it lives with the other map settings; no new command. |
 
 ## Look
@@ -99,7 +97,7 @@ Layers                         Lights
 | Drag and drop from the panel | Placing is a deliberate act, so clicks on the map only select. |
 | Locked layers: lights can be selected, not changed | Same guard as tiles and walls. |
 
-Light icons always show in the editor; rings show for the selected light only. Neither is drawn in the player view. Drags and sliders preview in the mirror and commit one `EditLight` on release.
+The settings panel is the object inspector, shared with the Props tab ([hierarchy.md](hierarchy.md#selection-and-tabs)); Hidden belongs to the object. Light icons always show in the editor; rings show for the selected light only. Neither is drawn in the player view. Drags and sliders preview in the mirror and commit one `EditObject` on release.
 
 ## Play mode (to be decided)
 

@@ -10,7 +10,8 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
   terrain/<file>.png           #   id builtin:terrain/<manifest id>
   wall/walls.json              #   wall type manifest, see below
   wall/<file>.png              #   id builtin:wall/<manifest id>
-  props/<slug>.png             #   id builtin:props/<slug>
+  props/props.json             #   prop manifest, see below
+  props/<file>.png             #   id builtin:props/<manifest id>
 <app data>/library/            # user imports (Windows: %APPDATA%\com.msantos.gmkit\library)
   library.ron                  #   LibraryId → { name, kind: TerrainAtlas | Prop, file }
   <sha256>.png                 #   id = the hex hash
@@ -20,7 +21,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 |---|---|
 | Built-in art is versioned with the code and bundled as Tauri resources | Default terrains look right on every install, and the art is saved and reviewed with the code. |
 | Built-in ids are names, not hashes | Redrawing `grass.png` updates every map that uses it. |
-| Terrains need a manifest entry; props are every PNG in `props/` | A terrain carries data an image can't (name, tag, walls). Props have none yet. |
+| Terrains, walls and props each need a manifest entry | An entry carries data an image can't (name, tag, color, a prop's light). |
 | User import ids are the content hash | Importing the same PNG twice is a no-op, and the id is the same on every machine. |
 | `library.ron` is written to a temp file, then renamed | Same crash safety as map saves. |
 
@@ -55,6 +56,32 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 ## Wall manifest
 
 `wall/walls.json` lists the built-in wall types with the fields `id`, `name`, `file`, `tag`, `color`, under the same rules as the terrain manifest. New layers get every wall type, and saved maps gain missing ones on load. A wall atlas is 128×128 (layout in [walls.md](walls.md#atlas-16-sprites-per-wall-type)).
+
+## Prop manifest
+
+`props/props.json` lists the built-in props ([hierarchy.md](hierarchy.md)): `id`, `name`, `file`, `tag`, `color` under the same rules as the terrain manifest, plus an optional default `light`.
+
+```json
+[
+  { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40" },
+  { "id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "light": { "bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker" } }
+]
+```
+
+| `light` field | Required | Meaning |
+|---|---|---|
+| `bright`, `dim` | yes | Radii in tiles, `0 ≤ bright ≤ dim ≤ 60`. |
+| `offset` | no | `[x, y]` tiles from the prop's center, before its turn and scale. Default `[0, 0]`. |
+| `color` | no | `#rrggbb`. Default `#ffb060`. |
+| `anim` | no | `None`, `Flicker` or `Pulse`. Default `None`. |
+| `shadows` | no | Default `true`. |
+
+| Decision | Why |
+|---|---|
+| A prop's PNG size is its size on the map, 32 px per tile, any size | A table can be 64×32; nothing to declare. |
+| The Props tab lists manifest props by tag; Import adds a PNG to the user library as a prop | Same as terrains: shipped art by manifest, the user's own by hash. |
+
+The shipped crate, barrel, table and brazier PNGs are placeholders to redraw.
 
 ## Atlas format
 

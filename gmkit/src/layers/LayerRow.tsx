@@ -2,12 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Eye, EyeOff, GripVertical, Lock, LockOpen, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, EyeOff, GripVertical, Lock, LockOpen, Trash2 } from "lucide-react";
 import { api } from "../map/api";
+import { objectName } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { LayerProps, LightId } from "../map/types";
+import type { LayerId, LayerProps, LibraryEntry, LibraryId, MapObject, ObjectId } from "../map/types";
 import { hex } from "../tabs/LightsTab";
-import type { CSSProperties } from "react";
+import { useImageUrl } from "../tabs/PropsTab";
+import type { CSSProperties, PointerEvent } from "react";
+
+/** Where a dragged object row would land: above or below a row, or on top of a layer. */
+export type ObjectDrop = { layer: LayerId; object: ObjectId; above: boolean } | { layer: LayerId; object: null };
 
 interface Props {
   mirror: MapMirror;
@@ -16,13 +21,23 @@ interface Props {
   onSelect(): void;
   /** Select the card `delta` rows away (↑ = -1). */
   onStep(delta: -1 | 1): void;
-  selectedLight: LightId | null;
-  onSelectLight(id: LightId): void;
+  selectedObject: ObjectId | null;
+  onSelectObject(id: ObjectId): void;
+  /** Objects listed under the card (design/hierarchy.md). */
+  open: boolean;
+  onToggleOpen(): void;
+  /** A press on an object row, which may become a drag. */
+  onObjectPress(id: ObjectId, e: PointerEvent): void;
+  /** The current drop target while an object row is dragged. */
+  drop: ObjectDrop | null;
+  dragging: ObjectId | null;
+  library: Record<LibraryId, LibraryEntry>;
   run(p: Promise<unknown>): void;
 }
 
 /** One layer card. Selected cards expand to show opacity. */
-export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, selectedLight, onSelectLight, run }: Props) {
+export function LayerRow(props: Props) {
+  const { mirror, layer: l, selected, onSelect, onStep, open, onToggleOpen, run } = props;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: l.id,
     disabled: l.locked,
@@ -50,6 +65,7 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, selecte
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.target !== e.currentTarget) return; // keys inside the grip, slider or rename input
+    if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return; // Shift+L etc. are app shortcuts
     const actions: Record<string, () => void> = {
       ArrowUp: () => onStep(-1),
       ArrowDown: () => onStep(1),
@@ -71,7 +87,8 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, selecte
         card.current = el;
       }}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`layer${selected ? " on" : ""}${isDragging ? " dragging" : ""}`}
+      className={`layer${selected ? " on" : ""}${isDragging ? " dragging" : ""}${props.drop?.layer === l.id && props.drop.object === null ? " drop-into" : ""}`}
+      data-layer-card={l.id}
       role="option"
       aria-selected={selected}
       tabIndex={0}
@@ -79,6 +96,14 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, selecte
       onKeyDown={onKeyDown}
     >
       <div className="layer-head">
+        <button
+          className="icon chevron"
+          title={open ? "Hide props and lights" : "Show props and lights"}
+          disabled={l.objects.length === 0}
+          onClick={stop(onToggleOpen)}
+        >
+          {open && l.objects.length ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
         <button
           className="icon grip"
           title={l.locked ? "Locked layers can't be moved" : "Drag to reorder (Space, then ↑/↓)"}
@@ -106,6 +131,7 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, selecte
         ) : (
           <span className="name" title="Double-click or F2 to rename" onDoubleClick={() => setRenaming(true)}>
             {l.name}
+            {!open && l.objects.length > 0 && <span className="count"> ({l.objects.length})</span>}
           </span>
         )}
         <button className={`icon toggle${l.locked ? " shown" : ""}`} title="Lock (L)" onClick={stop(toggleLock)}>
@@ -131,37 +157,60 @@ export function LayerRow({ mirror, layer: l, selected, onSelect, onStep, selecte
           <span>{Math.round(l.opacity * 100)}%</span>
         </label>
       )}
-      {l.lights.length > 0 && (
-        <ul className="layer-lights" aria-label={`Lights on ${l.name}`}>
-          {l.lights.map((light) => (
-            <li
-              key={light.id}
-              className={`light-row${light.id === selectedLight ? " on" : ""}${light.on ? "" : " off"}`}
-              style={{ "--light-color": hex(light.color) } as CSSProperties}
-              title={light.hidden ? "Hidden from players" : undefined}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectLight(light.id);
-              }}
-            >
-              <span className="dot" />
-              Light {light.id}
-              {light.hidden && <EyeOff size={12} />}
-              <span className="radius">
-                {Math.round(light.bright * 10) / 10}/{Math.round(light.dim * 10) / 10}
-              </span>
-              <button
-                className="icon delete"
-                title={l.locked ? "Locked layers can't be changed" : "Delete light"}
-                disabled={l.locked}
-                onClick={stop(() => run(api.apply({ type: "EditLight", layer: l.id, old: light, new: null })))}
-              >
-                <Trash2 size={12} />
-              </button>
-            </li>
+      {open && l.objects.length > 0 && (
+        <ul className="layer-objects" aria-label={`Props and lights on ${l.name}`}>
+          {/* Top of the list is drawn on top. */}
+          {[...l.objects].reverse().map((o) => (
+            <ObjectRow key={o.id} {...props} object={o} />
           ))}
         </ul>
       )}
+    </li>
+  );
+}
+
+/** One prop or light under its layer: icon, name, light radii, delete. Drag it to reorder or move. */
+function ObjectRow({ object: o, layer: l, selectedObject, onSelectObject, onObjectPress, drop, dragging, library, run }: Props & { object: MapObject }) {
+  const url = useImageUrl(o.sprite);
+  const light = o.light;
+  const target = drop?.object === o.id ? (drop.above ? " drop-above" : " drop-below") : "";
+  return (
+    <li
+      className={`object-row${o.id === selectedObject ? " on" : ""}${light && !light.on ? " off" : ""}${o.id === dragging ? " dragging" : ""}${target}`}
+      style={light ? ({ "--light-color": hex(light.color) } as CSSProperties) : undefined}
+      data-object={o.id}
+      data-layer={l.id}
+      title={o.hidden ? "Hidden from players" : "Drag to reorder, or onto another layer to move it"}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+        e.stopPropagation();
+        onObjectPress(o.id, e);
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelectObject(o.id);
+      }}
+    >
+      {o.sprite ? <span className="thumb" style={{ backgroundImage: url && `url(${url})` }} /> : <span className="dot" />}
+      <span className="name">{objectName(o, o.sprite ? library[o.sprite]?.name : undefined)}</span>
+      {o.hidden && <EyeOff size={12} />}
+      {light && (
+        <span className="radius">
+          {o.sprite && <span className="dot" />}
+          {Math.round(light.bright * 10) / 10}/{Math.round(light.dim * 10) / 10}
+        </span>
+      )}
+      <button
+        className="icon delete"
+        title={l.locked ? "Locked layers can't be changed" : "Delete"}
+        disabled={l.locked}
+        onClick={(e) => {
+          e.stopPropagation();
+          run(api.apply({ type: "EditObject", layer: l.id, index: 0, old: o, new: null }));
+        }}
+      >
+        <Trash2 size={12} />
+      </button>
     </li>
   );
 }

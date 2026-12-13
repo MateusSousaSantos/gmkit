@@ -13,6 +13,7 @@ const KEYS: Record<string, EditorEvent> = {
   g: { type: "toolKey", tool: "fill" },
   i: { type: "picker" },
   w: { type: "target", target: "walls" },
+  p: { type: "target", target: "props" },
   l: { type: "target", target: "lights" },
   a: { type: "target", target: "areas" },
   s: { type: "snap" },
@@ -32,24 +33,16 @@ export function useEditorKeys(
   ref.current = { state, dispatch, run };
 
   useEffect(() => {
-    /** Deletes the selected area (in Areas) or light. */
+    /** Deletes the selected area (in Areas) or object. */
     const deleteSelection = (s: EditorState) => {
       const { run } = ref.current;
       if (s.target === "areas" && s.area !== null) {
         const area = mirror.area(s.area);
         if (area) run(api.apply({ type: "EditArea", old: area, new: null }));
-      } else if (s.light !== null) {
-        const light = mirror.light(s.light);
-        const layer = mirror.lightLayer(s.light);
-        if (light && layer)
-          run(
-            api.apply({
-              type: "EditLight",
-              layer: layer.id,
-              old: light,
-              new: null,
-            }),
-          );
+      } else if (s.object !== null) {
+        const object = mirror.object(s.object);
+        const layer = mirror.objectLayer(s.object);
+        if (object && layer) run(api.apply({ type: "EditObject", layer: layer.id, index: 0, old: object, new: null }));
       } else return false;
       return true;
     };

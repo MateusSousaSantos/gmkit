@@ -1,6 +1,7 @@
 import { Application, Container, Graphics, Sprite, Texture, TextureSource } from "pixi.js";
 import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
-import type { AreaId, EdgeCoord, LayerId, Light, LightId, Terrain, WallType } from "../map/types";
+import type { AreaId, EdgeCoord, LayerId, Light, MapObject, ObjectId, Terrain, WallType } from "../map/types";
+import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
 import type { LibraryId } from "../map/types";
@@ -11,6 +12,7 @@ import { edgeVertices, placeholderWallAtlas, sliceWallAtlas, vertexEdges, vertex
 import type { WallTextures } from "./walls";
 import { LightPass } from "./lighting";
 import { drawAreaOverlay } from "./areas";
+import { PropLayer, PropTextures, placeSprite } from "./props";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -21,6 +23,9 @@ const ZOOM_MAX = 8;
 const ZOOM_START = 2;
 /** Light icon radius, screen px. */
 const LIGHT_ICON_PX = 7;
+/** Selected prop: half-size of its corner (scale) handles, and how far its rotate handle sits past the top edge, screen px. */
+const HANDLE_PX = 4;
+const ROTATE_PX = 22;
 /** Below this on-screen tile size the grid is hidden; it would be noise. */
 const GRID_MIN_PX = 8;
 /** Opacity of the roof over the room under the cursor, in the editor (design/areas.md). Open rooms have none. */
@@ -127,6 +132,8 @@ interface LayerView {
   /** Terrain chunks; the noise tint applies here only. */
   tiles: Container;
   walls: WallLayer;
+  /** Prop sprites, above tiles and walls (design/hierarchy.md). */
+  props: PropLayer;
   /** Wall type id → priority (index in the layer's wall types). */
   wallPriority: Map<number, number>;
   /** Per priority, the wall type's sprites. */
@@ -156,10 +163,14 @@ export class MapView {
   private edges = new Graphics();
   private hover = new Graphics();
   private lightPass: LightPass;
-  /** Editor-only light icons and radius rings (design/lighting.md). */
+  /** Editor-only light icons, radius rings and the selected prop's outline (design/lighting.md). */
   private gizmos = new Graphics();
   private gizmosDirty = true;
-  private selectedLight: LightId | null = null;
+  private selectedObject: ObjectId | null = null;
+  private propTextures: PropTextures;
+  /** A prop being dragged in from the Props tab. */
+  private ghostSprite = new Sprite({ anchor: 0.5, alpha: 0.7, visible: false });
+  private ghost: MapObject | null = null;
   /** Roofs over areas, above the light pass (design/areas.md). Not pooled: some of their groups fade. */
   private roofRoot = new Container();
   private roofChunks = new Map<string, ChunkView>();
@@ -199,7 +210,8 @@ export class MapView {
     private mirror: MapMirror,
   ) {
     this.lightPass = new LightPass(app, mirror);
-    this.world.addChild(this.layerRoot, this.lightPass.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
+    this.propTextures = new PropTextures(() => this.syncProps());
+    this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);
     this.world.position.set(app.screen.width / 2, app.screen.height / 2);
@@ -224,7 +236,7 @@ export class MapView {
         else this.applyAllProps();
       },
       applied: () => (this.edgesDirty = true),
-      light: () => (this.gizmosDirty = true),
+      object: () => this.syncProps(),
       area: () => {
         this.roofsDirty = true;
         this.overlayDirty = true;
@@ -249,6 +261,7 @@ export class MapView {
     for (const chunk of this.roofChunks.values()) chunk.container.destroy({ children: true });
     for (const view of this.layers.values()) view.variation.destroy();
     this.lightPass.destroy();
+    this.propTextures.destroy();
   }
 
   // Camera ------------------------------------------------------------------
@@ -342,27 +355,48 @@ export class MapView {
     this.lightPass.setEnabled(on);
   }
 
-  /** Radius rings are shown for the selected light only. */
-  setLightGizmos(selected: LightId | null) {
-    this.selectedLight = selected;
+  /** Radius rings and the outline are shown for the selected object only. */
+  setSelectedObject(selected: ObjectId | null) {
+    this.selectedObject = selected;
     this.gizmosDirty = true;
   }
 
-  /** The topmost light whose icon is under the screen point. */
-  lightAt(sx: number, sy: number): Light | null {
+  /** An object's image size in tiles, before its scale; null without a sprite. */
+  objectSize(o: MapObject): [number, number] | null {
+    if (!o.sprite) return null;
+    const t = this.propTextures.get(o.sprite);
+    return [t.width / TILE_SIZE, t.height / TILE_SIZE];
+  }
+
+  /** The topmost object under the screen point on a visible layer: light icons first, then sprites. */
+  objectAt(sx: number, sy: number): { layer: LayerMirror; object: MapObject; icon: boolean } | null {
     const s = this.world.scale.x * TILE_SIZE;
     const [wx, wy] = this.screenToWorld(sx, sy);
-    const lights = this.visibleLights();
-    for (let i = lights.length - 1; i >= 0; i--) {
-      const l = lights[i];
-      if (Math.hypot(l.pos[0] - wx, l.pos[1] - wy) * s <= LIGHT_ICON_PX + 3) return l;
-    }
+    const top = [...this.mirror.layers].reverse().filter((l) => l.visible);
+    for (const layer of top)
+      for (const object of [...layer.objects].reverse()) {
+        const l = lightOf(object);
+        if (l && Math.hypot(l.pos[0] - wx, l.pos[1] - wy) * s <= LIGHT_ICON_PX + 3) return { layer, object, icon: true };
+      }
+    for (const layer of top)
+      for (const object of [...layer.objects].reverse()) {
+        const size = this.objectSize(object);
+        if (!size) continue;
+        // Into the sprite's own frame: undo position, rotation and scale.
+        const a = (-object.rotation * Math.PI) / 180;
+        const [dx, dy] = [(wx - object.pos[0]) / object.scale, (wy - object.pos[1]) / object.scale];
+        const [lx, ly] = [dx * Math.cos(a) - dy * Math.sin(a), dx * Math.sin(a) + dy * Math.cos(a)];
+        if (Math.abs(lx) <= size[0] / 2 && Math.abs(ly) <= size[1] / 2) return { layer, object, icon: false };
+      }
     return null;
   }
 
-  /** Shows a light being dragged in from the panel (icon, rings and its light), or hides it. */
-  setGhost(light: Light | null) {
-    this.lightPass.ghost = light;
+  /** Shows an object being dragged in from a tab (sprite, light icon, rings and its light), or hides it. */
+  setGhost(object: MapObject | null) {
+    this.ghost = object;
+    this.lightPass.ghost = object && lightOf({ ...object, id: -1 });
+    this.ghostSprite.visible = !!object?.sprite;
+    if (object?.sprite) placeSprite(this.ghostSprite, object, this.propTextures);
     this.gizmosDirty = true;
   }
 
@@ -372,6 +406,42 @@ export class MapView {
       .allLights()
       .filter(({ layer }) => layer.visible)
       .map(({ light }) => light);
+  }
+
+  /** Refreshes every layer's prop sprites and the gizmos. */
+  private syncProps() {
+    for (const l of this.mirror.layers) this.layers.get(l.id)?.props.sync(l.objects, this.propTextures);
+    if (this.ghost?.sprite) placeSprite(this.ghostSprite, this.ghost, this.propTextures);
+    this.gizmosDirty = true;
+  }
+
+  /** World points of a prop's transform handles: four corners (scale) and the rotate knob above its top edge. */
+  private handles(o: MapObject) {
+    const size = this.objectSize(o);
+    if (!size) return null;
+    const [w, h] = [size[0] / 2, size[1] / 2];
+    const corners = ([[-w, -h], [w, -h], [w, h], [-w, h]] as [number, number][]).map((c) => objectPoint(o, c));
+    const top = objectPoint(o, [0, -h]);
+    // The knob stays a fixed screen distance out, whatever the zoom and scale.
+    const a = (o.rotation * Math.PI) / 180;
+    const out = ROTATE_PX / (this.world.scale.x * TILE_SIZE);
+    const knob: [number, number] = [top[0] + Math.sin(a) * out, top[1] - Math.cos(a) * out];
+    return { corners, top, knob };
+  }
+
+  /** Which transform handle of the selected prop `o` is under the screen point, with the cursor it shows. */
+  handleAt(sx: number, sy: number, o: MapObject): { part: "rotate" | "scale"; cursor: string } | null {
+    const hs = this.handles(o);
+    if (!hs) return null;
+    const s = this.world.scale.x * TILE_SIZE;
+    const [wx, wy] = this.screenToWorld(sx, sy);
+    const near = ([x, y]: [number, number], r: number) => Math.hypot(x - wx, y - wy) * s <= r;
+    if (near(hs.knob, HANDLE_PX + 4)) return { part: "rotate", cursor: "grab" };
+    const c = hs.corners.find((p) => near(p, HANDLE_PX + 3));
+    if (!c) return null;
+    // Resize arrows along the corner's diagonal as it looks on screen.
+    const diag = (c[0] - o.pos[0]) * (c[1] - o.pos[1]) > 0 ? "nwse-resize" : "nesw-resize";
+    return { part: "scale", cursor: diag };
   }
 
   /** Which radius ring of `light` is under the screen point, if any. */
@@ -390,10 +460,28 @@ export class MapView {
     const g = this.gizmos.clear();
     const px = 1 / this.world.scale.x; // one screen pixel in world units
     const ghost = this.lightPass.ghost;
+    // The selected prop's outline, following its rotation and scale.
+    const sel = this.selectedObject === null ? undefined : this.mirror.object(this.selectedObject);
+    const hs = sel && this.handles(sel);
+    if (hs) {
+      const W = (p: [number, number]): [number, number] => [p[0] * TILE_SIZE, p[1] * TILE_SIZE];
+      const outline = hs.corners.flatMap(W);
+      g.poly(outline).stroke({ color: 0x000000, width: 3 * px }).poly(outline).stroke({ color: 0xffffff, width: px });
+      // Rotate knob on a stem from the top edge; square scale handles on the corners.
+      const [tx, ty] = W(hs.top);
+      const [kx, ky] = W(hs.knob);
+      g.moveTo(tx, ty).lineTo(kx, ky).stroke({ color: 0xffffff, width: px });
+      g.circle(kx, ky, HANDLE_PX * px).fill({ color: 0xffffff }).stroke({ color: 0x000000, width: px });
+      const k = HANDLE_PX * px;
+      for (const c of hs.corners) {
+        const [x, y] = W(c);
+        g.rect(x - k, y - k, 2 * k, 2 * k).fill({ color: 0xffffff }).stroke({ color: 0x000000, width: px });
+      }
+    }
     for (const l of [...this.visibleLights(), ...(ghost ? [ghost] : [])]) {
       const x = l.pos[0] * TILE_SIZE;
       const y = l.pos[1] * TILE_SIZE;
-      const selected = l.id === this.selectedLight || l === ghost;
+      const selected = l.id === this.selectedObject || l === ghost;
       if (selected) {
         const alpha = 0.9;
         g.circle(x, y, l.dim * TILE_SIZE).stroke({ color: l.color, alpha, width: px });
@@ -573,9 +661,10 @@ export class MapView {
         const variation = new VariationFilter(this.mirror.settings.seed);
         const tiles = new Container();
         const walls = new WallLayer();
+        const props = new PropLayer();
         const container = new Container();
-        container.addChild(tiles, walls.container);
-        view = { container, tiles, walls, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
+        container.addChild(tiles, walls.container, props.container);
+        view = { container, tiles, walls, props, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
         this.layers.set(l.id, view);
       }
       // Rebuild chunks: terrains, atlases or contents may have changed.
@@ -586,6 +675,7 @@ export class MapView {
       view.wallPriority = new Map(l.wall_types.map((w, p) => [w.id, p]));
       view.wallTextures = l.wall_types.map((w) => this.wallTexturesFor(w));
       this.drawWalls(l, view);
+      view.props.sync(l.objects, this.propTextures);
       view.variation.seed = this.mirror.settings.seed;
       view.variation.setCamera(this.world);
       this.applyProps(l, view);

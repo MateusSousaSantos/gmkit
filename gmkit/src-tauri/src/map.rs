@@ -11,7 +11,8 @@ pub type TerrainId = u16;
 /// Unique within its layer.
 pub type WallTypeId = u16;
 pub type LayerId = u32;
-pub type LightId = u32;
+/// Unique across the map, so an object keeps its id when it moves to another layer.
+pub type ObjectId = u32;
 pub type AreaId = u32;
 /// Image id in the shared library: `builtin:<kind>/<id>` or a content hash (design/library.md).
 pub type LibraryId = String;
@@ -199,8 +200,8 @@ pub struct Layer {
     pub wall_types: Vec<WallType>,
     #[serde(default, with = "chunk_list")]
     pub walls: HashMap<ChunkCoord, WallChunk>,
-    /// Lights placed on this layer; hidden with it (design/lighting.md).
-    pub lights: Vec<Light>,
+    /// Props and lights placed on this layer; order is draw order, index 0 = bottom (design/hierarchy.md).
+    pub objects: Vec<MapObject>,
 }
 
 impl Layer {
@@ -216,12 +217,13 @@ impl Layer {
             tiles: HashMap::new(),
             wall_types: Vec::new(),
             walls: HashMap::new(),
-            lights: Vec::new(),
+            objects: Vec::new(),
         }
     }
 
-    pub fn light(&self, id: LightId) -> Option<&Light> {
-        self.lights.iter().find(|l| l.id == id)
+    /// Index of object `id` in `objects`.
+    pub fn object_index(&self, id: ObjectId) -> Option<usize> {
+        self.objects.iter().position(|o| o.id == id)
     }
 
     pub fn get(&self, pos: TileCoord) -> Option<TerrainId> {
@@ -298,12 +300,11 @@ pub enum LightAnim {
     Pulse,
 }
 
-/// A light on the map (design/lighting.md).
+/// The light part of a map object (design/lighting.md, design/hierarchy.md).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Light {
-    pub id: LightId,
-    /// Tile units.
-    pub pos: (f32, f32),
+pub struct ObjLight {
+    /// From the object's position, in tiles before its rotation and scale (a torch's flame).
+    pub offset: (f32, f32),
     /// Radius of full light, in tiles.
     pub bright: f32,
     /// Radius where the light ends, in tiles; at least `bright`.
@@ -313,10 +314,26 @@ pub struct Light {
     pub anim: LightAnim,
     /// False: a glow that ignores walls.
     pub shadows: bool,
+    /// Off without being deleted (a torch put out keeps its sprite).
+    pub on: bool,
+}
+
+/// Something placed on a layer: a prop (sprite), a light, or a prop that emits light (design/hierarchy.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapObject {
+    pub id: ObjectId,
+    /// Shown in the hierarchy; `None` falls back to the prop's or "Light <id>".
+    pub name: Option<String>,
+    /// Center, in tile units.
+    pub pos: (f32, f32),
+    /// Degrees, clockwise.
+    pub rotation: f32,
+    pub scale: f32,
     /// GM only; never sent to players.
     pub hidden: bool,
-    /// Off without being deleted.
-    pub on: bool,
+    /// Library image drawn centered on `pos`.
+    pub sprite: Option<LibraryId>,
+    pub light: Option<ObjLight>,
 }
 
 /// Light inside an area (design/areas.md).
@@ -400,14 +417,16 @@ impl AreaChunk {
 
 /// Largest light radius, in tiles.
 pub const MAX_LIGHT_RADIUS: f32 = 60.0;
+/// Smallest and largest object scale.
+pub const OBJECT_SCALE: (f32, f32) = (0.25, 8.0);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Map {
     pub settings: MapSettings,
     pub layers: Vec<Layer>,
     next_layer_id: LayerId,
-    /// Light ids are unique across the map, so a light keeps its id if it changes layer.
-    next_light_id: LightId,
+    /// Object ids are unique across the map, so an object keeps its id if it changes layer.
+    next_object_id: ObjectId,
     /// Map-wide, since ambient is (design/areas.md).
     pub areas: Vec<Area>,
     #[serde(with = "chunk_list")]
@@ -428,7 +447,7 @@ impl Map {
             settings: MapSettings::default(),
             layers: vec![Layer::new(1, "Ground", terrains)],
             next_layer_id: 2,
-            next_light_id: 1,
+            next_object_id: 1,
             areas: Vec::new(),
             area_cells: HashMap::new(),
             next_area_id: 1,
@@ -448,9 +467,9 @@ impl Map {
         self.next_layer_id - 1
     }
 
-    pub fn alloc_light_id(&mut self) -> LightId {
-        self.next_light_id += 1;
-        self.next_light_id - 1
+    pub fn alloc_object_id(&mut self) -> ObjectId {
+        self.next_object_id += 1;
+        self.next_object_id - 1
     }
 
     /// The id the next added area gets.

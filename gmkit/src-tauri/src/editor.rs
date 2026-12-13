@@ -320,51 +320,84 @@ mod tests {
         assert_eq!(state(&ed), (None, None), "the failed batch left redo history alone");
     }
 
-    #[test]
-    fn lights_add_edit_remove_undo_and_save() {
-        use crate::map::{Light, LightAnim};
-        let mut ed = Editor::new(crate::map::test_terrains());
-        let torch = Light {
+    fn torch() -> crate::map::MapObject {
+        use crate::map::{LightAnim, MapObject, ObjLight};
+        MapObject {
             id: 0,
+            name: Some("  ".into()),
             pos: (2.5, 3.5),
-            bright: 9.0,
-            dim: 8.0,
-            color: 0xffb060,
-            anim: LightAnim::Flicker,
-            shadows: true,
+            rotation: -90.0,
+            scale: 1.0,
             hidden: false,
-            on: true,
-        };
-        let added = ed.apply(Command::EditLight { layer: 1, old: None, new: Some(torch.clone()) }).unwrap();
-        let Some(Command::EditLight { new: Some(l), .. }) = added else { panic!("light added") };
-        assert_eq!((l.id, l.bright), (1, 8.0), "id assigned, bright clamped to dim");
-        let moved = Light { pos: (5.5, 5.5), ..l.clone() };
-        ed.apply(Command::EditLight { layer: 1, old: Some(l.clone()), new: Some(moved.clone()) }).unwrap();
-        assert_eq!(ed.map.layers[0].lights, vec![moved.clone()]);
-        assert!(ed.apply(Command::EditLight { layer: 1, old: Some(l.clone()), new: Some(moved.clone()) }).unwrap().is_none(), "no-op");
-        ed.apply(Command::EditLight { layer: 1, old: Some(moved.clone()), new: None }).unwrap();
-        assert!(ed.map.layers[0].lights.is_empty());
+            sprite: Some("builtin:props/torch".into()),
+            light: Some(ObjLight { offset: (0.0, -0.3), bright: 9.0, dim: 8.0, color: 0xffb060, anim: LightAnim::Flicker, shadows: true, on: true }),
+        }
+    }
+
+    #[test]
+    fn objects_add_edit_remove_undo_and_save() {
+        use crate::map::MapObject;
+        let mut ed = Editor::new(crate::map::test_terrains());
+        let add = |o: MapObject| Command::EditObject { layer: 1, index: 99, old: None, new: Some(o) };
+        let added = ed.apply(add(torch())).unwrap();
+        let Some(Command::EditObject { new: Some(o), index: 0, .. }) = added else { panic!("object added at the end") };
+        assert_eq!((o.id, o.light.as_ref().unwrap().bright), (1, 8.0), "id assigned, bright clamped to dim");
+        assert_eq!((o.name.as_deref(), o.rotation), (None, 270.0), "blank name dropped, rotation wrapped");
+        let moved = MapObject { pos: (5.5, 5.5), ..o.clone() };
+        let edit = |old: &MapObject, new: Option<MapObject>| Command::EditObject { layer: 1, index: 0, old: Some(old.clone()), new };
+        ed.apply(edit(&o, Some(moved.clone()))).unwrap();
+        assert_eq!(ed.map.layers[0].objects, vec![moved.clone()]);
+        assert!(ed.apply(edit(&o, Some(moved.clone()))).unwrap().is_none(), "no-op");
+        let bare = MapObject { sprite: None, light: None, ..moved.clone() };
+        assert!(ed.apply(edit(&o, Some(bare))).is_err(), "an object needs a part");
+
+        // A second object on top, then remove the bottom one: undo puts it back under, not on top.
+        let second = ed.apply(add(MapObject { light: None, ..torch() })).unwrap();
+        let Some(Command::EditObject { new: Some(second), index: 1, .. }) = second else { panic!("second on top") };
+        assert_eq!(second.id, 2, "ids are not reused");
+        ed.apply(edit(&moved, None)).unwrap();
+        assert_eq!(ed.map.layers[0].objects, vec![second.clone()]);
         ed.undo();
-        assert_eq!(ed.map.layers[0].lights, vec![moved.clone()], "undo brings the light back");
-        ed.undo();
-        ed.undo();
-        assert!(ed.map.layers[0].lights.is_empty(), "undo of add removes it");
-        ed.redo();
-        ed.redo();
-        let next = ed.apply(Command::EditLight { layer: 1, old: None, new: Some(torch) }).unwrap();
-        assert!(matches!(next, Some(Command::EditLight { new: Some(Light { id: 2, .. }), .. })), "ids are not reused");
-        let gone = Light { id: 99, ..moved };
-        assert!(ed.apply(Command::EditLight { layer: 1, old: Some(gone), new: None }).is_err(), "unknown light");
+        assert_eq!(ed.map.layers[0].objects, vec![moved.clone(), second.clone()], "undo restores the order");
+        let gone = MapObject { id: 99, ..moved.clone() };
+        assert!(ed.apply(edit(&gone, None)).is_err(), "unknown object");
 
         ed.map.layers[0].locked = true;
-        assert!(ed.apply(Command::EditLight { layer: 1, old: None, new: Some(moved.clone()) }).is_err(), "locked layer");
+        assert!(ed.apply(add(torch())).is_err(), "locked layer");
         ed.map.layers[0].locked = false;
-        assert!(ed.apply(Command::EditLight { layer: 7, old: None, new: Some(moved.clone()) }).is_err(), "unknown layer");
+        assert!(ed.apply(Command::EditObject { layer: 7, index: 0, old: None, new: Some(torch()) }).is_err(), "unknown layer");
 
-        let dir = std::env::temp_dir().join("gmkit-test-lights");
+        let dir = std::env::temp_dir().join("gmkit-test-objects");
         ed.save(&dir).unwrap();
         let mut loaded = Editor::new(crate::map::test_terrains());
         loaded.load(&dir).unwrap();
-        assert_eq!(loaded.map.layers[0].lights, ed.map.layers[0].lights);
+        assert_eq!(loaded.map.layers[0].objects, ed.map.layers[0].objects);
+    }
+
+    #[test]
+    fn objects_reorder_and_move_between_layers() {
+        use crate::map::Layer;
+        let mut ed = Editor::new(crate::map::test_terrains());
+        for _ in 0..3 {
+            ed.apply(Command::EditObject { layer: 1, index: 99, old: None, new: Some(torch()) }).unwrap();
+        }
+        ed.apply(Command::AddLayer { index: 1, layer: Layer::new(0, "Top", vec![]) }).unwrap();
+        let ids = |ed: &Editor, i: usize| ed.map.layers[i].objects.iter().map(|o| o.id).collect::<Vec<_>>();
+        let top = ed.map.layers[1].id;
+
+        ed.apply(Command::MoveObject { from_layer: 1, from: 0, to_layer: 1, to: 2 }).unwrap();
+        assert_eq!(ids(&ed, 0), [2, 3, 1], "bottom object moved to the top");
+        assert!(ed.apply(Command::MoveObject { from_layer: 1, from: 0, to_layer: 1, to: 3 }).is_err(), "past the end");
+        assert!(ed.apply(Command::MoveObject { from_layer: 1, from: 1, to_layer: 1, to: 1 }).unwrap().is_none(), "no-op");
+
+        ed.apply(Command::MoveObject { from_layer: 1, from: 1, to_layer: top, to: 0 }).unwrap();
+        assert_eq!((ids(&ed, 0), ids(&ed, 1)), (vec![2, 1], vec![3]), "keeps its id on the other layer");
+        ed.undo();
+        assert_eq!((ids(&ed, 0), ids(&ed, 1)), (vec![2, 3, 1], vec![]));
+        ed.undo();
+        assert_eq!(ids(&ed, 0), [1, 2, 3]);
+
+        ed.map.layers[1].locked = true;
+        assert!(ed.apply(Command::MoveObject { from_layer: 1, from: 0, to_layer: top, to: 0 }).is_err(), "locked target");
     }
 }

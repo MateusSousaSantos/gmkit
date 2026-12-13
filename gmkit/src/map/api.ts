@@ -21,6 +21,10 @@ export const api = {
   /** Library entries, fetched once per session (built-ins can't change while running). */
   library: () => (library ??= invoke<Record<LibraryId, LibraryEntry>>("library_list").catch(() => ({}) as Record<LibraryId, LibraryEntry>)),
   importAtlas: (path: string) => invoke<LibraryId>("library_import", { path, kind: "TerrainAtlas" }),
+  importProp: (path: string) => {
+    library = undefined; // the list changes: fetch it again next time
+    return invoke<LibraryId>("library_import", { path, kind: "Prop" });
+  },
 };
 
 let library: Promise<Record<LibraryId, LibraryEntry>> | undefined;

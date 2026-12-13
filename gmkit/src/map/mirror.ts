@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, LightId, MapData, MapSettings, Terrain, TerrainId } from "./types";
+import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, Terrain, TerrainId } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls"> {
@@ -28,8 +28,8 @@ export interface MirrorListener {
   props?(layer: LayerId): void;
   /** Map settings changed; `prev` is what they were (design/map-settings.md). */
   settings?(prev: MapSettings): void;
-  /** A light was added, changed or removed (`null` = the whole list, e.g. on load). */
-  light?(id: LightId | null): void;
+  /** An object (prop or light) was added, changed, moved or removed (`null` = all, e.g. on load). */
+  object?(id: ObjectId | null): void;
   /** An area's cell changed. */
   areaCell?(x: number, y: number): void;
   /** An area was added, changed or removed (`null` = all, e.g. on load). */
@@ -68,7 +68,7 @@ export class MapMirror {
     this.areas = map.areas;
     this.areaChunks = new Map(map.area_cells.map(([[cx, cy], a]) => [chunkKey(cx, cy), a]));
     this.notify("structure");
-    this.listeners.forEach((s) => s.light?.(null));
+    this.listeners.forEach((s) => s.object?.(null));
     this.listeners.forEach((s) => s.area?.(null));
   }
 
@@ -134,30 +134,39 @@ export class MapMirror {
     this.notify("structure");
   }
 
-  /** Every light with its layer, bottom layer first. */
+  /** Every object with its layer and index, bottom first. */
+  allObjects() {
+    return this.layers.flatMap((layer) => layer.objects.map((object, index) => ({ layer, object, index })));
+  }
+
+  /** Every light part placed in the world, with its layer, bottom first. */
   allLights() {
-    return this.layers.flatMap((layer) => layer.lights.map((light) => ({ layer, light })));
+    return this.allObjects().flatMap(({ layer, object }) => {
+      const light = lightOf(object);
+      return light ? [{ layer, light }] : [];
+    });
   }
 
-  light(id: LightId) {
-    return this.lightLayer(id)?.lights.find((l) => l.id === id);
+  object(id: ObjectId) {
+    return this.objectLayer(id)?.objects.find((o) => o.id === id);
   }
 
-  /** The layer holding light `id`. */
-  lightLayer(id: LightId) {
-    return this.layers.find((l) => l.lights.some((x) => x.id === id));
+  /** The layer holding object `id`. */
+  objectLayer(id: ObjectId) {
+    return this.layers.find((l) => l.objects.some((o) => o.id === id));
   }
 
-  /** Puts `light` in place of the one with its id on `layer` (adding it if new), or removes light `id`. Also previews drags. */
-  setLight(layer: LayerId, id: LightId, light: Light | null) {
-    const lights = this.layer(layer)?.lights;
-    if (!lights) return;
-    const i = lights.findIndex((l) => l.id === id);
-    if (light && i >= 0) lights[i] = light;
-    else if (light) lights.push(light);
-    else if (i >= 0) lights.splice(i, 1);
+  /** Puts `object` in place of the one with its id on `layer` (inserting it at `index` if new, default on top),
+   * or removes object `id`. Also previews drags and sliders. */
+  setObject(layer: LayerId, id: ObjectId, object: MapObject | null, index?: number) {
+    const objects = this.layer(layer)?.objects;
+    if (!objects) return;
+    const i = objects.findIndex((o) => o.id === id);
+    if (object && i >= 0) objects[i] = object;
+    else if (object) objects.splice(index ?? objects.length, 0, object);
+    else if (i >= 0) objects.splice(i, 1);
     else return;
-    this.listeners.forEach((s) => s.light?.(id));
+    this.listeners.forEach((s) => s.object?.(id));
   }
 
   area(id: AreaId) {
@@ -264,9 +273,16 @@ export class MapMirror {
       case "EditMap":
         this.setSettings(cmd.new);
         break;
-      case "EditLight": {
-        const light = cmd.new ?? cmd.old;
-        if (light) this.setLight(cmd.layer, light.id, cmd.new);
+      case "EditObject": {
+        const o = cmd.new ?? cmd.old;
+        if (o) this.setObject(cmd.layer, o.id, cmd.new, cmd.index);
+        break;
+      }
+      case "MoveObject": {
+        const [o] = this.layer(cmd.from_layer)?.objects.splice(cmd.from, 1) ?? [];
+        if (!o) break;
+        this.layer(cmd.to_layer)?.objects.splice(cmd.to, 0, o);
+        this.listeners.forEach((s) => s.object?.(o.id));
         break;
       }
       case "EditArea": {
@@ -278,7 +294,7 @@ export class MapMirror {
         for (const c of cmd.cells) this.setAreaAt(c.pos[0], c.pos[1], c.new);
         break;
     }
-    const local = ["PaintCells", "PaintEdges", "EditLayer", "EditMap", "EditLight", "EditArea", "PaintAreas"];
+    const local = ["PaintCells", "PaintEdges", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas"];
     return !local.includes(cmd.type);
   }
 
@@ -288,4 +304,23 @@ export class MapMirror {
 }
 
 /** Layer metadata without tiles, for commands where Rust fills in the contents. */
-export const layerMeta = ({ chunks: _, wallChunks: __, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], lights: [] });
+export const layerMeta = ({ chunks: _, wallChunks: __, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], objects: [] });
+
+/** World position of a point `offset` tiles from an object's center, after its rotation and scale. */
+export function objectPoint(o: MapObject, [dx, dy]: [number, number]): [number, number] {
+  const a = (o.rotation * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return [o.pos[0] + (dx * c - dy * s) * o.scale, o.pos[1] + (dx * s + dy * c) * o.scale];
+}
+
+/** An object's light part as placed in the world, or null if it has none. */
+export function lightOf(o: MapObject): Light | null {
+  if (!o.light) return null;
+  const { offset, ...light } = o.light;
+  return { ...light, id: o.id, pos: objectPoint(o, offset), hidden: o.hidden };
+}
+
+/** An object's display name: its own, the prop's, or "Light <id>". */
+export function objectName(o: MapObject, propName?: string) {
+  return o.name ?? propName ?? (o.sprite ? "Prop" : `Light ${o.id}`);
+}

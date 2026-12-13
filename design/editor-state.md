@@ -5,8 +5,8 @@ What the user is doing in the editor (tool, draw target, open tab, selections) i
 | Decision | Why |
 |---|---|
 | Hand-rolled `useReducer`, no library | The machine is small; a pure function is easy to read and test. |
-| Map edits (undo, delete a light) stay outside, in the key handler | The reducer stays pure; it only learns the result as an event. |
-| Mirror lookups (a light's layer, does an area exist) are passed in the event | Same reason. |
+| Map edits (undo, delete an object) stay outside, in the key handler | The reducer stays pure; it only learns the result as an event. |
+| Mirror lookups (an object's layer, does an area exist) are passed in the event | Same reason. |
 | The tab follows every target change, not only changes of value | Alt-picking a terrain while in Config now opens Tiles too. |
 
 ## Tool
@@ -38,13 +38,14 @@ stateDiagram-v2
 
 ## Target and tab
 
-Target (tiles, walls, lights, areas) is an orthogonal region: W, L, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Props and Config only change the tab. Entering Areas shows the area overlay.
+Target (tiles, walls, props, lights, areas) is an orthogonal region: W, P, L, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props and Lights act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light ([hierarchy.md](hierarchy.md)). Entering Areas shows the area overlay.
 
 ```mermaid
 stateDiagram-v2
   Tiles --> Walls: W, pick a wall
   Walls --> Tiles: pick a terrain
-  Tiles --> Lights: L, Lights tab, select a light
+  Tiles --> Props: P, Props tab, select a prop
+  Props --> Lights: L, Lights tab, select a light
   Lights --> Areas: A, Areas tab, select an area
   Areas --> Tiles: Tiles tab, pick a terrain
 ```
@@ -55,8 +56,8 @@ stateDiagram-v2
 
 | Key | Effect |
 |---|---|
-| Esc | Clears the selected light; in Areas also the selected area |
-| Delete / Backspace | In Areas, deletes the selected area; else deletes the selected light |
-| S | Snap toggle, only while the target is Lights |
+| Esc | Clears the selected object; in Areas also the selected area |
+| Delete / Backspace | In Areas, deletes the selected area; else deletes the selected object |
+| S | Snap toggle, only while the target is Props or Lights |
 | Shift+L, Shift+R | Lighting preview, roofs |
 | Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Undo, redo |

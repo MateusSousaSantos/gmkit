@@ -4,7 +4,7 @@
 import { Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite, UniformGroup } from "pixi.js";
 import type { Application } from "pixi.js";
 import { CHUNK_SIZE, chunkKey } from "../map/types";
-import type { AreaId, Light, LightId, Seg } from "../map/types";
+import type { AreaId, Light, ObjectId, Seg } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { api } from "../map/api";
 import { TILE_SIZE } from "./dualgrid";
@@ -241,7 +241,7 @@ export class LightPass {
   /** Carries the camera transform; holds one mesh per light. */
   private inner = new Container();
   private texture = RenderTexture.create({ width: 1, height: 1 });
-  private meshes = new Map<LightId, LightMeshes>();
+  private meshes = new Map<ObjectId, LightMeshes>();
   /** Shared by every light mesh's shader; set once per frame from the camera. */
   private view = new UniformGroup({ uFragToWorld: { value: new Float32Array(4), type: "vec4<f32>" } });
   /** Bumped when areas or their cells change; fill masks drawn for an older version are redrawn. */

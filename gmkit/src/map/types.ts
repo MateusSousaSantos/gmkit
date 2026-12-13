@@ -5,7 +5,8 @@ export const CHUNK_SIZE = 32;
 export type TerrainId = number;
 export type WallTypeId = number;
 export type LayerId = number;
-export type LightId = number;
+/** Unique across the map (design/hierarchy.md). */
+export type ObjectId = number;
 export type AreaId = number;
 export type LibraryId = string;
 export type TileCoord = [number, number];
@@ -59,8 +60,8 @@ export interface Layer {
   wall_types?: WallType[];
   /** Per chunk: top edges of its cells (row-major), then left edges, then corners. */
   walls?: [ChunkCoord, (EdgeWall | null)[]][];
-  /** Lights on this layer; hidden with it (design/lighting.md). */
-  lights: Light[];
+  /** Props and lights on this layer; draw order, index 0 = bottom (design/hierarchy.md). */
+  objects: MapObject[];
 }
 
 /** Map-wide options (design/map-settings.md). */
@@ -80,11 +81,10 @@ export interface MapSettings {
 
 export type LightAnim = "None" | "Flicker" | "Pulse";
 
-/** A light on the map (design/lighting.md). */
-export interface Light {
-  id: LightId;
-  /** Tile units. */
-  pos: [number, number];
+/** The light part of a map object (design/lighting.md, design/hierarchy.md). */
+export interface ObjLight {
+  /** From the object's position, in tiles before its rotation and scale. */
+  offset: [number, number];
   /** Radius of full light, in tiles. */
   bright: number;
   /** Radius where the light ends, in tiles; at least `bright`. */
@@ -94,10 +94,36 @@ export interface Light {
   anim: LightAnim;
   /** False: a glow that ignores walls. */
   shadows: boolean;
-  /** GM only; never sent to players. */
-  hidden: boolean;
   /** Off without being deleted. */
   on: boolean;
+}
+
+/** A prop, a light, or a prop that emits light, placed on a layer (design/hierarchy.md). */
+export interface MapObject {
+  id: ObjectId;
+  /** Shown in the hierarchy; null falls back to the prop's name or "Light <id>". */
+  name: string | null;
+  /** Center, tile units. */
+  pos: [number, number];
+  /** Degrees, clockwise. */
+  rotation: number;
+  scale: number;
+  /** GM only; never sent to players. */
+  hidden: boolean;
+  /** Library image drawn centered on `pos`. */
+  sprite: LibraryId | null;
+  light: ObjLight | null;
+}
+
+/** An object before it is placed: everything but its id and position. */
+export type ObjectDraft = Omit<MapObject, "id" | "pos">;
+
+/** A light part placed in the world: what the light pass and gizmos draw. `id` is its object's. */
+export interface Light extends Omit<ObjLight, "offset"> {
+  id: ObjectId;
+  /** World position, tile units. */
+  pos: [number, number];
+  hidden: boolean;
 }
 
 /** Light inside an area: the map's ambient, or its own (design/areas.md). */
@@ -167,8 +193,11 @@ export type Command =
   | { type: "EditTerrain"; layer: LayerId; old: Terrain; new: Terrain }
   | { type: "EditLayer"; layer: LayerId; old: LayerProps; new: LayerProps }
   | { type: "EditMap"; old: MapSettings; new: MapSettings }
-  /** Add (`old: null`), change, or remove (`new: null`) a light on a layer; Rust assigns an added light's id. */
-  | { type: "EditLight"; layer: LayerId; old: Light | null; new: Light | null }
+  /** Add (`old: null`, at `index`), change, or remove (`new: null`) an object; Rust assigns an added object's id
+   * and fills in `index` for the others. */
+  | { type: "EditObject"; layer: LayerId; index: number; old: MapObject | null; new: MapObject | null }
+  /** Remove at `from`, then insert at `to` in the list as it is after the removal; keeps the id. */
+  | { type: "MoveObject"; from_layer: LayerId; from: number; to_layer: LayerId; to: number }
   /** Add (`old: null`), change, or remove (`new: null`, also clears its cells) an area. */
   | { type: "EditArea"; old: Area | null; new: Area | null }
   | { type: "PaintAreas"; cells: AreaCell[] }
@@ -178,7 +207,7 @@ export type Command =
 /** Mirrors `LibraryEntry` in library.rs. */
 export interface LibraryEntry {
   name: string;
-  kind: "TerrainAtlas" | "Prop";
+  kind: "TerrainAtlas" | "WallAtlas" | "Prop";
   file: string;
   tag: string;
   /** Terrain atlases: library id of the `<atlas>_variants` sheet (3×3 alternate full tiles). */
@@ -187,6 +216,10 @@ export interface LibraryEntry {
   variant_weights?: number[];
   /** Terrain atlases: full tiles may be mirrored horizontally. */
   flip?: boolean;
+  /** Props: 0xRRGGBB shown while the image is missing. */
+  color?: number;
+  /** Props: light copied onto the object when placed. */
+  light?: ObjLight;
 }
 
 /** Segment between grid vertices that blocks light and/or movement. */

@@ -3,9 +3,9 @@
 //! Two sources: built-in images shipped with the app (`src-tauri/library/`,
 //! read-only) and images the user imports into the app data folder (id =
 //! content hash). Built-in terrains are listed in `terrain/terrains.json`,
-//! built-in wall types in `wall/walls.json`; built-in props are every PNG in `props/`.
+//! built-in wall types in `wall/walls.json`, built-in props in `props/props.json`.
 
-use crate::map::{LibraryId, Terrain, WallType};
+use crate::map::{LibraryId, LightAnim, ObjLight, Terrain, WallType};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ use std::{fs, path::Path, path::PathBuf};
 const INDEX_FILE: &str = "library.ron";
 const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
 const WALL_MANIFEST: &str = "wall/walls.json";
+const PROP_MANIFEST: &str = "props/props.json";
 /// A wall atlas is 4×4 sprites of 32, one per vertex mask (design/walls.md).
 const WALL_ATLAS_PX: (u32, u32) = (128, 128);
 /// A terrain atlas is a 4×4 sheet of 32×32 sprites.
@@ -45,6 +46,12 @@ pub struct LibraryEntry {
     /// Terrain atlases: full tiles may be mirrored horizontally.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flip: bool,
+    /// Props: 0xRRGGBB shown while the image is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    /// Props: light copied onto the object when it is placed (design/hierarchy.md, Library defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<ObjLight>,
 }
 
 /// One entry of `terrain/terrains.json`.
@@ -85,6 +92,47 @@ struct WallDef {
     color: Option<String>,
 }
 
+/// One entry of `props/props.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PropDef {
+    /// Stable slug; the library id is `builtin:props/<id>`.
+    id: String,
+    name: String,
+    /// PNG next to the manifest; its size is the prop's size (32 px = 1 tile).
+    file: String,
+    #[serde(default)]
+    tag: String,
+    /// `#rrggbb`, shown while the image is missing.
+    color: Option<String>,
+    light: Option<PropLightDef>,
+}
+
+/// A prop's default light.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PropLightDef {
+    /// Tiles from the prop's center, e.g. `[0, -0.3]` for a flame near the top.
+    #[serde(default)]
+    offset: (f32, f32),
+    bright: f32,
+    dim: f32,
+    /// `#rrggbb`; default warm white.
+    color: Option<String>,
+    #[serde(default = "no_anim")]
+    anim: LightAnim,
+    #[serde(default = "yes")]
+    shadows: bool,
+}
+
+fn no_anim() -> LightAnim {
+    LightAnim::None
+}
+
+fn yes() -> bool {
+    true
+}
+
 pub struct Library {
     dir: PathBuf,
     entries: BTreeMap<LibraryId, LibraryEntry>,
@@ -107,17 +155,7 @@ impl Library {
         let mut builtin = BTreeMap::new();
         let terrains = load_manifest(builtin_dir, &mut builtin)?;
         let walls = load_wall_manifest(builtin_dir, &mut builtin)?;
-        if let Ok(files) = fs::read_dir(builtin_dir.join("props")) {
-            for path in files.flatten().map(|f| f.path()) {
-                if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("png")) {
-                    continue;
-                }
-                let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-                let file = path.to_string_lossy().into_owned();
-                let entry = LibraryEntry { name: name.clone(), kind: AssetKind::Prop, file, ..LibraryEntry::default() };
-                builtin.insert(format!("builtin:props/{name}"), entry);
-            }
-        }
+        load_prop_manifest(builtin_dir, &mut builtin)?;
         Ok(Self { dir, entries, builtin, terrains, walls })
     }
 
@@ -202,6 +240,7 @@ fn load_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>
             variants,
             variant_weights: d.variant_weights,
             flip: d.flip,
+            ..LibraryEntry::default()
         };
         out.insert(id.clone(), entry);
         terrains.push(Terrain {
@@ -235,6 +274,35 @@ fn load_wall_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
         walls.push(WallType { id: index as u16, name: d.name, atlas: Some(id), color, tag: d.tag });
     }
     Ok(walls)
+}
+
+/// Reads the prop manifest into library entries. A missing manifest means no built-in props.
+fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<(), String> {
+    let path = builtin_dir.join(PROP_MANIFEST);
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(()) };
+    let defs: Vec<PropDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    for d in defs {
+        let bad = |why: &str| format!("{}: prop \"{}\" {why}", path.display(), d.id);
+        let id = builtin_id("props", &d.id, out).map_err(&bad)?;
+        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
+        let light = match d.light {
+            Some(l) => {
+                if !(0.0 <= l.bright && l.bright <= l.dim && l.dim <= crate::map::MAX_LIGHT_RADIUS) {
+                    return Err(bad("has a light with bad radii (0 ≤ bright ≤ dim ≤ 60)"));
+                }
+                let color = match l.color {
+                    Some(c) => parse_color(Some(&c)).map_err(&bad)?,
+                    None => 0xffb060,
+                };
+                Some(ObjLight { offset: l.offset, bright: l.bright, dim: l.dim, color, anim: l.anim, shadows: l.shadows, on: true })
+            }
+            None => None,
+        };
+        let file = path.parent().unwrap().join(&d.file).to_string_lossy().into_owned();
+        let entry = LibraryEntry { name: d.name, kind: AssetKind::Prop, file, tag: d.tag, color: Some(color), light, ..LibraryEntry::default() };
+        out.insert(id, entry);
+    }
+    Ok(())
 }
 
 /// `builtin:<kind>/<slug>`, checking the slug and that it is not taken.
@@ -295,6 +363,17 @@ mod tests {
         let lib = Library::open(std::env::temp_dir().join("gmkit-test-lib-shipped"), Path::new("library")).unwrap();
         assert!(!lib.default_terrains().is_empty());
         assert!(!lib.default_walls().is_empty());
+        assert!(lib.entries().values().any(|e| e.kind == AssetKind::Prop));
+    }
+
+    #[test]
+    fn bad_prop_light_is_rejected() {
+        let root = std::env::temp_dir().join("gmkit-test-bad-prop");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("props")).unwrap();
+        let props = r##"[{ "id": "lamp", "name": "Lamp", "file": "lamp.png", "light": { "bright": 6, "dim": 3 } }]"##;
+        fs::write(root.join("props/props.json"), props).unwrap();
+        assert!(Library::open(root.join("lib"), &root).is_err());
     }
 
     #[test]
@@ -319,6 +398,12 @@ mod tests {
         fs::create_dir_all(root.join("builtin/wall")).unwrap();
         let walls = r##"[{ "id": "stone", "name": "Stone", "file": "stone.png", "color": "#555555" }]"##;
         fs::write(root.join("builtin/wall/walls.json"), walls).unwrap();
+        fs::create_dir_all(root.join("builtin/props")).unwrap();
+        let props = r##"[
+            { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40" },
+            { "id": "torch", "name": "Torch", "file": "torch.png", "light": { "offset": [0, -0.25], "bright": 2, "dim": 5, "anim": "Flicker" } }
+        ]"##;
+        fs::write(root.join("builtin/props/props.json"), props).unwrap();
 
         let mut lib = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
         assert_eq!(lib.read("builtin:terrain/grass").unwrap(), png_header(128, 128));
@@ -338,7 +423,12 @@ mod tests {
 
         let reopened = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
         assert_eq!(reopened.entries()[&id].name, "grass");
-        assert_eq!(reopened.entries().len(), 5, "grass, grass variants, wall terrain, stone wall, import");
+        assert_eq!(reopened.entries().len(), 7, "grass, grass variants, wall terrain, stone wall, 2 props, import");
+        let entries = reopened.entries();
+        let (crate_, torch) = (&entries["builtin:props/crate"], &entries["builtin:props/torch"]);
+        assert_eq!((crate_.kind, crate_.color, crate_.light.is_none()), (AssetKind::Prop, Some(0x8a6a40), true));
+        let light = torch.light.as_ref().unwrap();
+        assert_eq!((light.offset, light.dim, light.color, light.anim, light.shadows), ((0.0, -0.25), 5.0, 0xffb060, LightAnim::Flicker, true));
         let stone = &reopened.default_walls()[0];
         assert_eq!((stone.atlas.as_deref(), stone.color), (Some("builtin:wall/stone"), 0x555555));
 

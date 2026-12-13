@@ -1,30 +1,110 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { PointerEvent } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
 import { LayerRow } from "./LayerRow";
+import type { ObjectDrop } from "./LayerRow";
+import { useLibrary } from "../tabs/ObjectInspector";
 import { api } from "../map/api";
 import { layerMeta } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { LayerId, LightId } from "../map/types";
+import type { Command, LayerId, ObjectId } from "../map/types";
 
 interface Props {
   mirror: MapMirror;
   layers: LayerMirror[];
   selected: LayerId;
   onSelect(id: LayerId): void;
-  selectedLight: LightId | null;
-  /** A light row under a layer was clicked. */
-  onSelectLight(id: LightId): void;
+  selectedObject: ObjectId | null;
+  /** An object row under a layer was clicked. */
+  onSelectObject(id: ObjectId): void;
   /** Runs a Rust call and reports its error. */
   run(p: Promise<unknown>): void;
 }
 
 /** Layer cards, top layer first. Drag a grip to reorder (design/layers-ui.md). */
-export function LayersPanel({ mirror, layers, selected, onSelect, selectedLight, onSelectLight, run }: Props) {
+/** Pointer travel (px) before a press on an object row becomes a drag. */
+const DRAG_PX = 4;
+
+export function LayersPanel({ mirror, layers, selected, onSelect, selectedObject, onSelectObject, run }: Props) {
   const [open, setOpen] = useState(true);
+  const library = useLibrary();
+  // Layers whose objects are listed; the selected layer and the selected object's layer open by themselves.
+  const [expanded, setExpanded] = useState<Set<LayerId>>(() => new Set());
+  const objectLayer = selectedObject === null ? undefined : mirror.objectLayer(selectedObject)?.id;
+  useEffect(() => {
+    const add = [selected, objectLayer].filter((id): id is LayerId => id !== undefined);
+    setExpanded((cur) => (add.every((id) => cur.has(id)) ? cur : new Set([...cur, ...add])));
+  }, [selected, objectLayer]);
+  const toggle = (id: LayerId) =>
+    setExpanded((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  // Dragging an object row (pointer events; design/hierarchy.md).
+  const press = useRef<{ id: ObjectId; x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ id: ObjectId; drop: ObjectDrop | null } | null>(null);
+  // The click that ends a drag must not also select.
+  const dragged = useRef(false);
+
+  const dropAt = (x: number, y: number, id: ObjectId): ObjectDrop | null => {
+    const el = document.elementFromPoint(x, y);
+    const row = el?.closest<HTMLElement>("[data-object]");
+    if (row) {
+      const object = Number(row.dataset.object);
+      if (object === id) return null;
+      const r = row.getBoundingClientRect();
+      return { layer: Number(row.dataset.layer), object, above: y < r.top + r.height / 2 };
+    }
+    const card = el?.closest<HTMLElement>("[data-layer-card]");
+    return card ? { layer: Number(card.dataset.layerCard), object: null } : null;
+  };
+
+  /** The move a drop means, or null if it changes nothing. Lists show the top object first. */
+  const moveFor = (id: ObjectId, drop: ObjectDrop): Command | null => {
+    const src = mirror.objectLayer(id);
+    const dst = mirror.layer(drop.layer);
+    if (!src || !dst) return null;
+    const from = src.objects.findIndex((o) => o.id === id);
+    const same = src.id === dst.id;
+    let to = dst.objects.length;
+    if (drop.object !== null) {
+      const t = dst.objects.findIndex((o) => o.id === drop.object);
+      // Above a row = drawn over it = after it in the list.
+      to = drop.above ? t + 1 : t;
+    }
+    if (same && from < to) to--;
+    return same && from === to ? null : { type: "MoveObject", from_layer: src.id, from, to_layer: dst.id, to };
+  };
+
+  const onObjectPress = (id: ObjectId, e: PointerEvent) => {
+    press.current = { id, x: e.clientX, y: e.clientY };
+    dragged.current = false;
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    const p = press.current;
+    if (!p) return;
+    if (!drag && Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_PX) return;
+    // Capture only once it is a drag, so plain clicks still reach the row.
+    if (!dragged.current) e.currentTarget.setPointerCapture(e.pointerId);
+    dragged.current = true;
+    setDrag({ id: p.id, drop: dropAt(e.clientX, e.clientY, p.id) });
+  };
+
+  const onPointerUp = () => {
+    const p = press.current;
+    press.current = null;
+    if (!drag || !p) return;
+    setDrag(null);
+    const cmd = drag.drop && moveFor(p.id, drag.drop);
+    if (cmd) run(api.apply(cmd));
+  };
   // Order shown between a drop and Rust's `ReorderLayer` echo, so the card doesn't snap back.
   const [pending, setPending] = useState<LayerId[] | null>(null);
   useEffect(() => setPending(null), [layers]);
@@ -54,7 +134,7 @@ export function LayersPanel({ mirror, layers, selected, onSelect, selectedLight,
   };
 
   return (
-    <section>
+    <section onPointerMove={onPointerMove} onPointerUp={onPointerUp} className={drag ? "dragging-object" : undefined}>
       <h2>
         <button className="collapse" onClick={() => setOpen(!open)}>
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -79,8 +159,14 @@ export function LayersPanel({ mirror, layers, selected, onSelect, selectedLight,
                     selected={l.id === selected}
                     onSelect={() => onSelect(l.id)}
                     onStep={(d) => shown[i + d] && onSelect(shown[i + d].id)}
-                    selectedLight={selectedLight}
-                    onSelectLight={onSelectLight}
+                    selectedObject={selectedObject}
+                    onSelectObject={(id) => dragged.current || onSelectObject(id)}
+                    open={expanded.has(l.id)}
+                    onToggleOpen={() => toggle(l.id)}
+                    onObjectPress={onObjectPress}
+                    drop={drag?.drop ?? null}
+                    dragging={drag?.id ?? null}
+                    library={library}
                     run={run}
                   />
                 ))}
@@ -104,7 +190,7 @@ export function LayersPanel({ mirror, layers, selected, onSelect, selectedLight,
                       locked: false,
                       terrains: [],
                       tiles: [],
-                      lights: [],
+                      objects: [],
                     },
                   }),
                 )

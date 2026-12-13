@@ -1,0 +1,6 @@
+[
+  { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40" },
+  { "id": "barrel", "name": "Barrel", "file": "barrel.png", "tag": "storage", "color": "#78522e" },
+  { "id": "table", "name": "Table", "file": "table.png", "tag": "furniture", "color": "#966c3e" },
+  { "id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "color": "#3a3a40", "light": { "bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker" } }
+]

@@ -1,6 +1,6 @@
 # Hierarchy: layers, lights and props
 
-Status: decided (Mateus, 2026-12-13), not built. Replaces `Layer.lights` and the planned `Layer.props` with one list of map objects per layer.
+Built 2026-12-13. Replaces `Layer.lights` and the planned `Layer.props` with one list of map objects per layer.
 
 ## Model
 
@@ -14,8 +14,8 @@ struct MapObject {
   pos: (f32, f32),                   // tile units, free; snap is an editor option
   rotation: f32, scale: f32,
   hidden: bool,                      // GM only, never sent to players (was Light.hidden)
-  sprite: Option<Sprite>,            // { asset: LibraryId }
-  light: Option<ObjLight>,           // today's Light minus id/pos/hidden, plus offset
+  sprite: Option<LibraryId>,         // a prop from the library, drawn centered on pos
+  light: Option<ObjLight>,           // the old Light minus id/pos/hidden, plus offset
   // later: occluder: Option<Shape>  (props that cast shadows)
 }
 struct ObjLight { offset: (f32, f32), bright, dim, color, anim, shadows, on }
@@ -46,7 +46,7 @@ flowchart TD
 
 ## Library defaults
 
-A library prop may have a sidecar `props/<name>.json` with a default light (`offset`, radii, color, anim). Dropping the prop copies it onto the object.
+Props come from the library's prop manifest ([library.md](library.md#prop-manifest)). An entry may give a default light (`offset`, radii, color, anim, shadows); dropping the prop copies it onto the object.
 
 | Decision | Why |
 |---|---|
@@ -57,10 +57,9 @@ A library prop may have a sidecar `props/<name>.json` with a default light (`off
 | Command | Replaces | Note |
 |---|---|---|
 | `EditObject { layer, old: Option<MapObject>, new: Option<MapObject> }` | `EditLight`, planned `AddProp`/`RemoveProp`/`MoveProp` | Add, change, delete; same shape as today's `EditLight`. Rust assigns the id on add. |
-| `ReorderObject { layer, from, to }` | planned `z` edits | Drag in the hierarchy. |
-| Move to another layer = `Batch [EditObject delete on A, EditObject add on B]` | — | Keeps the id; one undo step. |
+| `MoveObject { from_layer, from, to_layer, to }` | planned `z` edits | Drag in the hierarchy, within a layer or to another; keeps the id. `to` counts in the list after the removal. |
 
-Erasing cells removes objects whose `pos` is on them, as lights do today. Locked layers reject all three.
+`EditObject` carries the list index, so undoing a delete puts the object back at its place in the draw order. Erasing cells removes objects whose `pos` is on them. Locked layers reject both commands.
 
 ## Hierarchy panel
 
@@ -79,21 +78,23 @@ The layers list grows into a tree: each layer card expands to its objects, top r
 | One mixed list per layer, in draw order | It is the real stacking order, so dragging a row is how you put a rug under a table. |
 | Row icon = sprite thumbnail, or a light-colored dot for a bare light; light parts add `● bright/dim` on the right | Type and light are readable at a glance without a filter. |
 | Each layer collapses (chevron); the selected layer and the layer of the selected object open automatically | Maps with hundreds of props stay navigable. |
-| Drag a row within a layer to reorder, onto another layer to move it | Matches layer reordering (dnd-kit, grip handle only). |
+| Drag a row within a layer to reorder, onto another layer's card to put it on top there | Pointer events like the Areas list; dnd-kit already drives the layer cards around these rows. |
 | Click a row = select the object and its layer; same as clicking it on the map | One selection, wherever it starts. |
 
 ## Selection and tabs
 
-`selectedLight` in the editor FSM ([editor-state.md](editor-state.md)) becomes `selectedObject`.
+The editor FSM ([editor-state.md](editor-state.md)) holds one selected object.
 
 | Decision | Why |
 |---|---|
-| Selecting an object opens Props if it has a sprite, else Lights | The tab follows the thing, as with every other target. |
-| Both tabs show the same object inspector: Transform, Sprite, Light (add / remove light) | A torch is tuned in one place; "Add light" on any prop is how a prop starts emitting light. |
-| Lights tab still drags out a bare light; Props tab drags out library props (with their default light) | Placing stays deliberate, as today. |
+| Props (P) and Lights (L) are both draw targets; in either, clicks select, drag and delete any object | One set of map gestures for everything placed. |
+| Selecting from another tab opens Props for a prop, Lights for a bare light; inside Props or Lights the tab stays | The tab follows the thing without flipping between two tabs that show the same inspector. |
+| Both tabs show the same object inspector: name, a plain readout of position, turn and scale, Hidden, Light (add or remove on a prop; offset, radii, color, anim, shadows, on) | A torch is tuned in one place; "Add light" on any prop is how a prop starts emitting light. Placement is done on the map, so the panel only reports it. |
+| The selected prop shows handles: a knob above its top edge turns it, its corners scale it | Turning and sizing happen where the prop is, like moving it. |
+| Turning snaps to 15° (90° in snap mode), scaling to 0.25 steps; Shift drags freely | Furniture usually sits square; free values are still one key away. |
+| Lights tab drags out a bare light; Props tab drags out library props (with their default light) and imports PNGs | Placing stays deliberate. |
+| On the map: the selected prop's handles first, then light icons, the selected light's rings, then sprites (topmost layer and object first) | Handles stay usable over anything; a light sitting on a prop stays reachable. |
+| S snaps an object's image to the grid: odd sizes to cell centers, even sizes to grid lines | A 2-tile table lands on two cells, a crate on one. |
 
-## Follow-up edits once approved
+Prop sprites draw above their layer's tiles and walls, so the light pass lights them. Shadows from props (an occluder part) come later.
 
-- map-data.md, commands.md: `Layer.props`/`lights` → `objects`, command list.
-- lighting.md: model and editor sections point here; light rows become object rows.
-- layers.md: "each layer holds tiles and props" → objects.

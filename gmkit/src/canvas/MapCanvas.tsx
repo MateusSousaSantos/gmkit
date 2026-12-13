@@ -2,8 +2,9 @@ import { useEffect, useRef } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
 import { api } from "../map/api";
+import { lightOf } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, Light, LightId, TerrainId } from "../map/types";
+import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, TerrainId } from "../map/types";
 import { cellPieces, connectedWalls, edgeKey, nearestEdge, rectOutline, samplePath, vertexPath, wallAt } from "./walls";
 
 export interface Brush {
@@ -13,13 +14,14 @@ export interface Brush {
   /** Freehand strokes, a dragged rectangle, a flood fill bounded by the view, the terrain picker,
    * or no tool (the left button pans). */
   shape: "free" | "rect" | "fill" | "pick" | "none";
-  /** Paint cells, draw edge walls along grid lines (design/walls.md), or place and edit lights (design/lighting.md). */
-  target: "tiles" | "walls" | "lights" | "areas";
+  /** Paint cells, draw edge walls along grid lines (design/walls.md), or select and edit props and lights
+   * (design/hierarchy.md); both of those act on any object. */
+  target: "tiles" | "walls" | "props" | "lights" | "areas";
   /** Wall placed by the left button in walls mode (a click places a single on a corner, a drag places walls);
    * `null` erases. Erasing works on cells in both modes and removes their tiles and walls together,
    * except an erase (freehand, rectangle or bucket) that starts on a wall or single, which removes only wall pieces. */
   wall: EdgeWall | null;
-  /** Lights snap to cell centers and radii to whole tiles; otherwise they move freely. */
+  /** Objects snap to the grid and radii to whole tiles; otherwise they move freely. */
   snap: boolean;
   /** Areas mode (design/areas.md): the selected area, which Paint and Rectangle add cells to. */
   area: AreaId | null;
@@ -27,8 +29,6 @@ export interface Brush {
   erase: boolean;
 }
 
-/** A light's settings before it is placed: everything but its id and position. */
-export type LightDraft = Omit<Light, "id" | "pos">;
 
 interface Props {
   mirror: MapMirror;
@@ -36,11 +36,11 @@ interface Props {
   showEdges: boolean;
   /** Lighting preview (design/lighting.md). */
   lighting: boolean;
-  selectedLight: LightId | null;
-  /** A light was clicked, placed, or the selection cleared. */
-  onSelectLight(id: LightId | null): void;
-  /** A light being dragged in from the panel; dropping it on the map places it on the active layer. */
-  placing: LightDraft | null;
+  selectedObject: ObjectId | null;
+  /** An object was clicked, placed, or the selection cleared. */
+  onSelectObject(id: ObjectId | null): void;
+  /** An object being dragged in from a tab; dropping it on the map places it on top of the active layer. */
+  placing: ObjectDraft | null;
   /** The drag from the panel ended (dropped or cancelled). */
   onPlaceEnd(error?: unknown): void;
   /** The picker (or Alt + click) hit a painted cell on `layer`. */
@@ -74,7 +74,7 @@ const PICK_CURSOR = (() => {
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
 export function MapCanvas(props: Props) {
-  const { mirror, brush, showEdges, lighting, selectedLight, onSelectLight, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs } = props;
+  const { mirror, brush, showEdges, lighting, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs } = props;
   const areaCallbacks = useRef(props);
   areaCallbacks.current = props;
   const host = useRef<HTMLDivElement>(null);
@@ -93,10 +93,10 @@ export function MapCanvas(props: Props) {
   showEdgesRef.current = showEdges;
   const lightingRef = useRef(lighting);
   lightingRef.current = lighting;
-  const selectedRef = useRef(selectedLight);
-  selectedRef.current = selectedLight;
-  const onSelectLightRef = useRef(onSelectLight);
-  onSelectLightRef.current = onSelectLight;
+  const selectedRef = useRef(selectedObject);
+  selectedRef.current = selectedObject;
+  const onSelectObjectRef = useRef(onSelectObject);
+  onSelectObjectRef.current = onSelectObject;
 
   useEffect(() => {
     const el = host.current!;
@@ -119,7 +119,7 @@ export function MapCanvas(props: Props) {
         const v = (view.current = new MapView(app, mirror));
         v.setShowEdges(showEdgesRef.current);
         v.setLighting(lightingRef.current);
-        v.setLightGizmos(selectedRef.current);
+        v.setSelectedObject(selectedRef.current);
         const input = attachInput(
           app.canvas,
           v,
@@ -128,7 +128,7 @@ export function MapCanvas(props: Props) {
           (l, t) => onPickRef.current(l, t),
           (l, w) => onPickWallRef.current(l, w),
           () => selectedRef.current,
-          (id) => onSelectLightRef.current(id),
+          (id) => onSelectObjectRef.current(id),
           (id) => areaCallbacks.current.onSelectArea(id),
           (msg) => areaCallbacks.current.onStatus(msg),
         );
@@ -158,16 +158,16 @@ export function MapCanvas(props: Props) {
 
   useEffect(() => view.current?.setShowEdges(showEdges), [showEdges]);
   useEffect(() => view.current?.setLighting(lighting), [lighting]);
-  useEffect(() => view.current?.setLightGizmos(selectedLight), [selectedLight]);
+  useEffect(() => view.current?.setSelectedObject(selectedObject), [selectedObject]);
   useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer, brush.target, brush.area, brush.erase]);
   useEffect(() => view.current?.setAreaOverlay(showAreas, brush.area), [showAreas, brush.area]);
   useEffect(() => view.current?.setRoofs(roofs), [roofs]);
 
-  // Dragging a light from the panel: follow the pointer anywhere in the window, drop on release.
+  // Dragging a prop or light from a tab: follow the pointer anywhere in the window, drop on release.
   useEffect(() => {
     if (!placing) return;
     // Pointer events can still arrive between the drop and React removing these listeners;
-    // without this guard they would bring the ghost light back.
+    // without this guard they would bring the ghost back.
     let done = false;
     const move = (e: PointerEvent) => {
       if (!done) inputRef.current?.placeHover(e.clientX, e.clientY, placing);
@@ -188,12 +188,12 @@ export function MapCanvas(props: Props) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("keydown", key);
-    document.body.classList.add("placing-light");
+    document.body.classList.add("placing-object");
     return () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", key);
-      document.body.classList.remove("placing-light");
+      document.body.classList.remove("placing-object");
       inputRef.current?.placeHover(0, 0, null);
     };
   }, [placing]);
@@ -208,8 +208,8 @@ function attachInput(
   getBrush: () => Brush,
   onPick: (layer: LayerId, terrain: TerrainId) => void,
   onPickWall: (layer: LayerId, wall: EdgeWall) => void,
-  getSelected: () => LightId | null,
-  onSelectLight: (id: LightId | null) => void,
+  getSelected: () => ObjectId | null,
+  onSelectObject: (id: ObjectId | null) => void,
   onSelectArea: (id: AreaId | null) => void,
   onStatus: (message: string) => void,
 ) {
@@ -222,8 +222,8 @@ function attachInput(
     cells: Map<string, Cell>;
     /** Walls removed by erasing, keyed by `edgeKey`. */
     edges: Map<string, EdgeChange>;
-    /** Lights removed by erasing the cells under them. */
-    lights: Map<LightId, Light>;
+    /** Objects removed by erasing the cells under them, with their index for rollback. */
+    objects: Map<ObjectId, { object: MapObject; index: number }>;
     start: [number, number];
     last: [number, number];
   } | null = null;
@@ -250,89 +250,127 @@ function attachInput(
     start: [number, number];
     last: [number, number];
   } | null = null;
-  /** Moving a light, or dragging one of its radius rings. */
-  let lightDrag: { layer: LayerId; orig: Light; part: "move" | "bright" | "dim"; moved: boolean } | null = null;
-  /** Set after placing a light: the next light Rust adds gets selected. */
+  /** Moving an object (`grab`: pointer minus its position), turning or scaling a prop by its handles,
+   * or dragging one of its light's radius rings. */
+  let objectDrag: { layer: LayerId; orig: MapObject; part: "move" | "rotate" | "scale" | "bright" | "dim"; grab: [number, number]; moved: boolean } | null = null;
+  /** Set after placing an object: the next object Rust adds gets selected. */
   let selectNextAdded = false;
-  const lightIds = () => new Set(mirror.allLights().map(({ light }) => light.id));
-  let known = lightIds();
-  const offLights = mirror.subscribe({
-    light: (id) => {
-      if (id !== null && selectNextAdded && !known.has(id) && mirror.light(id)) {
+  const objectIds = () => new Set(mirror.allObjects().map(({ object }) => object.id));
+  let known = objectIds();
+  const offObjects = mirror.subscribe({
+    object: (id) => {
+      if (id !== null && selectNextAdded && !known.has(id) && mirror.object(id)) {
         selectNextAdded = false;
-        onSelectLight(id);
+        onSelectObject(id);
       }
-      known = lightIds();
+      known = objectIds();
     },
   });
 
-  /** World position (tile units) for a light at a canvas point: free, or a cell center in snap mode. */
-  const lightPosAt = (x: number, y: number): [number, number] => {
-    const [wx, wy] = view.screenToWorld(x, y);
-    return getBrush().snap ? [Math.floor(wx) + 0.5, Math.floor(wy) + 0.5] : [wx, wy];
+  /** Snap mode: an object's center so its image lines up with the grid (cell centers for odd sizes). */
+  const snapped = (o: Pick<MapObject, "sprite" | "scale">, [x, y]: [number, number]): [number, number] => {
+    if (!getBrush().snap) return [x, y];
+    const size = view.objectSize({ ...(o as MapObject), rotation: 0 }) ?? [1, 1];
+    const axis = (v: number, w: number) => (Math.max(1, Math.round(w * o.scale)) % 2 ? Math.floor(v) + 0.5 : Math.round(v));
+    return [axis(x, size[0]), axis(y, size[1])];
   };
 
-  const applyLight = (layer: LayerId, old: Light | null, next: Light | null) =>
-    api.apply({ type: "EditLight", layer, old, new: next }).catch((err) => {
-      console.error("light edit rejected:", err);
-      if (old) mirror.setLight(layer, old.id, old);
-      else if (next) mirror.setLight(layer, next.id, null);
+  const applyObject = (layer: LayerId, old: MapObject | null, next: MapObject | null) =>
+    api.apply({ type: "EditObject", layer, index: 0, old, new: next }).catch((err) => {
+      onStatus(String(err));
+      if (old) mirror.setObject(layer, old.id, old);
+      else if (next) mirror.setObject(layer, next.id, null);
     });
 
-  /** The light's layer, if it can be edited (exists and isn't locked). */
-  const editableLayer = (light: Light) => {
-    const layer = mirror.lightLayer(light.id);
+  /** The object's layer, if it can be edited (exists and isn't locked). */
+  const editableLayer = (o: MapObject) => {
+    const layer = mirror.objectLayer(o.id);
     return layer && !layer.locked ? layer.id : null;
   };
 
-  const lightDown = (e: PointerEvent) => {
+  const objectDown = (e: PointerEvent) => {
     const selected = getSelected();
-    const sel = selected === null ? undefined : mirror.light(selected);
-    const ring = sel && e.button === 0 ? view.ringAt(e.offsetX, e.offsetY, sel) : null;
-    const hit = view.lightAt(e.offsetX, e.offsetY);
-    if (e.button === 2 || (hit && getBrush().terrain === null)) {
-      // Right button (or the eraser: no terrain to paint) removes the light under the pointer.
+    const sel = selected === null ? undefined : mirror.object(selected);
+    const selLight = sel && lightOf(sel);
+    const ring = selLight && e.button === 0 ? view.ringAt(e.offsetX, e.offsetY, selLight) : null;
+    // The selected prop's rotate and scale handles come first.
+    const handle = sel && e.button === 0 ? view.handleAt(e.offsetX, e.offsetY, sel) : null;
+    if (sel && handle) {
+      const layer = editableLayer(sel);
+      if (layer == null) return;
+      const [wx, wy] = view.screenToWorld(e.offsetX, e.offsetY);
+      objectDrag = { layer, orig: structuredClone(sel), part: handle.part, grab: [wx - sel.pos[0], wy - sel.pos[1]], moved: false };
+      return;
+    }
+    const found = view.objectAt(e.offsetX, e.offsetY);
+    const hit = found?.object;
+    if (e.button === 2 || (hit && getBrush().erase)) {
+      // Right button, or the eraser, removes the object under the pointer.
       const layer = hit && editableLayer(hit);
       if (!hit || layer == null) return;
-      mirror.setLight(layer, hit.id, null);
-      void applyLight(layer, hit, null);
-      if (hit.id === selected) onSelectLight(null);
+      mirror.setObject(layer, hit.id, null);
+      void applyObject(layer, hit, null);
+      if (hit.id === selected) onSelectObject(null);
       return;
     }
-    const target = hit ?? (ring ? sel : undefined);
-    if (!target) return onSelectLight(null);
-    onSelectLight(target.id);
+    // Light icons win over the selected light's rings, which win over sprites under them.
+    const useRing = ring && !found?.icon;
+    const target = useRing ? sel : hit;
+    if (!target) return onSelectObject(null);
+    onSelectObject(target.id);
     const layer = editableLayer(target);
-    if (layer != null) lightDrag = { layer, orig: { ...target }, part: hit ? "move" : ring!, moved: false };
+    const [wx, wy] = view.screenToWorld(e.offsetX, e.offsetY);
+    const grab: [number, number] = [wx - target.pos[0], wy - target.pos[1]];
+    if (layer != null) objectDrag = { layer, orig: structuredClone(target), part: useRing ? ring : "move", grab, moved: false };
   };
 
-  const lightMove = (e: PointerEvent) => {
-    if (!lightDrag) {
+  const objectMove = (e: PointerEvent) => {
+    if (!objectDrag) {
       const selected = getSelected();
-      const sel = selected === null ? undefined : mirror.light(selected);
-      const ring = sel && view.ringAt(e.offsetX, e.offsetY, sel);
-      canvas.style.cursor = view.lightAt(e.offsetX, e.offsetY) ? "move" : ring ? "ew-resize" : "";
+      const sel = selected === null ? undefined : mirror.object(selected);
+      const selLight = sel && lightOf(sel);
+      const ring = selLight && view.ringAt(e.offsetX, e.offsetY, selLight);
+      const handle = sel && view.handleAt(e.offsetX, e.offsetY, sel);
+      canvas.style.cursor = handle ? handle.cursor : ring ? "ew-resize" : view.objectAt(e.offsetX, e.offsetY) ? "move" : "";
       return;
     }
-    const { layer, orig, part } = lightDrag;
-    const cur = mirror.light(orig.id);
+    const { layer, orig, part, grab } = objectDrag;
+    const cur = mirror.object(orig.id);
     if (!cur) return;
-    lightDrag.moved = true;
-    if (part === "move") return mirror.setLight(layer, orig.id, { ...cur, pos: lightPosAt(e.offsetX, e.offsetY) });
+    objectDrag.moved = true;
     const [x, y] = view.screenToWorld(e.offsetX, e.offsetY);
-    let r = Math.hypot(x - orig.pos[0], y - orig.pos[1]);
+    if (part === "move") return mirror.setObject(layer, orig.id, { ...cur, pos: snapped(cur, [x - grab[0], y - grab[1]]) });
+    if (part === "rotate") {
+      // Turn by the pointer's angle change around the center: 15° steps, 90° in snap mode, free with Shift.
+      const da = Math.atan2(y - orig.pos[1], x - orig.pos[0]) - Math.atan2(grab[1], grab[0]);
+      const step = e.shiftKey ? 1 : getBrush().snap ? 90 : 15;
+      const rotation = (((Math.round((orig.rotation + (da * 180) / Math.PI) / step) * step) % 360) + 360) % 360;
+      canvas.style.cursor = "grabbing";
+      return mirror.setObject(layer, orig.id, { ...cur, rotation });
+    }
+    if (part === "scale") {
+      // Scale by the pointer's distance from the center against the grab: steps of 0.25, free with Shift.
+      const ratio = Math.hypot(x - orig.pos[0], y - orig.pos[1]) / Math.max(1e-3, Math.hypot(grab[0], grab[1]));
+      const raw = orig.scale * ratio;
+      const scale = Math.min(8, Math.max(0.25, e.shiftKey ? Math.round(raw * 100) / 100 : Math.round(raw * 4) / 4));
+      return mirror.setObject(layer, orig.id, { ...cur, scale });
+    }
+    const light = lightOf(cur);
+    if (!light || !cur.light) return;
+    let r = Math.hypot(x - light.pos[0], y - light.pos[1]);
     r = getBrush().snap ? Math.max(part === "dim" ? 1 : 0, Math.round(r)) : Math.round(r * 10) / 10;
     // Bright pushes dim out and dim pulls bright in, so 0 ≤ bright ≤ dim holds.
-    const next = part === "dim" ? { ...cur, dim: r, bright: Math.min(cur.bright, r) } : { ...cur, bright: r, dim: Math.max(cur.dim, r) };
-    mirror.setLight(layer, orig.id, next);
+    const l = cur.light;
+    const next = part === "dim" ? { ...l, dim: r, bright: Math.min(l.bright, r) } : { ...l, bright: r, dim: Math.max(l.dim, r) };
+    mirror.setObject(layer, orig.id, { ...cur, light: next });
   };
 
-  const lightUp = () => {
-    const drag = lightDrag;
-    lightDrag = null;
+  const objectUp = () => {
+    const drag = objectDrag;
+    objectDrag = null;
     if (!drag?.moved) return;
-    const cur = mirror.light(drag.orig.id);
-    if (cur) void applyLight(drag.layer, drag.orig, cur);
+    const cur = mirror.object(drag.orig.id);
+    if (cur) void applyObject(drag.layer, drag.orig, cur);
   };
 
   /** Canvas point for a window point, or null when it is outside the canvas. */
@@ -342,19 +380,22 @@ function attachInput(
     return x >= 0 && y >= 0 && x < r.width && y < r.height ? [x, y] : null;
   };
 
-  /** A light dragged in from the panel: preview it under the pointer (null hides it). */
-  const placeHover = (clientX: number, clientY: number, draft: LightDraft | null) => {
+  /** An object dragged in from a tab: preview it under the pointer (null hides it). */
+  const placeHover = (clientX: number, clientY: number, draft: ObjectDraft | null) => {
     const p = draft && canvasPoint(clientX, clientY);
-    view.setGhost(p ? { ...draft!, id: -1, pos: lightPosAt(...p) } : null);
+    view.setGhost(p ? { ...draft!, id: -1, pos: snapped(draft!, view.screenToWorld(...p)) } : null);
   };
 
-  /** Drops a light dragged in from the panel onto the active layer, if released over the map. */
-  const placeDrop = (clientX: number, clientY: number, draft: LightDraft) => {
+  /** Drops an object dragged in from a tab on top of the active layer, if released over the map. */
+  const placeDrop = (clientX: number, clientY: number, draft: ObjectDraft) => {
     view.setGhost(null);
     const p = canvasPoint(clientX, clientY);
     if (!p) return;
+    const layer = mirror.layer(getBrush().layer);
+    if (!layer) return;
     selectNextAdded = true;
-    return api.apply({ type: "EditLight", layer: getBrush().layer, old: null, new: { ...draft, id: 0, pos: lightPosAt(...p) } });
+    const pos = snapped(draft, view.screenToWorld(...p));
+    return api.apply({ type: "EditObject", layer: layer.id, index: layer.objects.length, old: null, new: { ...draft, id: 0, pos } });
   };
 
   const vertexAt = (e: PointerEvent): [number, number] => {
@@ -474,35 +515,36 @@ function attachInput(
     if (cell) cell.new = s.terrain;
     else s.cells.set(key, { pos: [x, y], old: mirror.get(s.layer, x, y), new: s.terrain });
     mirror.set(s.layer, x, y, s.terrain);
-    // Erasing a cell also removes the walls and singles touching it, and the lights on it.
+    // Erasing a cell also removes the walls and singles touching it, and the props and lights on it.
     if (s.terrain === null) {
       for (const piece of cellPieces(x, y)) if (mirror.getWall(s.layer, piece)) paintEdge(piece, null, s);
-      const lights = mirror.layer(s.layer)?.lights ?? [];
-      for (const l of lights.filter((l) => Math.floor(l.pos[0]) === x && Math.floor(l.pos[1]) === y)) {
-        s.lights.set(l.id, l);
-        mirror.setLight(s.layer, l.id, null);
-        if (l.id === getSelected()) onSelectLight(null);
+      const objects = mirror.layer(s.layer)?.objects ?? [];
+      for (const o of objects.filter((o) => Math.floor(o.pos[0]) === x && Math.floor(o.pos[1]) === y)) {
+        s.objects.set(o.id, { object: o, index: objects.indexOf(o) });
+        mirror.setObject(s.layer, o.id, null);
+        if (o.id === getSelected()) onSelectObject(null);
       }
     }
   };
 
   const commit = () => {
     if (!stroke) return;
-    const { layer, cells, edges, lights } = stroke;
+    const { layer, cells, edges, objects } = stroke;
     stroke = null;
     const list = [...cells.values()];
     const walls = [...edges.values()];
     const parts: Command[] = [];
     if (list.length) parts.push({ type: "PaintCells", layer, cells: list });
     if (walls.length) parts.push({ type: "PaintEdges", layer, edges: walls });
-    for (const l of lights.values()) parts.push({ type: "EditLight", layer, old: l, new: null });
+    for (const { object } of objects.values()) parts.push({ type: "EditObject", layer, index: 0, old: object, new: null });
     if (!parts.length) return;
     // Tiles and walls erased together are one undo step.
     api.apply(parts.length === 1 ? parts[0] : { type: "Batch", commands: parts }).catch((err) => {
       console.error("paint rejected:", err);
       for (const c of list) mirror.set(layer, c.pos[0], c.pos[1], c.old);
       for (const c of walls) mirror.setWall(layer, c.edge, c.old);
-      for (const l of lights.values()) mirror.setLight(layer, l.id, l);
+      // Back in their old places: later removals had lower indices shifted, so restore in reverse.
+      for (const { object, index } of [...objects.values()].reverse()) mirror.setObject(layer, object.id, object, index);
     });
   };
 
@@ -527,8 +569,8 @@ function attachInput(
       if (e.button === 0) panning = true;
       return updateCursor();
     }
-    // Lights belong to the map, not to a layer, so a locked layer doesn't stop them.
-    if (brush.target === "lights") return lightDown(e);
+    // Any object can be selected; editing checks the object's own layer.
+    if (brush.target === "props" || brush.target === "lights") return objectDown(e);
     // Areas belong to the map too.
     if (brush.target === "areas") return areaDown(e, tile);
     const layer = mirror.layer(brush.layer);
@@ -559,7 +601,7 @@ function attachInput(
         return;
       }
     }
-    stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), edges: new Map(), lights: new Map(), start: tile, last: tile };
+    stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), edges: new Map(), objects: new Map(), start: tile, last: tile };
     if (brush.shape === "free") paint(...tile);
     if (brush.shape === "fill") {
       for (const [x, y] of flood(mirror, layer, tile, view.visibleCells())) paint(x, y);
@@ -576,9 +618,9 @@ function attachInput(
       if (panning) view.panBy(e.movementX, e.movementY);
       return;
     }
-    if (b.target === "lights" && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
+    if ((b.target === "props" || b.target === "lights") && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
       view.setHover(null);
-      return lightMove(e);
+      return objectMove(e);
     }
     if (getBrush().target === "walls" && getBrush().wall && getBrush().shape !== "pick" && !e.altKey && !stroke && !wallErase) {
       updateCursor();
@@ -646,7 +688,7 @@ function attachInput(
       view.setHoverEdges([]);
       return commitWalls();
     }
-    if (lightDrag) return lightUp();
+    if (objectDrag) return objectUp();
     if (areaStroke) {
       const { start: a, last: b, rect } = areaStroke;
       if (rect) {
@@ -709,7 +751,7 @@ function attachInput(
     placeHover,
     placeDrop,
     detach: () => {
-      offLights();
+      offObjects();
       for (const [t, name, fn] of listeners) t.removeEventListener(name, fn);
     },
   };

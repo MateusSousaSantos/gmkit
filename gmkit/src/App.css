@@ -522,7 +522,7 @@ button.on {
 }
 
 .light-card .dot,
-.light-row .dot {
+.object-row .dot {
   width: 10px;
   height: 10px;
   flex: none;
@@ -531,8 +531,8 @@ button.on {
   box-shadow: 0 0 6px var(--light-color);
 }
 
-body.placing-light,
-body.placing-light * {
+body.placing-object,
+body.placing-object * {
   cursor: grabbing !important;
 }
 
@@ -597,14 +597,14 @@ body.placing-light * {
   color: #1b1d22;
 }
 
-/* Lights listed under their layer in the layers panel. */
-.layer-lights {
+/* Props and lights listed under their layer in the layers panel (design/hierarchy.md). */
+.layer-objects {
   list-style: none;
   margin: 4px 0 0;
   padding: 0 0 0 22px;
 }
 
-.light-row {
+.object-row {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -612,38 +612,192 @@ body.placing-light * {
   border-radius: 4px;
   font-size: 12px;
   cursor: pointer;
+  user-select: none;
 }
 
-.light-row:hover {
+.object-row:hover {
   background: #2c2f36;
 }
 
-.light-row.on {
+.object-row.on {
   background: #3a4a66;
 }
 
-.light-row.off .dot {
+.object-row.dragging {
+  opacity: 0.5;
+}
+
+.object-row.drop-above {
+  box-shadow: inset 0 2px 0 #8ab4ff;
+}
+
+.object-row.drop-below {
+  box-shadow: inset 0 -2px 0 #8ab4ff;
+}
+
+.layer.drop-into {
+  outline: 1px solid #8ab4ff;
+}
+
+.dragging-object,
+.dragging-object * {
+  cursor: grabbing !important;
+}
+
+.object-row.off .dot {
   background: #777;
   box-shadow: none;
 }
 
-.light-row .radius {
+.object-row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.object-row .thumb,
+.prop-card .thumb {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: center / contain no-repeat;
+  image-rendering: pixelated;
+}
+
+.object-row .radius {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
   color: #8b8f98;
 }
 
-.light-row .delete {
+.object-row .radius .dot {
+  width: 6px;
+  height: 6px;
+}
+
+.object-row .delete {
   padding: 1px 3px;
   opacity: 0;
 }
 
-.light-row:hover .delete,
-.light-row.on .delete {
+.object-row:hover .delete,
+.object-row.on .delete {
   opacity: 1;
 }
 
-.light-row .delete:hover:not(:disabled) {
+.object-row .delete:hover:not(:disabled) {
   color: #ff8a80;
+}
+
+.layer-head .chevron {
+  padding: 1px;
+}
+
+.layer-head .count {
+  color: #8b8f98;
+}
+
+/* Props tab */
+.prop-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
+.prop-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px dashed #5a5f6b;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: grab;
+  user-select: none;
+}
+
+.prop-card:hover {
+  border-color: #8ab4ff;
+}
+
+.prop-card .thumb {
+  width: 24px;
+  height: 24px;
+}
+
+.prop-card .dot {
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+}
+
+/* Object inspector, in the Props and Lights tabs */
+.inspector {
+  margin-top: 8px;
+}
+
+.inspector .selected-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspector .selected-head .rename {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.inspector .selected-head .rename:hover:not(:disabled) {
+  border-color: #33363d;
+}
+
+.inspector .selected-head .rename:focus {
+  background: #1b1d22;
+  border-color: #8ab4ff;
+  outline: none;
+}
+
+.inspector .row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspector .field input[type="number"] {
+  width: 6ch;
+}
+
+.inspector h3 {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  color: #8b8f98;
+  text-transform: uppercase;
+}
+
+.inspector .field input[type="color"] {
+  width: 32px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.inspector .checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
 }
 
 .canvas-hint {
@@ -899,4 +1053,20 @@ body.placing-light * {
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+
+/* An icon button with a short label beside the icon. */
+button.icon.labelled {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+/* Where the selected object sits; edited on the map, so plain text. */
+.inspector .readout {
+  margin: 2px 0 4px;
+  color: #8b8f98;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }

@@ -4,7 +4,7 @@ import { Armchair, Bug, Flame, FolderOpen, Grid2x2, House, LandPlot, Lightbulb, 
 import { MapCanvas } from "./canvas/MapCanvas";
 import { TilesTab } from "./tabs/TilesTab";
 import { PropsTab } from "./tabs/PropsTab";
-import { DEFAULT_LIGHT, LightsTab } from "./tabs/LightsTab";
+import { LightsTab } from "./tabs/LightsTab";
 import { AreasTab } from "./tabs/AreasTab";
 import { ConfigTab } from "./tabs/ConfigTab";
 import { LayersPanel } from "./layers/LayersPanel";
@@ -15,12 +15,12 @@ import { useEditorKeys } from "./editor/useEditorKeys";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
 import type { LayerMirror } from "./map/mirror";
-import type { AreaId, LightId } from "./map/types";
+import type { AreaId, ObjectDraft, ObjectId } from "./map/types";
 import "./App.css";
 
 const TABS = [
   ["tiles", Grid2x2, "Tiles", "Terrains and walls"],
-  ["props", Armchair, "Props", "Props (not built yet)"],
+  ["props", Armchair, "Props", "Props (P)"],
   ["lights", Flame, "Lights", "Lights (L)"],
   ["areas", LandPlot, "Areas", "Areas (A)"],
   ["config", Settings, "Config", "Map settings"],
@@ -33,10 +33,15 @@ function App() {
   const [state, dispatch] = useReducer(reduce, initialState);
   const { mode, target, tab, terrain, wallType, snap, placing, view } = state;
   const layerId = state.layer;
-  const selectedLight = state.light;
+  const selectedObject = state.object;
   const selectedArea = state.area;
-  // Stable for children that subscribe with it; a found light also selects its layer and the Lights tools.
-  const [onSelectLight] = useState(() => (id: LightId | null) => dispatch({ type: "light", id, layer: id === null ? undefined : mirror.lightLayer(id)?.id }));
+  // Stable for children that subscribe with it; a found object also selects its layer and opens Props
+  // (a prop) or Lights (a bare light).
+  const [onSelectObject] = useState(() => (id: ObjectId | null) => {
+    const object = id === null ? undefined : mirror.object(id);
+    dispatch({ type: "object", id, layer: id === null ? undefined : mirror.objectLayer(id)?.id, target: object?.sprite ? "props" : "lights" });
+  });
+  const [onStartPlace] = useState(() => (draft: ObjectDraft) => dispatch({ type: "placeStart", draft }));
   const [areaDialog, setAreaDialog] = useState<AreaId | null>(null);
   const [status, setStatus] = useState("");
   const [mapName, setMapName] = useState("");
@@ -53,8 +58,8 @@ function App() {
         setMapName(mirror.settings.name);
       },
       props: () => setLayers([...mirror.layers]),
-      // Lights are listed under their layer.
-      light: () => setLayers([...mirror.layers]),
+      // Props and lights are listed under their layer.
+      object: () => setLayers([...mirror.layers]),
       settings: () => setMapName(mirror.settings.name),
       // An area removed (e.g. by undo) can't stay selected.
       area: () => dispatch({ type: "areasChanged", exists: (id) => !!mirror.area(id) }),
@@ -127,9 +132,9 @@ function App() {
         onStatus={setStatus}
         showEdges={view.edges}
         lighting={view.lighting}
-        selectedLight={selectedLight}
-        onSelectLight={onSelectLight}
-        placing={placing ? DEFAULT_LIGHT : null}
+        selectedObject={selectedObject}
+        onSelectObject={onSelectObject}
+        placing={placing}
         onPlaceEnd={(err) => {
           dispatch({ type: "placeEnd" });
           if (err) setStatus(String(err));
@@ -147,22 +152,20 @@ function App() {
               : "Bucket inside a closed room to make an area, or select one to paint it"}
         </div>
       )}
-      {target === "lights" && (selectedLight !== null || placing) && (
-        <div className="canvas-hint">{snap ? "Snap mode: press S to move lights freely" : "Press S to go to snap mode"}</div>
+      {(target === "props" || target === "lights") && (selectedObject !== null || placing) && (
+        <div className="canvas-hint">{snap ? "Snap mode: press S to move freely" : "Press S to snap to the grid"}</div>
       )}
 
       <aside className="sidebar panels">
-        {tab !== "config" && (
           <LayersPanel
             mirror={mirror}
             layers={layers}
             selected={layerId}
             onSelect={(id) => dispatch({ type: "layer", id })}
-            selectedLight={selectedLight}
-            onSelectLight={onSelectLight}
+            selectedObject={selectedObject}
+            onSelectObject={onSelectObject}
             run={run}
           />
-        )}
 
         <nav className="tabs" role="tablist">
           {TABS.map(([t, Icon, label, title]) => (
@@ -188,17 +191,11 @@ function App() {
         </div>
 
         <div className="tab" hidden={tab !== "props"}>
-          <PropsTab />
+          <PropsTab mirror={mirror} onStartPlace={onStartPlace} selected={tab === "props" ? selectedObject : null} onSelect={onSelectObject} run={run} />
         </div>
 
         <div className="tab" hidden={tab !== "lights"}>
-          <LightsTab
-            mirror={mirror}
-            onStartPlace={() => dispatch({ type: "placeStart" })}
-            selected={selectedLight}
-            onSelect={onSelectLight}
-            run={run}
-          />
+          <LightsTab mirror={mirror} onStartPlace={onStartPlace} selected={tab === "lights" ? selectedObject : null} onSelect={onSelectObject} run={run} />
         </div>
 
         <div className="tab" hidden={tab !== "areas"}>

@@ -1,6 +1,6 @@
 # Editor tools
 
-The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they act on (tiles, walls, lights, areas) is chosen in the right sidebar.
+The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they act on (tiles, walls, props, lights, areas) is chosen in the right sidebar.
 
 All of this is driven by one state machine: [editor-state.md](editor-state.md).
 
@@ -24,15 +24,15 @@ Layers ...                 (not in Config)
 | Tab | Content | Draw tools act on |
 |---|---|---|
 | Tiles | Tileset (terrains, variant chances) and Walls | tiles, or walls once a wall is picked |
-| Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)), not built | unchanged |
-| Lights | Lights panel ([lighting.md](lighting.md)) | lights |
+| Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)) | props and lights |
+| Lights | Light card ([lighting.md](lighting.md)) and the object inspector | props and lights |
 | Areas | Areas panel ([areas.md](areas.md)) | areas |
 | Config | Map settings ([map-settings.md](map-settings.md)) | unchanged |
 
 ```mermaid
 flowchart LR
-  Tab[Click a tab] --> T[Tiles / Lights / Areas: set the draw target]
-  Key[W, L, A, picking on the map] --> Target[Draw target changes] --> Sync[Its tab opens]
+  Tab[Click a tab] --> T[Tiles / Props / Lights / Areas: set the draw target]
+  Key[W, P, L, A, picking on the map] --> Target[Draw target changes] --> Sync[Its tab opens]
   T --> Sync
 ```
 

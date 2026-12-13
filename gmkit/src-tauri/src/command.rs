@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, Light, MAX_LIGHT_RADIUS, Map, MapSettings, Terrain, TerrainId, TileCoord};
+use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -46,9 +46,13 @@ pub enum Command {
     EditLayer { layer: LayerId, old: LayerProps, new: LayerProps },
     /// Replaces the map-wide settings (design/map-settings.md).
     EditMap { old: MapSettings, new: MapSettings },
-    /// Adds (`old: None`), changes or removes (`new: None`) a light on a layer (design/lighting.md).
-    /// Rust assigns the id of an added light.
-    EditLight { layer: LayerId, old: Option<Light>, new: Option<Light> },
+    /// Adds (`old: None`), changes or removes (`new: None`) a prop or light on a layer (design/hierarchy.md).
+    /// `index` is where an added object goes in the layer's list (clamped); Rust fills it in for the
+    /// others and assigns an added object's id.
+    EditObject { layer: LayerId, index: usize, old: Option<MapObject>, new: Option<MapObject> },
+    /// Moves an object within its layer's list or to another layer: removed at `from`, then
+    /// inserted at `to` in the list as it is after the removal. Keeps its id.
+    MoveObject { from_layer: LayerId, from: usize, to_layer: LayerId, to: usize },
     /// Adds (`old: None`), changes or removes (`new: None`) an area (design/areas.md).
     /// Rust assigns the id of an added area; removing one also clears its cells.
     EditArea { old: Option<Area>, new: Option<Area> },
@@ -208,39 +212,49 @@ impl Command {
                 }
                 Self::EditMap { old: map.settings.clone(), new }
             }
-            Self::EditLight { layer, old, new } => {
+            Self::EditObject { layer, index, old, new } => {
                 let target = map.layer(layer).ok_or("unknown layer")?;
                 if target.locked {
                     return Err("layer is locked".into());
                 }
-                let new = new.map(|mut l| {
-                    if !(l.pos.0.is_finite() && l.pos.1.is_finite() && l.bright.is_finite() && l.dim.is_finite()) {
-                        return Err("light has a bad position or radius");
-                    }
-                    l.dim = l.dim.clamp(0.0, MAX_LIGHT_RADIUS);
-                    l.bright = l.bright.clamp(0.0, l.dim);
-                    l.color &= 0xffffff;
-                    Ok(l)
-                });
-                let new = new.transpose()?;
+                let new = new.map(clean_object).transpose()?;
                 match (old, new) {
                     (None, None) => return Ok(None),
-                    (None, Some(mut l)) => {
-                        l.id = map.alloc_light_id();
-                        Self::EditLight { layer, old: None, new: Some(l) }
+                    (None, Some(mut o)) => {
+                        let index = index.min(target.objects.len());
+                        o.id = map.alloc_object_id();
+                        Self::EditObject { layer, index, old: None, new: Some(o) }
                     }
                     (Some(o), new) => {
-                        let id = new.as_ref().map_or(o.id, |n| n.id);
                         if new.as_ref().is_some_and(|n| n.id != o.id) {
-                            return Err("light id changed".into());
+                            return Err("object id changed".into());
                         }
-                        let old = map.layer(layer).and_then(|l| l.light(id)).ok_or("unknown light")?.clone();
+                        let index = target.object_index(o.id).ok_or("unknown object")?;
+                        let old = target.objects[index].clone();
                         if new.as_ref() == Some(&old) {
                             return Ok(None);
                         }
-                        Self::EditLight { layer, old: Some(old), new }
+                        Self::EditObject { layer, index, old: Some(old), new }
                     }
                 }
+            }
+            Self::MoveObject { from_layer, from, to_layer, to } => {
+                let (src, dst) = (map.layer(from_layer).ok_or("unknown layer")?, map.layer(to_layer).ok_or("unknown layer")?);
+                if src.locked || dst.locked {
+                    return Err("layer is locked".into());
+                }
+                if from >= src.objects.len() {
+                    return Err("object index out of range".into());
+                }
+                // After the removal the target list is one shorter if it is the same list.
+                let room = dst.objects.len() - usize::from(from_layer == to_layer);
+                if to > room {
+                    return Err("object index out of range".into());
+                }
+                if from_layer == to_layer && from == to {
+                    return Ok(None);
+                }
+                Self::MoveObject { from_layer, from, to_layer, to }
             }
             Self::EditArea { old, new } => {
                 let new = match new {
@@ -362,16 +376,20 @@ impl Command {
                 layer.opacity = new.opacity;
             }
             Self::EditMap { new, .. } => map.settings = new.clone(),
-            Self::EditLight { layer, old, new } => {
-                let lights = &mut map.layer_mut(*layer).expect("prepared command").lights;
+            Self::EditObject { layer, index, old, new } => {
+                let objects = &mut map.layer_mut(*layer).expect("prepared command").objects;
                 match (old, new) {
-                    (_, Some(n)) => match lights.iter_mut().find(|l| l.id == n.id) {
-                        Some(slot) => *slot = n.clone(),
-                        None => lights.push(n.clone()),
-                    },
-                    (Some(o), None) => lights.retain(|l| l.id != o.id),
+                    (None, Some(n)) => objects.insert(*index, n.clone()),
+                    (Some(_), Some(n)) => objects[*index] = n.clone(),
+                    (Some(_), None) => {
+                        objects.remove(*index);
+                    }
                     (None, None) => {}
                 }
+            }
+            Self::MoveObject { from_layer, from, to_layer, to } => {
+                let object = map.layer_mut(*from_layer).expect("prepared command").objects.remove(*from);
+                map.layer_mut(*to_layer).expect("prepared command").objects.insert(*to, object);
             }
             Self::EditArea { old, new } => match (old, new) {
                 (_, Some(n)) => match map.areas.iter_mut().find(|a| a.id == n.id) {
@@ -407,11 +425,35 @@ impl Command {
             Self::EditTerrain { layer, old, new } => Self::EditTerrain { layer, old: new, new: old },
             Self::EditLayer { layer, old, new } => Self::EditLayer { layer, old: new, new: old },
             Self::EditMap { old, new } => Self::EditMap { old: new, new: old },
-            Self::EditLight { layer, old, new } => Self::EditLight { layer, old: new, new: old },
+            Self::EditObject { layer, index, old, new } => Self::EditObject { layer, index, old: new, new: old },
+            Self::MoveObject { from_layer, from, to_layer, to } => Self::MoveObject { from_layer: to_layer, from: to, to_layer: from_layer, to: from },
             Self::EditArea { old, new } => Self::EditArea { old: new, new: old },
             Self::PaintAreas { cells } => Self::PaintAreas {
                 cells: cells.into_iter().map(|c| AreaCell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
         }
     }
+}
+
+/// Checks an object from a view and clamps its values (design/hierarchy.md).
+fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
+    let finite = [o.pos.0, o.pos.1, o.rotation, o.scale].iter().all(|v| v.is_finite());
+    if !finite {
+        return Err("object has a bad position, rotation or scale".into());
+    }
+    if o.sprite.is_none() && o.light.is_none() {
+        return Err("an object needs a sprite or a light".into());
+    }
+    o.name = o.name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+    o.rotation = o.rotation.rem_euclid(360.0);
+    o.scale = o.scale.clamp(OBJECT_SCALE.0, OBJECT_SCALE.1);
+    if let Some(l) = &mut o.light {
+        if ![l.offset.0, l.offset.1, l.bright, l.dim].iter().all(|v| v.is_finite()) {
+            return Err("light has a bad offset or radius".into());
+        }
+        l.dim = l.dim.clamp(0.0, MAX_LIGHT_RADIUS);
+        l.bright = l.bright.clamp(0.0, l.dim);
+        l.color &= 0xffffff;
+    }
+    Ok(o)
 }
