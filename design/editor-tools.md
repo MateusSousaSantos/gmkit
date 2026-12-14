@@ -23,7 +23,7 @@ Layers ...                 (not in Config)
 
 | Tab | Content | Draw tools act on |
 |---|---|---|
-| Tiles | Tileset (terrains, variant chances) and Walls | tiles, or walls once a wall is picked |
+| Tiles | Tileset (terrains, Variants button) and Walls | tiles, or walls once a wall is picked |
 | Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)) | props and lights |
 | Lights | Light card ([lighting.md](lighting.md)) and the object inspector | props and lights |
 | Areas | Areas panel ([areas.md](areas.md)) | areas |

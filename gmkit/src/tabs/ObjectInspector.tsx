@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Layers, Plus, Trash2, X } from "lucide-react";
 import { api } from "../map/api";
 import { CheckButton } from "../CheckButton";
 import { objectName } from "../map/mirror";
 import type { MapMirror } from "../map/mirror";
 import type { LibraryEntry, LibraryId, LightAnim, MapObject, ObjLight, ObjectId } from "../map/types";
 import { DEFAULT_LIGHT, hex } from "./LightsTab";
+import { PropThumb, PropVariantsDialog } from "./PropsTab";
 
 interface Props {
   mirror: MapMirror;
@@ -31,6 +32,7 @@ const round = (v: number, step = 100) => Math.round(v * step) / step;
 export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
   const [object, setObject] = useState(() => mirror.object(id));
   const committed = useRef(object);
+  const [looks, setLooks] = useState(false);
   const library = useLibrary();
 
   useEffect(
@@ -50,6 +52,8 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
   if (!object || !layer) return null;
   const locked = layer.locked;
   const prop = object.sprite ? library[object.sprite] : undefined;
+  /** Other looks of the same prop, including this one (design/hierarchy.md). */
+  const siblings = (prop?.variant_of && library[prop.variant_of]?.prop_variants) || [];
 
   const preview = (next: MapObject) => mirror.setObject(layer.id, id, next);
   const commit = (next: MapObject | null) => {
@@ -104,7 +108,30 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
       {object.sprite && (
         <>
           <h3>Sprite</h3>
-          <p className="note">{prop?.name ?? object.sprite}</p>
+          {siblings.length > 0 && prop?.variant_of ? (
+            <button className="look-button" title="Choose another look" disabled={locked} onClick={() => setLooks(true)}>
+              <PropThumb id={object.sprite} entry={prop} />
+              <span>
+                {prop.name}
+                <span className="tag"> · {prop.variant}</span>
+              </span>
+              <Layers size={14} />
+            </button>
+          ) : (
+            <p className="note">{prop?.name ?? object.sprite}</p>
+          )}
+          {looks && prop?.variant_of && library[prop.variant_of] && (
+            <PropVariantsDialog
+              prop={library[prop.variant_of]}
+              library={library}
+              selected={object.sprite}
+              onPick={(sprite) => {
+                setLooks(false);
+                if (sprite !== object.sprite) change({ sprite });
+              }}
+              onClose={() => setLooks(false)}
+            />
+          )}
         </>
       )}
 

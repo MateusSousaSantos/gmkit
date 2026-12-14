@@ -363,9 +363,7 @@ export class MapView {
 
   /** An object's image size in tiles, before its scale; null without a sprite. */
   objectSize(o: MapObject): [number, number] | null {
-    if (!o.sprite) return null;
-    const t = this.propTextures.get(o.sprite);
-    return [t.width / TILE_SIZE, t.height / TILE_SIZE];
+    return o.sprite ? this.propTextures.size(o.sprite) : null;
   }
 
   /** The topmost object under the screen point on a visible layer: light icons first, then sprites. */

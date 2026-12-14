@@ -67,18 +67,20 @@ flowchart LR
 
 ## C. Variant chances UI
 
-The GM sets how often each variant appears, per terrain, from the Tileset panel.
+The GM sets how often each variant appears, per terrain, from a modal opened by the Tileset's **Variants** button.
 
 ```
-Tileset                      Grass variants        Reset
-[grass][sand][water]...      [img] [img] [img]
-                              ▬▬▬○  ▬▬○─  ○───
-Selected terrain has a        18%   12%    0%
-_variants sheet → panel       [img] [img] [img]  ...
-shows below the swatches
+Tileset                      ┌ Grass variants ──────── ✕ ┐
+[grass][sand][water]...      │ Chance of each    Reset   │
+[⇄ Variants]                 │ [img]  [img]  [img]       │
+                             │ ▬▬▬○   ▬▬○─   ○───        │
+                             │ 18%    12%    0%   ...    │
+                             │ Preview                   │
+                             │ [12×6 patch of full tiles]│
+                             └───────────────────────────┘
 ```
 
-The panel shows only while a terrain is being painted with (its swatch highlighted). It closes with no tool, on Erase, or when the draw target leaves tiles (walls, lights, areas).
+The button shows only while a terrain with a variants sheet is being painted with (its swatch highlighted). It hides with no tool, on Erase, or when the draw target leaves tiles (walls, lights, areas); an open modal closes with it.
 
 ```mermaid
 flowchart LR
@@ -95,7 +97,9 @@ flowchart LR
 | Each weight is 0–10 on a slider, label shows the resulting % | Whole numbers are easy to reason about; % makes the effect obvious. 0 hides a variant on this map. |
 | All 0 is rejected (Rust) | Nothing to pick; the UI keeps at least one above 0. |
 | Live preview while dragging, one command on release | Same pattern as opacity and variation sliders. |
-| Panel appears only for the selected terrain, only if it has a variants sheet | No clutter for terrains without variants. |
+| Button appears only for the selected terrain, only if it has a variants sheet | No clutter for terrains without variants. |
+| Sliders live in a modal, not inline in the sidebar | Keeps the Tiles tab short; the modal has room for a preview. |
+| Preview patch picks tiles with the map's hash, seed and flip, from the live weights | Shows the real mix while dragging, without hunting for a grass area on the map. |
 | Weights apply per layer's terrain | Terrains are per layer already; the same grass on two layers can differ. Rarely matters. |
 
 ## Not doing

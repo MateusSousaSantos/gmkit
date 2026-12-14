@@ -69,7 +69,7 @@ Linear between keys. Dragging snaps to a marker within 30 min; clicking a marker
 | Replaces the Day / Dusk / Night / Pitch black buttons | Same job, one control. Pitch black is the level slider at 0. |
 | 10–14 is exact daylight | A whole stretch of midday skips the light pass, not one point. |
 
-Variant chances stay per terrain under the Tileset panel ([tile-variety.md](tile-variety.md), section C).
+Variant chances stay per terrain, in the Tileset's Variants modal ([tile-variety.md](tile-variety.md), section C).
 
 ```mermaid
 flowchart LR

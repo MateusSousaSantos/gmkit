@@ -93,6 +93,10 @@ The editor FSM ([editor-state.md](editor-state.md)) holds one selected object.
 | The selected prop shows handles: a knob above its top edge turns it, its corners scale it | Turning and sizing happen where the prop is, like moving it. |
 | Turning snaps to 15° (90° in snap mode), scaling to 0.25 steps; Shift drags freely | Furniture usually sits square; free values are still one key away. |
 | Lights tab drags out a bare light; Props tab drags out library props (with their default light) and imports PNGs | Placing stays deliberate. |
+| Prop cards are a grid of 64 px thumbnails with the name below | Props are told apart by their look; tiny chips made them hard to recognize. |
+| A prop with variants shows one card with a looks button (count) in its corner; it opens a modal with every look as a large thumbnail. Click picks the look the card places; dragging a look out places it at once | One card per thing keeps the list short, and looks need room to be compared; swatches were too small to tell or hit. |
+| The inspector's Sprite section shows the selected prop's look as a button opening the same modal; picking swaps the look (undoable) | Fixing a bed's color after placing it is one click, and position, turn and scale stay. |
+| Variants are picked by hand, never at random | Variants so far are colors chosen on purpose; random looks are what tile variants are for. |
 | On the map: the selected prop's handles first, then light icons, the selected light's rings, then sprites (topmost layer and object first) | Handles stay usable over anything; a light sitting on a prop stays reachable. |
 | S snaps an object's image to the grid: odd sizes to cell centers, even sizes to grid lines | A 2-tile table lands on two cells, a crate on one. |
 

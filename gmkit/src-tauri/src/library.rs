@@ -52,6 +52,18 @@ pub struct LibraryEntry {
     /// Props: light copied onto the object when it is placed (design/hierarchy.md, Library defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<ObjLight>,
+    /// Props: `[w, h]` on the map in tiles; `None` = the PNG's size at 32 px per tile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<(f32, f32)>,
+    /// Props with variants: the variant entries in picker order, first = default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prop_variants: Vec<LibraryId>,
+    /// Prop variants: the prop they are a look of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_of: Option<LibraryId>,
+    /// Prop variants: the variant's own name, e.g. "Blue" (`name` is the prop's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 /// One entry of `terrain/terrains.json`.
@@ -99,13 +111,30 @@ struct PropDef {
     /// Stable slug; the library id is `builtin:props/<id>`.
     id: String,
     name: String,
-    /// PNG next to the manifest; its size is the prop's size (32 px = 1 tile).
-    file: String,
+    /// PNG next to the manifest; its size is the prop's size (32 px = 1 tile) unless `size` is given.
+    /// Exactly one of `file` and `variants`.
+    file: Option<String>,
     #[serde(default)]
     tag: String,
     /// `#rrggbb`, shown while the image is missing.
     color: Option<String>,
+    /// `[w, h]` in tiles the image is scaled to.
+    size: Option<(f32, f32)>,
     light: Option<PropLightDef>,
+    /// Looks of the prop, first = default (design/library.md, Prop manifest).
+    #[serde(default)]
+    variants: Vec<PropVariantDef>,
+}
+
+/// One look of a prop with variants; the library id is `builtin:props/<prop>/<id>`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PropVariantDef {
+    id: String,
+    name: String,
+    file: String,
+    /// `#rrggbb` swatch in the picker; default the prop's color.
+    color: Option<String>,
 }
 
 /// A prop's default light.
@@ -298,8 +327,45 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
             }
             None => None,
         };
-        let file = path.parent().unwrap().join(&d.file).to_string_lossy().into_owned();
-        let entry = LibraryEntry { name: d.name, kind: AssetKind::Prop, file, tag: d.tag, color: Some(color), light, ..LibraryEntry::default() };
+        if let Some((w, h)) = d.size {
+            if !(w > 0.0 && h > 0.0 && w <= 64.0 && h <= 64.0) {
+                return Err(bad("has a bad size (0 < w, h ≤ 64 tiles)"));
+            }
+        }
+        let dir = path.parent().unwrap();
+        let file_of = |f: &str| dir.join(f).to_string_lossy().into_owned();
+        let base = LibraryEntry { name: d.name.clone(), kind: AssetKind::Prop, tag: d.tag.clone(), color: Some(color), light, size: d.size, ..LibraryEntry::default() };
+        let entry = match (d.file, d.variants.is_empty()) {
+            (Some(file), true) => LibraryEntry { file: file_of(&file), ..base },
+            (None, false) => {
+                let mut ids = Vec::new();
+                for v in &d.variants {
+                    if !builtin_slug_ok(&v.id) {
+                        return Err(bad(&format!("has variant \"{}\": id must be lowercase letters, digits, dashes and underscores", v.id)));
+                    }
+                    let vid = format!("{id}/{}", v.id);
+                    if out.contains_key(&vid) {
+                        return Err(bad(&format!("lists variant \"{}\" twice", v.id)));
+                    }
+                    let vcolor = match &v.color {
+                        Some(c) => parse_color(Some(c)).map_err(&bad)?,
+                        None => color,
+                    };
+                    let ventry = LibraryEntry {
+                        file: file_of(&v.file),
+                        color: Some(vcolor),
+                        variant_of: Some(id.clone()),
+                        variant: Some(v.name.clone()),
+                        ..base.clone()
+                    };
+                    out.insert(vid.clone(), ventry);
+                    ids.push(vid);
+                }
+                // The prop itself shows its first look wherever one image is needed.
+                LibraryEntry { file: file_of(&d.variants[0].file), prop_variants: ids, ..base }
+            }
+            _ => return Err(bad("needs exactly one of \"file\" and \"variants\"")),
+        };
         out.insert(id, entry);
     }
     Ok(())
@@ -307,7 +373,7 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
 
 /// `builtin:<kind>/<slug>`, checking the slug and that it is not taken.
 fn builtin_id(kind: &str, slug: &str, out: &BTreeMap<LibraryId, LibraryEntry>) -> Result<LibraryId, &'static str> {
-    if slug.is_empty() || !slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+    if !builtin_slug_ok(slug) {
         return Err("id must be lowercase letters, digits, dashes and underscores");
     }
     let id = format!("builtin:{kind}/{slug}");
@@ -315,6 +381,10 @@ fn builtin_id(kind: &str, slug: &str, out: &BTreeMap<LibraryId, LibraryEntry>) -
         return Err("is listed twice");
     }
     Ok(id)
+}
+
+fn builtin_slug_ok(slug: &str) -> bool {
+    !slug.is_empty() && slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
 /// `#rrggbb` → 0xRRGGBB; missing = gray.
@@ -374,6 +444,33 @@ mod tests {
         let props = r##"[{ "id": "lamp", "name": "Lamp", "file": "lamp.png", "light": { "bright": 6, "dim": 3 } }]"##;
         fs::write(root.join("props/props.json"), props).unwrap();
         assert!(Library::open(root.join("lib"), &root).is_err());
+    }
+
+    #[test]
+    fn prop_variants_become_entries() {
+        let root = std::env::temp_dir().join("gmkit-test-prop-variants");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("props")).unwrap();
+        let props = r##"[{ "id": "bed", "name": "Bed", "tag": "bedroom", "size": [1, 2], "variants": [
+            { "id": "blue", "name": "Blue", "file": "bed-blue.png", "color": "#0000ff" },
+            { "id": "red", "name": "Red", "file": "bed-red.png" }
+        ] }]"##;
+        fs::write(root.join("props/props.json"), props).unwrap();
+        let e = Library::open(root.join("lib"), &root).unwrap().entries();
+        assert_eq!(e["builtin:props/bed"].prop_variants, ["builtin:props/bed/blue", "builtin:props/bed/red"]);
+        let (blue, red) = (&e["builtin:props/bed/blue"], &e["builtin:props/bed/red"]);
+        assert_eq!((blue.variant.as_deref(), blue.color, blue.size), (Some("Blue"), Some(0x0000ff), Some((1.0, 2.0))));
+        assert_eq!((red.variant_of.as_deref(), red.color, red.name.as_str()), (Some("builtin:props/bed"), Some(0x808080), "Bed"));
+
+        for bad in [
+            r##"[{ "id": "bed", "name": "Bed" }]"##,
+            r##"[{ "id": "bed", "name": "Bed", "file": "b.png", "variants": [{ "id": "a", "name": "A", "file": "a.png" }] }]"##,
+            r##"[{ "id": "bed", "name": "Bed", "variants": [{ "id": "a", "name": "A", "file": "a.png" }, { "id": "a", "name": "A", "file": "a.png" }] }]"##,
+            r##"[{ "id": "bed", "name": "Bed", "file": "b.png", "size": [0, 2] }]"##,
+        ] {
+            fs::write(root.join("props/props.json"), bad).unwrap();
+            assert!(Library::open(root.join("lib"), &root).is_err(), "{bad}");
+        }
     }
 
     #[test]

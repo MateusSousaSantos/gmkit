@@ -27,6 +27,14 @@ export class PropTextures {
     return this.entries[id];
   }
 
+  /** A prop's size on the map in tiles, before its scale: the manifest's `size`, else the image at 32 px per tile. */
+  size(id: LibraryId): [number, number] {
+    const size = this.entries[id]?.size;
+    if (size) return size;
+    const t = this.get(id);
+    return [t.width / TILE_SIZE, t.height / TILE_SIZE];
+  }
+
   get(id: LibraryId): Texture {
     const loaded = this.textures.get(id);
     if (loaded) return loaded;
@@ -73,10 +81,11 @@ function placeholderProp(color: number) {
 
 /** Places a sprite for an object: centered on its position, rotated and scaled. */
 export function placeSprite(s: Sprite, o: MapObject, textures: PropTextures) {
-  s.texture = textures.get(o.sprite!);
+  const t = (s.texture = textures.get(o.sprite!));
+  const [w, h] = textures.size(o.sprite!);
   s.position.set(o.pos[0] * TILE_SIZE, o.pos[1] * TILE_SIZE);
   s.angle = o.rotation;
-  s.scale.set(o.scale);
+  s.scale.set((o.scale * w * TILE_SIZE) / t.width, (o.scale * h * TILE_SIZE) / t.height);
   s.alpha = o.hidden ? HIDDEN_ALPHA : 1;
 }
 

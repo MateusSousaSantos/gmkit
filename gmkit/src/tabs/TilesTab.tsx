@@ -4,7 +4,7 @@ import type { MapMirror, LayerMirror } from "../map/mirror";
 import type { Terrain, TerrainId, WallTypeId } from "../map/types";
 import { TerrainSwatch } from "./TerrainSwatch";
 import { WallSwatch } from "./WallSwatch";
-import { VariantWeights } from "./VariantWeights";
+import { VariantsButton } from "./VariantWeights";
 
 interface Props {
   mirror: MapMirror;
@@ -19,7 +19,7 @@ interface Props {
   run(p: Promise<unknown>): void;
 }
 
-/** Tiles tab: the selected layer's tileset (with variant chances) and walls (design/editor-tools.md, Sidebar tabs). */
+/** Tiles tab: the selected layer's tileset (with a Variants button for the painted terrain) and walls (design/editor-tools.md, Sidebar tabs). */
 export function TilesTab({ mirror, layer, terrain, wallType, painting, onPickTerrain, onPickWall, run }: Props) {
   // Only a terrain being painted with counts as selected: no tool, Erase, walls or another tab's mode close the variants.
   const selectedTerrain = painting === "tiles" ? layer?.terrains.find((t) => t.id === terrain) : undefined;
@@ -52,7 +52,7 @@ export function TilesTab({ mirror, layer, terrain, wallType, painting, onPickTer
           </div>
         ))}
         {layer && selectedTerrain && (
-          <VariantWeights key={selectedTerrain.atlas} mirror={mirror} layer={layer.id} terrain={selectedTerrain} run={run} />
+          <VariantsButton key={selectedTerrain.atlas} mirror={mirror} layer={layer.id} terrain={selectedTerrain} run={run} />
         )}
       </section>
 

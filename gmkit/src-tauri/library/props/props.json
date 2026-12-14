@@ -1,6 +1,34 @@
 [
-  { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40" },
-  { "id": "barrel", "name": "Barrel", "file": "barrel.png", "tag": "storage", "color": "#78522e" },
-  { "id": "table", "name": "Table", "file": "table.png", "tag": "furniture", "color": "#966c3e" },
-  { "id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "color": "#3a3a40", "light": { "bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker" } }
+  {"id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40"},
+  {"id": "barrel", "name": "Barrel", "file": "barrel.png", "tag": "storage", "color": "#78522e"},
+  {"id": "table", "name": "Table", "file": "table.png", "tag": "furniture", "color": "#966c3e"},
+  {"id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "color": "#3a3a40", "light": {"bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker"}},
+  {"id": "bedframe", "name": "Bedframe", "file": "Bedframe.png", "tag": "bedroom", "color": "#7a5a3a", "size": [1, 2]},
+  {"id": "edo-bed", "name": "Edo Bed", "tag": "bedroom", "color": "#7a5a3a", "size": [1, 2], "variants": [
+    {"id": "black", "name": "Black", "file": "Edo Bed - Black.png", "color": "#2e2e33"},
+    {"id": "blue", "name": "Blue", "file": "Edo Bed - Blue.png", "color": "#4a6a8a"},
+    {"id": "gray", "name": "Gray", "file": "Edo Bed - Gray.png", "color": "#7c7c80"},
+    {"id": "green", "name": "Green", "file": "Edo Bed - Green.png", "color": "#4f7a4a"},
+    {"id": "red", "name": "Red", "file": "Edo Bed - Red.png", "color": "#8a3a3a"},
+    {"id": "white", "name": "White", "file": "Edo Bed - White.png", "color": "#d8d6cc"}
+  ] },
+  {"id": "surgery-bed", "name": "Surgery Bed", "file": "Surgery Bed.png", "tag": "bedroom", "color": "#b0b4b8", "size": [1, 2]},
+  {"id": "large-bedframe", "name": "Large Bedframe", "file": "Large Bedframe.png", "tag": "bedroom", "color": "#7a5a3a", "size": [2, 2]},
+  {"id": "large-bed", "name": "Large Bed", "tag": "bedroom", "color": "#7a5a3a", "size": [2, 2], "variants": [
+    {"id": "black", "name": "Black", "file": "Large Bed 1 - Black.png", "color": "#2e2e33"},
+    {"id": "blue", "name": "Blue", "file": "Large Bed 1 - Blue.png", "color": "#4a6a8a"},
+    {"id": "gray", "name": "Gray", "file": "Large Bed 1 - Gray.png", "color": "#7c7c80"},
+    {"id": "green", "name": "Green", "file": "Large Bed 1 - Green.png", "color": "#4f7a4a"},
+    {"id": "red", "name": "Red", "file": "Large Bed 1 - Red.png", "color": "#8a3a3a"},
+    {"id": "white", "name": "White", "file": "Large Bed 1 - White.png", "color": "#d8d6cc"}
+  ] },
+  {"id": "sink", "name": "Sink", "file": "sink.png", "tag": "bathroom", "color": "#9aa0a6"},
+  {"id": "big-sink", "name": "Big Sink", "file": "big_sink.png", "tag": "bathroom", "color": "#9aa0a6"},
+  {"id": "toilet", "name": "Toilet", "file": "toilet.png", "tag": "bathroom", "color": "#9aa0a6"},
+  {"id": "urinal", "name": "Urinal", "file": "urinal.png", "tag": "bathroom", "color": "#9aa0a6"},
+  {"id": "stove", "name": "Stove", "file": "stove.png", "tag": "kitchen", "color": "#9aa0a6"},
+  {"id": "cooler", "name": "Cooler", "file": "cooler.png", "tag": "kitchen", "color": "#9aa0a6"},
+  {"id": "trash-can", "name": "Trash Can", "file": "trash_can.png", "tag": "kitchen", "color": "#9aa0a6"},
+  {"id": "washing-machine", "name": "Washing Machine", "file": "washing_machine.png", "tag": "laundry", "color": "#9aa0a6"},
+  {"id": "cloth-washing-machine", "name": "Cloth Washing Machine", "file": "cloth_washing_machine.png", "tag": "laundry", "color": "#9aa0a6"}
 ]

@@ -220,6 +220,14 @@ export interface LibraryEntry {
   color?: number;
   /** Props: light copied onto the object when placed. */
   light?: ObjLight;
+  /** Props: `[w, h]` on the map in tiles; missing = the PNG's size at 32 px per tile. */
+  size?: [number, number];
+  /** Props with variants: the variant entries in picker order, first = default. */
+  prop_variants?: LibraryId[];
+  /** Prop variants: the prop they are a look of. */
+  variant_of?: LibraryId;
+  /** Prop variants: the variant's own name, e.g. "Blue" (`name` is the prop's). */
+  variant?: string;
 }
 
 /** Segment between grid vertices that blocks light and/or movement. */
