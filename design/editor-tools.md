@@ -23,7 +23,7 @@ Layers ...                 (not in Config)
 
 | Tab | Content | Draw tools act on |
 |---|---|---|
-| Tiles | Tileset (terrains, Variants button) and Walls | tiles, or walls once a wall is picked |
+| Tiles | Tileset (terrains, variants badges) and Walls | tiles, or walls once a wall is picked |
 | Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)) | props and lights |
 | Lights | Light card ([lighting.md](lighting.md)) and the object inspector | props and lights |
 | Areas | Areas panel ([areas.md](areas.md)) | areas |
@@ -55,3 +55,12 @@ Map name, then two groups split by a thin divider: **file** (save, open), **view
 |---|---|
 | Every button is a 16 px icon plus a one-word label (Save, Open, Lighting, Roofs, Edges); the tooltip adds the shortcut | One pattern; labels keep rarely used buttons readable. |
 | View toggles use the shared "on" highlight | A toggle's state is visible without opening anything. |
+
+## Variants
+
+Anything with variants (a terrain's `_variants` sheet, a prop's looks) shows the same **variants badge** in the corner of its swatch or card: a stack icon and the count. It opens the **variants modal** (title, close button, Esc or a click outside closes); the content differs: chances and a preview for terrains, large looks for props. Code: `tabs/Variants.tsx` (`VariantsBadge`, `VariantsDialog`).
+
+| Decision | Why |
+|---|---|
+| One badge and one modal shell for tiles and props (Mateus, 2026-12-14) | The same idea looks and works the same everywhere. |
+| The badge sits on the thing, not in a separate button below | It says which item has variants without selecting it first. |

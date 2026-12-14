@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Layers, Upload, X } from "lucide-react";
+import { Upload } from "lucide-react";
 import { api, libraryImage } from "../map/api";
 import type { MapMirror } from "../map/mirror";
 import type { LibraryEntry, LibraryId, ObjectDraft, ObjectId } from "../map/types";
 import { ObjectInspector } from "./ObjectInspector";
 import { hex } from "./LightsTab";
+import { VariantsBadge, VariantsDialog } from "./Variants";
 
 interface Props {
   mirror: MapMirror;
@@ -109,16 +109,7 @@ function PropCard({ id, entry, library, onGrab }: CardProps) {
         {look && <span className="look">{look}</span>}
         {entry.light && <span className="dot" style={{ background: hex(entry.light.color) }} title="Emits light" />}
         {variants.length > 0 && (
-          <button
-            className="variants-badge"
-            title={`${variants.length} looks: choose one`}
-            // Opening the looks must not start dragging the card it sits on.
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => setOpen(true)}
-          >
-            <Layers size={12} />
-            {variants.length}
-          </button>
+          <VariantsBadge count={variants.length} title={`${variants.length} looks: choose one`} onOpen={() => setOpen(true)} />
         )}
       </div>
       {open && (
@@ -167,51 +158,36 @@ interface DialogProps {
   onClose(): void;
 }
 
-/** Every look of a prop as large thumbnails, above everything. Click picks one; Esc or a click outside closes. */
+/** Every look of a prop as large thumbnails in the shared variants modal. Click picks one. */
 export function PropVariantsDialog({ prop, library, selected, onPick, onGrab, onClose }: DialogProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return createPortal(
-    <div className="backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog prop-variants-dialog" role="dialog" aria-label={`${prop.name} looks`}>
-        <header>
-          <h1>{prop.name}</h1>
-          <button className="icon" title="Close (Esc)" onClick={onClose}>
-            <X size={16} />
+  return (
+    <VariantsDialog title={prop.name} className="prop-variants-dialog" onClose={onClose}>
+      <p className="note">{onGrab ? "Click a look to use it on the card, or drag it onto the map." : "Click a look to switch to it."}</p>
+      <div className="prop-variants">
+        {(prop.prop_variants ?? []).map((v) => (
+          <button
+            key={v}
+            className={v === selected ? "prop-variant selected" : "prop-variant"}
+            onClick={() => onPick(v)}
+            onPointerDown={(e) => {
+              if (!onGrab || e.button !== 0) return;
+              // A press that moves becomes a drag onto the map; a press that doesn't stays a click.
+              const [x0, y0] = [e.clientX, e.clientY];
+              const move = (m: PointerEvent) => {
+                if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
+                window.removeEventListener("pointermove", move);
+                onGrab(v);
+              };
+              window.addEventListener("pointermove", move);
+              window.addEventListener("pointerup", () => window.removeEventListener("pointermove", move), { once: true });
+            }}
+          >
+            <PropThumb id={v} entry={library[v] ?? prop} />
+            <span className="name">{library[v]?.variant ?? v}</span>
           </button>
-        </header>
-        <p className="note">{onGrab ? "Click a look to use it on the card, or drag it onto the map." : "Click a look to switch to it."}</p>
-        <div className="prop-variants">
-          {(prop.prop_variants ?? []).map((v) => (
-            <button
-              key={v}
-              className={v === selected ? "prop-variant selected" : "prop-variant"}
-              onClick={() => onPick(v)}
-              onPointerDown={(e) => {
-                if (!onGrab || e.button !== 0) return;
-                // A press that moves becomes a drag onto the map; a press that doesn't stays a click.
-                const [x0, y0] = [e.clientX, e.clientY];
-                const move = (m: PointerEvent) => {
-                  if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
-                  window.removeEventListener("pointermove", move);
-                  onGrab(v);
-                };
-                window.addEventListener("pointermove", move);
-                window.addEventListener("pointerup", () => window.removeEventListener("pointermove", move), { once: true });
-              }}
-            >
-              <PropThumb id={v} entry={library[v] ?? prop} />
-              <span className="name">{library[v]?.variant ?? v}</span>
-            </button>
-          ))}
-        </div>
+        ))}
       </div>
-    </div>,
-    document.body,
+    </VariantsDialog>
   );
 }
 

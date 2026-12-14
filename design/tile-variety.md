@@ -67,7 +67,7 @@ flowchart LR
 
 ## C. Variant chances UI
 
-The GM sets how often each variant appears, per terrain, from a modal opened by the Tileset's **Variants** button.
+The GM sets how often each variant appears, per terrain, from a modal opened by the variants badge (stack icon and count) in the corner of the terrain's swatch, the same badge and modal props use ([editor-tools.md](editor-tools.md#variants)).
 
 ```
 Tileset                      ┌ Grass variants ──────── ✕ ┐
@@ -80,7 +80,7 @@ Tileset                      ┌ Grass variants ──────── ✕ ┐
                              └───────────────────────────┘
 ```
 
-The button shows only while a terrain with a variants sheet is being painted with (its swatch highlighted). It hides with no tool, on Erase, or when the draw target leaves tiles (walls, lights, areas); an open modal closes with it.
+Every terrain with a variants sheet shows the badge, painted with or not.
 
 ```mermaid
 flowchart LR

@@ -330,14 +330,10 @@ button.on {
   color: #8b8f98;
 }
 
-/* Variant chances (design/tile-variety.md, section C): button in the Tileset, sliders + preview in a modal */
-button.variants-open {
+/* Variant chances (design/tile-variety.md, section C): variants badge on the swatch, sliders + preview in a modal */
+.swatch-wrap {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  margin-top: 8px;
-  padding: 0 8px;
 }
 
 .variants-dialog {
@@ -728,7 +724,7 @@ body.placing-object * {
   margin: 4px 0 10px;
 }
 
-/* A prop: big thumbnail, name below; looks button top left, light dot top right */
+/* A prop: big thumbnail, name below; variants badge top left, light dot top right */
 .prop-card {
   position: relative;
   display: flex;
@@ -782,6 +778,7 @@ body.placing-object * {
   border-radius: 50%;
 }
 
+/* Variants badge (tabs/Variants.tsx): corner of a prop card or terrain swatch */
 button.variants-badge {
   position: absolute;
   top: 3px;

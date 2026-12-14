@@ -19,11 +19,8 @@ interface Props {
   run(p: Promise<unknown>): void;
 }
 
-/** Tiles tab: the selected layer's tileset (with a Variants button for the painted terrain) and walls (design/editor-tools.md, Sidebar tabs). */
+/** Tiles tab: the selected layer's tileset (terrains with variants get a variants badge) and walls (design/editor-tools.md, Sidebar tabs). */
 export function TilesTab({ mirror, layer, terrain, wallType, painting, onPickTerrain, onPickWall, run }: Props) {
-  // Only a terrain being painted with counts as selected: no tool, Erase, walls or another tab's mode close the variants.
-  const selectedTerrain = painting === "tiles" ? layer?.terrains.find((t) => t.id === terrain) : undefined;
-
   /** Asks for a 128×128 PNG, adds it to the shared library and assigns it to the terrain. */
   const importAtlas = async (t: Terrain) => {
     const path = await open({ filters: [{ name: "Terrain atlas (4×4 tiles of 32px)", extensions: ["png"] }] });
@@ -40,20 +37,19 @@ export function TilesTab({ mirror, layer, terrain, wallType, painting, onPickTer
             <span className="tag">{tag}</span>
             <div className="swatches">
               {terrains!.map((t) => (
-                <TerrainSwatch
-                  key={t.id}
-                  terrain={t}
-                  selected={painting === "tiles" && terrain === t.id}
-                  onSelect={() => onPickTerrain(t.id)}
-                  onImport={() => importAtlas(t)}
-                />
+                <span key={t.id} className="swatch-wrap">
+                  <TerrainSwatch
+                    terrain={t}
+                    selected={painting === "tiles" && terrain === t.id}
+                    onSelect={() => onPickTerrain(t.id)}
+                    onImport={() => importAtlas(t)}
+                  />
+                  {layer && <VariantsButton key={t.atlas} mirror={mirror} layer={layer.id} terrain={t} run={run} />}
+                </span>
               ))}
             </div>
           </div>
         ))}
-        {layer && selectedTerrain && (
-          <VariantsButton key={selectedTerrain.atlas} mirror={mirror} layer={layer.id} terrain={selectedTerrain} run={run} />
-        )}
       </section>
 
       <section className="walls">

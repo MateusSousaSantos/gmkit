@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Shuffle, X } from "lucide-react";
 import { api, libraryImage } from "../map/api";
 import type { MapMirror } from "../map/mirror";
 import type { LayerId, LibraryEntry, Terrain } from "../map/types";
+import { VariantsBadge, VariantsDialog } from "./Variants";
 import { cumulativeWeights, findVariantCells, hash2 } from "../canvas/dualgrid";
 
 /** Slider range per variant; library defaults above this widen it. */
@@ -60,40 +60,21 @@ function weightsOf(sheet: Sheet, t: Terrain) {
 }
 
 /**
- * Labeled button that opens the selected terrain's variant chances in a modal,
+ * Corner badge on a terrain swatch that opens its variant chances in the shared variants modal,
  * with a preview patch below (design/tile-variety.md, section C). Renders nothing without a variants sheet.
  */
 export function VariantsButton(props: Props) {
   const sheet = useVariantSheet(props.terrain.atlas);
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-
   if (!sheet) return null;
   return (
     <>
-      <button className="icon variants-open" title={`${props.terrain.name} variant chances`} onClick={() => setOpen(true)}>
-        <Shuffle size={16} />
-        Variants
-      </button>
+      <VariantsBadge count={sheet.cells.length} title={`${props.terrain.name}: ${sheet.cells.length} variants, set their chances`} onOpen={() => setOpen(true)} />
       {open && (
-        <div className="backdrop" onPointerDown={(e) => e.target === e.currentTarget && setOpen(false)}>
-          <div className="dialog variants-dialog" role="dialog" aria-label="Variant chances">
-            <header>
-              <h1>{props.terrain.name} variants</h1>
-              <button className="icon" title="Close (Esc)" onClick={() => setOpen(false)}>
-                <X size={16} />
-              </button>
-            </header>
-            <VariantWeights {...props} sheet={sheet} />
-            <VariantPreview sheet={sheet} terrain={props.terrain} seed={props.mirror.settings.seed} />
-          </div>
-        </div>
+        <VariantsDialog title={`${props.terrain.name} variants`} onClose={() => setOpen(false)}>
+          <VariantWeights {...props} sheet={sheet} />
+          <VariantPreview sheet={sheet} terrain={props.terrain} seed={props.mirror.settings.seed} />
+        </VariantsDialog>
       )}
     </>
   );
