@@ -12,14 +12,14 @@ export interface Brush {
   /** Terrain painted by the left button; `null` erases. Right button always erases. */
   terrain: TerrainId | null;
   /** Freehand strokes, a dragged rectangle, a flood fill bounded by the view, the terrain picker,
-   * or no tool (the left button pans). */
+   * or no tool (the left button only moves props and lights). */
   shape: "free" | "rect" | "fill" | "pick" | "none";
   /** Paint cells, draw edge walls along grid lines (design/walls.md), or select and edit props and lights
    * (design/hierarchy.md); both of those act on any object. */
   target: "tiles" | "walls" | "props" | "lights" | "areas";
   /** Wall placed by the left button in walls mode (a click places a single on a corner, a drag places walls);
-   * `null` erases. Erasing works on cells in both modes and removes their tiles and walls together,
-   * except an erase (freehand, rectangle or bucket) that starts on a wall or single, which removes only wall pieces. */
+   * `null` erases. Erasing works on cells in both modes and removes only their tiles (and the props on them);
+   * an erase (freehand, rectangle or bucket) that starts on a wall or single removes only wall pieces. */
   wall: EdgeWall | null;
   /** Objects snap to the grid and radii to whole tiles; otherwise they move freely. */
   snap: boolean;
@@ -220,8 +220,6 @@ function attachInput(
     terrain: TerrainId | null;
     shape: Exclude<Brush["shape"], "pick" | "none">;
     cells: Map<string, Cell>;
-    /** Walls removed by erasing, keyed by `edgeKey`. */
-    edges: Map<string, EdgeChange>;
     /** Objects removed by erasing the cells under them, with their index for rollback. */
     objects: Map<ObjectId, { object: MapObject; index: number }>;
     start: [number, number];
@@ -304,7 +302,7 @@ function attachInput(
     }
     const found = view.objectAt(e.offsetX, e.offsetY);
     const hit = found?.object;
-    if (e.button === 2 || (hit && getBrush().erase)) {
+    if (e.button === 2 || (hit && getBrush().erase && getBrush().shape !== "none")) {
       // Right button, or the eraser, removes the object under the pointer.
       const layer = hit && editableLayer(hit);
       if (!hit || layer == null) return;
@@ -410,7 +408,7 @@ function attachInput(
       brush.target === "areas"
         ? !brush.erase && brush.area === null && brush.shape !== "fill" && brush.shape !== "pick"
         : mirror.layer(brush.layer)?.locked;
-    canvas.style.cursor = panning ? "grabbing" : spaceHeld || brush.shape === "none" ? "grab" : brush.shape === "pick" ? PICK_CURSOR : locked ? "not-allowed" : "";
+    canvas.style.cursor = panning ? "grabbing" : spaceHeld ? "grab" : brush.shape === "pick" ? PICK_CURSOR : locked ? "not-allowed" : "";
   };
 
   /** The active layer's terrain if the cell has one, else the topmost visible layer's. */
@@ -515,9 +513,8 @@ function attachInput(
     if (cell) cell.new = s.terrain;
     else s.cells.set(key, { pos: [x, y], old: mirror.get(s.layer, x, y), new: s.terrain });
     mirror.set(s.layer, x, y, s.terrain);
-    // Erasing a cell also removes the walls and singles touching it, and the props and lights on it.
+    // Erasing a cell also removes the props and lights on it; walls and singles stay.
     if (s.terrain === null) {
-      for (const piece of cellPieces(x, y)) if (mirror.getWall(s.layer, piece)) paintEdge(piece, null, s);
       const objects = mirror.layer(s.layer)?.objects ?? [];
       for (const o of objects.filter((o) => Math.floor(o.pos[0]) === x && Math.floor(o.pos[1]) === y)) {
         s.objects.set(o.id, { object: o, index: objects.indexOf(o) });
@@ -529,20 +526,17 @@ function attachInput(
 
   const commit = () => {
     if (!stroke) return;
-    const { layer, cells, edges, objects } = stroke;
+    const { layer, cells, objects } = stroke;
     stroke = null;
     const list = [...cells.values()];
-    const walls = [...edges.values()];
     const parts: Command[] = [];
     if (list.length) parts.push({ type: "PaintCells", layer, cells: list });
-    if (walls.length) parts.push({ type: "PaintEdges", layer, edges: walls });
     for (const { object } of objects.values()) parts.push({ type: "EditObject", layer, index: 0, old: object, new: null });
     if (!parts.length) return;
-    // Tiles and walls erased together are one undo step.
+    // Tiles and props erased together are one undo step.
     api.apply(parts.length === 1 ? parts[0] : { type: "Batch", commands: parts }).catch((err) => {
       console.error("paint rejected:", err);
       for (const c of list) mirror.set(layer, c.pos[0], c.pos[1], c.old);
-      for (const c of walls) mirror.setWall(layer, c.edge, c.old);
       // Back in their old places: later removals had lower indices shifted, so restore in reverse.
       for (const { object, index } of [...objects.values()].reverse()) mirror.setObject(layer, object.id, object, index);
     });
@@ -564,11 +558,8 @@ function attachInput(
       else if (e.button === 0) pickAt(...tile);
       return;
     }
-    // No tool: the left button pans.
-    if (brush.shape === "none") {
-      if (e.button === 0) panning = true;
-      return updateCursor();
-    }
+    // No tool: the left button selects and drags props and lights, the right button does nothing.
+    if (brush.shape === "none") return e.button === 0 ? objectDown(e) : undefined;
     // Any object can be selected; editing checks the object's own layer.
     if (brush.target === "props" || brush.target === "lights") return objectDown(e);
     // Areas belong to the map too.
@@ -601,7 +592,7 @@ function attachInput(
         return;
       }
     }
-    stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), edges: new Map(), objects: new Map(), start: tile, last: tile };
+    stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), objects: new Map(), start: tile, last: tile };
     if (brush.shape === "free") paint(...tile);
     if (brush.shape === "fill") {
       for (const [x, y] of flood(mirror, layer, tile, view.visibleCells())) paint(x, y);
@@ -615,7 +606,8 @@ function attachInput(
     const b = getBrush();
     if (b.shape === "none" && !e.altKey) {
       view.setHover(null);
-      if (panning) view.panBy(e.movementX, e.movementY);
+      if (panning) return view.panBy(e.movementX, e.movementY);
+      if (!spaceHeld) objectMove(e);
       return;
     }
     if ((b.target === "props" || b.target === "lights") && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {

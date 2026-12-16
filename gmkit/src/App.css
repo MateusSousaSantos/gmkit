@@ -110,9 +110,39 @@ body,
 
 .panels {
   grid-area: panels;
-  gap: 16px;
+  gap: 8px;
   border-left: 1px solid #33363d;
   min-width: 0;
+  /* The layers list and the tabs scroll separately (design/layers-ui.md). */
+  overflow: hidden;
+}
+
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.panels > section {
+  flex: none;
+}
+
+/* Drag to resize the layers list. */
+.resize-bar {
+  height: 6px;
+  margin: 6px 0 0;
+  border-radius: 3px;
+  background: #33363d;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.resize-bar:hover,
+.resize-bar:active {
+  background: #8ab4ff;
 }
 
 
@@ -133,14 +163,17 @@ h2 {
 .layers {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 2px 0 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .layer {
-  padding: 4px 6px;
+  flex: none;
+  padding: 2px 6px;
   background: #2c2f36;
   border: 1px solid #383c44;
   border-radius: 6px;
@@ -172,6 +205,7 @@ h2 {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-height: 28px;
 }
 
 .layer .name {
@@ -225,11 +259,14 @@ button.icon:hover:not(:disabled) {
   color: #ffb74d;
 }
 
+/* Selected layer's opacity, in the footer beside Add/Remove. */
 .opacity {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 4px 0 2px 22px;
+  margin-left: 6px;
   font-size: 11px;
   color: #8b8f98;
 }
@@ -246,7 +283,7 @@ button.icon:hover:not(:disabled) {
 }
 
 .opacity .prop {
-  width: 8ch;
+  width: auto;
   text-align: left;
 }
 
@@ -268,9 +305,10 @@ h2 .collapse {
   gap: 4px;
 }
 
+/* Tiles tab: 6 swatches per row, each a square filling its column */
 .swatches {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
   margin: 4px 0 8px;
 }
@@ -308,8 +346,9 @@ button.on {
 
 /* An atlas shows its full tile: mask 15, at column 2, row 1 of the 4×4 sheet. */
 .swatch {
-  width: 48px;
-  height: 48px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
   padding: 0;
   background-size: 400% 400%;
   background-position: 66.667% 33.333%;
@@ -333,7 +372,8 @@ button.on {
 /* Variant chances (design/tile-variety.md, section C): variants badge on the swatch, sliders + preview in a modal */
 .swatch-wrap {
   position: relative;
-  display: inline-flex;
+  display: flex;
+  min-width: 0;
 }
 
 .variants-dialog {
@@ -625,10 +665,11 @@ body.placing-object * {
 .object-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-height: 28px;
   padding: 2px 6px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   user-select: none;
 }
@@ -674,11 +715,16 @@ body.placing-object * {
 }
 
 .object-row .thumb {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   flex: none;
   background: center / contain no-repeat;
   image-rendering: pixelated;
+}
+
+/* A light-only row's dot takes a thumbnail's width, so names line up. */
+.object-row > .dot {
+  margin: 0 7px;
 }
 
 .object-row .radius {

@@ -167,6 +167,8 @@ function App() {
             run={run}
           />
 
+        {/* The tabs scroll on their own, under the layers list's resizable box. */}
+        <div className="sidebar-scroll">
         <nav className="tabs" role="tablist">
           {TABS.map(([t, Icon, label, title]) => (
             <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => dispatch({ type: "tab", tab: t })} title={title}>
@@ -213,6 +215,7 @@ function App() {
 
         <div className="tab" hidden={tab !== "config"}>
           <ConfigTab mirror={mirror} run={run} />
+        </div>
         </div>
       </aside>
 

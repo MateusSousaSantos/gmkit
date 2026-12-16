@@ -8,7 +8,7 @@ export type Shape = "free" | "rect" | "fill";
 /** The toolbar's buttons: Paint and Erase are the free brush in that mode. */
 export type ToolButton = Mode | "rect" | "fill";
 export type Tool =
-  | { kind: "none" } // no tool: left drag pans, Alt still picks
+  | { kind: "none" } // no tool: left drag moves props and lights, Alt still picks
   | { kind: "draw"; shape: Shape }
   | { kind: "pick"; back: Shape | null }; // `back`: where the picker returns
 /** What the draw tools act on. Props and lights both select and move any object. */
@@ -137,7 +137,9 @@ export function reduce(s: EditorState, e: EditorEvent): EditorState {
       if (e.id === null || e.layer === undefined || !e.target) return { ...s, object: e.id };
       // Props and Lights share the object inspector, so either one stays open.
       const target = s.target === "props" || s.target === "lights" ? s.target : e.target;
-      return paintWith(enter({ ...s, object: e.id, layer: e.layer }, target));
+      const next = enter({ ...s, object: e.id, layer: e.layer }, target);
+      // With no tool, selecting an object keeps no tool.
+      return s.tool.kind === "none" ? next : paintWith(next);
     }
     case "area":
       return e.from === "tab" ? paintWith(enter({ ...s, area: e.id }, "areas")) : paintWith({ ...s, area: e.id });

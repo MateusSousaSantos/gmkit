@@ -5,15 +5,15 @@ The right sidebar's layer list becomes a stack of cards. The top layer is listed
 ```
 ▾ LAYERS
 ┌──────────────────────────────┐
-│ ⋮⋮ Layer 5           🔓  👁  │  ← selected: expanded
-│    Opacity ━━━━━━━━━━●  100% │
+│ ▾ ⋮⋮ Layer 5          🔓  👁 │  ← selected: one line, like the rest
+│     ▣ Torch          3/6  🗑 │  ← props and lights, 28 px rows
+│     ▣ Crate              🗑  │
 └──────────────────────────────┘
-┌ ⋮⋮ Layer 4                   ┐  ← collapsed
-┌ ⋮⋮ Layer 3              ⊘👁  ┐  ← hidden layers always show the crossed eye
-┌ ⋮⋮ Ground                    ┐
-[+ Add]  [− Remove]
+┌ ▸ ⋮⋮ Layer 4 (3)             ┐
+┌ ▸ ⋮⋮ Ground                  ┐
+[+ Add] [− Remove]  Opacity ━━● 100%   ← selected layer
+════════════ drag to resize ════════════
 ```
-
 ## Components
 
 ```mermaid
@@ -23,16 +23,19 @@ flowchart TD
   LR --> H[grip handle]
   LR --> N[name / inline rename input]
   LR --> I[lock + eye buttons]
-  LR --> O[opacity slider, selected only]
+  LP --> O[footer: Add, Remove, selected layer's opacity]
+  LP --> SZ[resize handle]
 ```
 
 | Decision | Why |
 |---|---|
 | New `src/layers/LayersPanel.tsx` and `LayerRow.tsx`; App passes `mirror`, `layers`, `layerId` and `setLayerId` | App.tsx is already long. The panel owns everything about layers. |
-| Only the selected card expands (opacity, and lock/eye always shown) | Keeps the list short. One layer is edited at a time anyway. |
+| Every card is one line; the selected layer's opacity sits in the footer beside Add/Remove (2026-12-16, Mateus) | Cards stay slim, so the props listed under a layer don't jump down when it is selected and are easier to see and drag. |
 | Lock and eye icons show on hover and on the selected card. A hidden or locked layer always shows its icon | Off states must be visible at a glance, or people paint on a layer they can't see. |
 | Icons from `lucide-react` | Tree-shaken, about 1 KB per icon. Avoids hand-drawn SVGs in the code. |
 | The section header collapses the panel (local state, not saved) | Matches the reference. Costs nothing. |
+| The list scrolls in its own box, resized by dragging the bar under it (min 120 px, remembered per machine in `localStorage`); the tabs scroll separately below | A long hierarchy no longer pushes the tabs off screen, and it can be made as tall as the work needs (2026-12-16, Mateus: "make the hierarchy bigger"). |
+| Object rows are 28 px with 24 px thumbnails, 13 px text | Bigger targets for selecting and dragging props. |
 
 ## Drag to reorder
 

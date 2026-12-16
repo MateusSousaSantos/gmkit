@@ -25,12 +25,45 @@ interface Props {
   run(p: Promise<unknown>): void;
 }
 
-/** Layer cards, top layer first. Drag a grip to reorder (design/layers-ui.md). */
 /** Pointer travel (px) before a press on an object row becomes a drag. */
 const DRAG_PX = 4;
+/** List box height: default, minimum, and where it is remembered (per machine, not map data). */
+const LIST_PX = 320;
+const MIN_LIST_PX = 120;
+const LIST_KEY = "gmkit.layersHeight";
+
+/** Height of the scrolling list, changed by dragging the bar under it. */
+function useListHeight() {
+  const [height, setHeight] = useState(() => Number(localStorage.getItem(LIST_KEY)) || LIST_PX);
+  const start = useRef<{ y: number; h: number } | null>(null);
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    start.current = { y: e.clientY, h: height };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const s = start.current;
+    if (!s) return;
+    // Leave room for the tabs below.
+    const max = Math.max(MIN_LIST_PX, window.innerHeight - 240);
+    setHeight(Math.min(max, Math.max(MIN_LIST_PX, s.h + e.clientY - s.y)));
+  };
+  const onPointerUp = () => {
+    if (!start.current) return;
+    start.current = null;
+    setHeight((h) => {
+      localStorage.setItem(LIST_KEY, String(Math.round(h)));
+      return h;
+    });
+  };
+  return { height, handle: { onPointerDown, onPointerMove, onPointerUp, onLostPointerCapture: onPointerUp } };
+}
+
+/** Layer cards, top layer first, in a resizable scroll box. Drag a grip to reorder (design/layers-ui.md). */
 
 export function LayersPanel({ mirror, layers, selected, onSelect, selectedObject, onSelectObject, run }: Props) {
   const [open, setOpen] = useState(true);
+  const { height, handle } = useListHeight();
   const library = useLibrary();
   // Layers whose objects are listed; the selected layer and the selected object's layer open by themselves.
   const [expanded, setExpanded] = useState<Set<LayerId>>(() => new Set());
@@ -120,6 +153,13 @@ export function LayersPanel({ mirror, layers, selected, onSelect, selectedObject
   const active = layers[index];
   const last = layers.length - 1;
 
+  /** Sends the previewed opacity as one undoable EditLayer; its echo replaces the preview. */
+  const commitOpacity = () => {
+    if (!active) return;
+    const cur = { name: active.name, opacity: active.opacity };
+    run(api.apply({ type: "EditLayer", layer: active.id, old: cur, new: cur }));
+  };
+
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
     const from = top.findIndex((l) => l.id === active.id);
@@ -150,7 +190,7 @@ export function LayersPanel({ mirror, layers, selected, onSelect, selectedObject
             onDragEnd={onDragEnd}
           >
             <SortableContext items={shown.map((l) => l.id)} strategy={verticalListSortingStrategy}>
-              <ul className="layers" role="listbox" aria-label="Layers">
+              <ul className="layers" role="listbox" aria-label="Layers" style={{ height }}>
                 {shown.map((l, i) => (
                   <LayerRow
                     key={l.id}
@@ -206,7 +246,24 @@ export function LayersPanel({ mirror, layers, selected, onSelect, selectedObject
             >
               <Minus size={14} /> Remove
             </button>
+            {active && (
+              <label className="opacity" title={`Opacity of ${active.name}`}>
+                <span className="prop">Opacity</span>
+                {/* Moves preview live; release commits one undoable EditLayer. */}
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(active.opacity * 100)}
+                  onChange={(e) => mirror.preview(active.id, { opacity: Number(e.target.value) / 100 })}
+                  onPointerUp={commitOpacity}
+                  onKeyUp={commitOpacity}
+                />
+                <span>{Math.round(active.opacity * 100)}%</span>
+              </label>
+            )}
           </div>
+          <div className="resize-bar" role="separator" aria-orientation="horizontal" title="Drag to resize the layers list" {...handle} />
         </>
       )}
     </section>

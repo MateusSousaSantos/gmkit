@@ -7,9 +7,10 @@ All of this is driven by one state machine: [editor-state.md](editor-state.md).
 | Decision | Why |
 |---|---|
 | Clicking the selected tool's button deselects it ("no tool") | A quick way to stop editing without picking another tool. Shortcut keys still only select. |
-| No tool: left drag pans, right button does nothing, Alt + click still picks | Safe for looking around a map; picking a terrain, wall, light or area selects Paint again. |
+| No tool: left click selects a prop or light and left drag moves it (any tab), right button does nothing, Alt + click still picks; pan with the middle button or Space + drag | Props are the thing most often nudged while looking around; selecting one keeps no tool, picking a terrain, wall, light or area selects Paint again. |
 | The picker button keeps toggling back to the previous tool (or to no tool) | Unchanged behaviour. |
 | Right sidebar is a fixed 380 px, not resizable | Wide enough for swatches and layer cards; one less control. |
+| Tiles tab swatches (terrains and walls) sit 6 per row, square, stretched to fill the row | Even rows with no ragged gap at the right edge (Mateus chose). |
 
 ## Sidebar tabs
 
@@ -40,7 +41,7 @@ flowchart LR
 |---|---|
 | Tabs are icon plus one-word label, same as the top bar | One button pattern across the editor. |
 | The tab and the draw target follow each other | What the tools paint is always the open tab's thing; shortcuts and Alt-picking open the right tab. |
-| Layers stay above the tabs, hidden in Config | Tiles, walls, lights and props all go on the selected layer. |
+| Layers stay above the tabs, in their own resizable box ([layers-ui.md](layers-ui.md)) | Tiles, walls, lights and props all go on the selected layer; the tabs scroll on their own below. |
 | Walls live in the Tiles tab | Walls are painted with the same tools and per layer, like terrains. |
 | Config replaces the Settings button and the old settings dialog | Settings sit beside the map, so their effect is visible while editing. |
 | Tabs stay mounted when hidden | Scroll and open sections survive switching. |

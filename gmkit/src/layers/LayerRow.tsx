@@ -2,17 +2,35 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, ChevronRight, Eye, EyeOff, GripVertical, Lock, LockOpen, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Lock,
+  LockOpen,
+  Trash2,
+} from "lucide-react";
 import { api } from "../map/api";
 import { objectName } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { LayerId, LayerProps, LibraryEntry, LibraryId, MapObject, ObjectId } from "../map/types";
+import type {
+  LayerId,
+  LayerProps,
+  LibraryEntry,
+  LibraryId,
+  MapObject,
+  ObjectId,
+} from "../map/types";
 import { hex } from "../tabs/LightsTab";
 import { useImageUrl } from "../tabs/PropsTab";
 import type { CSSProperties, PointerEvent } from "react";
 
 /** Where a dragged object row would land: above or below a row, or on top of a layer. */
-export type ObjectDrop = { layer: LayerId; object: ObjectId; above: boolean } | { layer: LayerId; object: null };
+export type ObjectDrop =
+  | { layer: LayerId; object: ObjectId; above: boolean }
+  | { layer: LayerId; object: null };
 
 interface Props {
   mirror: MapMirror;
@@ -35,10 +53,25 @@ interface Props {
   run(p: Promise<unknown>): void;
 }
 
-/** One layer card. Selected cards expand to show opacity. */
+/** One layer card, always one line; opacity lives in the panel footer (design/layers-ui.md). */
 export function LayerRow(props: Props) {
-  const { mirror, layer: l, selected, onSelect, onStep, open, onToggleOpen, run } = props;
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const {
+    layer: l,
+    selected,
+    onSelect,
+    onStep,
+    open,
+    onToggleOpen,
+    run,
+  } = props;
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
     id: l.id,
     disabled: l.locked,
   });
@@ -47,15 +80,33 @@ export function LayerRow(props: Props) {
 
   // Keep keyboard focus on the selected card when ↑/↓ moves the selection.
   useEffect(() => {
-    if (selected && card.current?.parentElement?.contains(document.activeElement)) card.current.focus();
+    if (
+      selected &&
+      card.current?.parentElement?.contains(document.activeElement)
+    )
+      card.current.focus();
   }, [selected]);
 
   const edit = (props: Partial<LayerProps>) => {
     const cur = { name: l.name, opacity: l.opacity };
-    run(api.apply({ type: "EditLayer", layer: l.id, old: cur, new: { ...cur, ...props } }));
+    run(
+      api.apply({
+        type: "EditLayer",
+        layer: l.id,
+        old: cur,
+        new: { ...cur, ...props },
+      }),
+    );
   };
   const setView = (view: { visible?: boolean; locked?: boolean }) =>
-    run(api.setLayerView({ layer: l.id, visible: l.visible, locked: l.locked, ...view }));
+    run(
+      api.setLayerView({
+        layer: l.id,
+        visible: l.visible,
+        locked: l.locked,
+        ...view,
+      }),
+    );
   const toggleLock = () => setView({ locked: !l.locked });
   const toggleVisible = () => setView({ visible: !l.visible });
   const stop = (fn: () => void) => (e: MouseEvent) => {
@@ -64,7 +115,7 @@ export function LayerRow(props: Props) {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.target !== e.currentTarget) return; // keys inside the grip, slider or rename input
+    if (e.target !== e.currentTarget) return; // keys inside the grip or rename input
     if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return; // Shift+L etc. are app shortcuts
     const actions: Record<string, () => void> = {
       ArrowUp: () => onStep(-1),
@@ -96,17 +147,26 @@ export function LayerRow(props: Props) {
       onKeyDown={onKeyDown}
     >
       <div className="layer-head">
-        <button
-          className="icon chevron"
-          title={open ? "Hide props and lights" : "Show props and lights"}
-          disabled={l.objects.length === 0}
-          onClick={stop(onToggleOpen)}
-        >
-          {open && l.objects.length ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </button>
+        {l.objects.length > 0 ? (
+          <button
+            className="icon chevron"
+            title={open ? "Hide props and lights" : "Show props and lights"}
+            onClick={stop(onToggleOpen)}
+          >
+            {open && l.objects.length ? (
+              <ChevronDown size={14} />
+            ) : (
+              <ChevronRight size={14} />
+            )}
+          </button>
+        ) : null}
         <button
           className="icon grip"
-          title={l.locked ? "Locked layers can't be moved" : "Drag to reorder (Space, then ↑/↓)"}
+          title={
+            l.locked
+              ? "Locked layers can't be moved"
+              : "Drag to reorder (Space, then ↑/↓)"
+          }
           {...attributes}
           {...listeners}
           disabled={l.locked}
@@ -125,40 +185,42 @@ export function LayerRow(props: Props) {
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") e.currentTarget.value = l.name;
-              if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape" || e.key === "Enter")
+                e.currentTarget.blur();
             }}
           />
         ) : (
-          <span className="name" title="Double-click or F2 to rename" onDoubleClick={() => setRenaming(true)}>
+          <span
+            className="name"
+            title="Double-click or F2 to rename"
+            onDoubleClick={() => setRenaming(true)}
+          >
             {l.name}
-            {!open && l.objects.length > 0 && <span className="count"> ({l.objects.length})</span>}
+            {!open && l.objects.length > 0 && (
+              <span className="count"> ({l.objects.length})</span>
+            )}
           </span>
         )}
-        <button className={`icon toggle${l.locked ? " shown" : ""}`} title="Lock (L)" onClick={stop(toggleLock)}>
+        <button
+          className={`icon toggle${l.locked ? " shown" : ""}`}
+          title="Lock (L)"
+          onClick={stop(toggleLock)}
+        >
           {l.locked ? <Lock size={14} /> : <LockOpen size={14} />}
         </button>
-        <button className={`icon toggle${l.visible ? "" : " shown"}`} title="Visible (H)" onClick={stop(toggleVisible)}>
+        <button
+          className={`icon toggle${l.visible ? "" : " shown"}`}
+          title="Visible (H)"
+          onClick={stop(toggleVisible)}
+        >
           {l.visible ? <Eye size={14} /> : <EyeOff size={14} />}
         </button>
       </div>
-      {selected && (
-        <label className="opacity" onClick={(e) => e.stopPropagation()}>
-          <span className="prop">Opacity</span>
-          {/* Moves preview live; release commits one undoable EditLayer. */}
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(l.opacity * 100)}
-            onChange={(e) => mirror.preview(l.id, { opacity: Number(e.target.value) / 100 })}
-            onPointerUp={() => edit({})}
-            onKeyUp={() => edit({})}
-          />
-          <span>{Math.round(l.opacity * 100)}%</span>
-        </label>
-      )}
       {open && l.objects.length > 0 && (
-        <ul className="layer-objects" aria-label={`Props and lights on ${l.name}`}>
+        <ul
+          className="layer-objects"
+          aria-label={`Props and lights on ${l.name}`}
+        >
           {/* Top of the list is drawn on top. */}
           {[...l.objects].reverse().map((o) => (
             <ObjectRow key={o.id} {...props} object={o} />
@@ -170,19 +232,39 @@ export function LayerRow(props: Props) {
 }
 
 /** One prop or light under its layer: icon, name, light radii, delete. Drag it to reorder or move. */
-function ObjectRow({ object: o, layer: l, selectedObject, onSelectObject, onObjectPress, drop, dragging, library, run }: Props & { object: MapObject }) {
+function ObjectRow({
+  object: o,
+  layer: l,
+  selectedObject,
+  onSelectObject,
+  onObjectPress,
+  drop,
+  dragging,
+  library,
+  run,
+}: Props & { object: MapObject }) {
   const url = useImageUrl(o.sprite);
   const light = o.light;
-  const target = drop?.object === o.id ? (drop.above ? " drop-above" : " drop-below") : "";
+  const target =
+    drop?.object === o.id ? (drop.above ? " drop-above" : " drop-below") : "";
   return (
     <li
       className={`object-row${o.id === selectedObject ? " on" : ""}${light && !light.on ? " off" : ""}${o.id === dragging ? " dragging" : ""}${target}`}
-      style={light ? ({ "--light-color": hex(light.color) } as CSSProperties) : undefined}
+      style={
+        light
+          ? ({ "--light-color": hex(light.color) } as CSSProperties)
+          : undefined
+      }
       data-object={o.id}
       data-layer={l.id}
-      title={o.hidden ? "Hidden from players" : "Drag to reorder, or onto another layer to move it"}
+      title={
+        o.hidden
+          ? "Hidden from players"
+          : "Drag to reorder, or onto another layer to move it"
+      }
       onPointerDown={(e) => {
-        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+        if (e.button !== 0 || (e.target as HTMLElement).closest("button"))
+          return;
         e.stopPropagation();
         onObjectPress(o.id, e);
       }}
@@ -191,8 +273,17 @@ function ObjectRow({ object: o, layer: l, selectedObject, onSelectObject, onObje
         onSelectObject(o.id);
       }}
     >
-      {o.sprite ? <span className="thumb" style={{ backgroundImage: url && `url(${url})` }} /> : <span className="dot" />}
-      <span className="name">{objectName(o, o.sprite ? library[o.sprite]?.name : undefined)}</span>
+      {o.sprite ? (
+        <span
+          className="thumb"
+          style={{ backgroundImage: url && `url(${url})` }}
+        />
+      ) : (
+        <span className="dot" />
+      )}
+      <span className="name">
+        {objectName(o, o.sprite ? library[o.sprite]?.name : undefined)}
+      </span>
       {o.hidden && <EyeOff size={12} />}
       {light && (
         <span className="radius">
@@ -206,7 +297,15 @@ function ObjectRow({ object: o, layer: l, selectedObject, onSelectObject, onObje
         disabled={l.locked}
         onClick={(e) => {
           e.stopPropagation();
-          run(api.apply({ type: "EditObject", layer: l.id, index: 0, old: o, new: null }));
+          run(
+            api.apply({
+              type: "EditObject",
+              layer: l.id,
+              index: 0,
+              old: o,
+              new: null,
+            }),
+          );
         }}
       >
         <Trash2 size={12} />

@@ -38,7 +38,7 @@ stateDiagram-v2
 
 ## Target and tab
 
-Target (tiles, walls, props, lights, areas) is an orthogonal region: W, P, L, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props and Lights act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light ([hierarchy.md](hierarchy.md)). Entering Areas shows the area overlay.
+Target (tiles, walls, props, lights, areas) is an orthogonal region: W, P, L, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props and Lights act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light ([hierarchy.md](hierarchy.md)). Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay.
 
 ```mermaid
 stateDiagram-v2
