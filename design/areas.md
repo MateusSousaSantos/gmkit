@@ -124,7 +124,7 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | Openings are derived from walls and areas, never stored | Removing a wall opens it, building one closes it; windows later are a wall kind that blocks movement but not light, and need nothing here. |
-| The opening is an area light: 8 points along it, 0.05 tile past it on the side the light falls to, one per pixel by Bayer threshold (like a light's disc, [lighting.md](lighting.md) Shadows); polygons masked to that side | Each point sees the whole side, so light spreads evenly from the gap with no cone or triangles beside the jambs (Mateus 2026-12-09); interior walls still cast soft shadows. A shaft never brightens the side it comes from. |
+| The opening is an area light: 8 points along it, 0.05 tile past it on the side the light falls to, each adding an eighth (like a light's disc, [lighting.md](lighting.md) Shadows); polygons masked to that side | Each point sees the whole side, so light spreads evenly from the gap with no cone or triangles beside the jambs (Mateus 2026-12-09); interior walls still cast soft shadows. A shaft never brightens the side it comes from. |
 | Falloff measured from the opening segment, full for the first tile then the dim bands | A wide gap lights evenly along its width and reads like the other lights. |
 | In: map ambient; out: the area's own ambient | Day gives a bright shaft in, night a dim blue one; a dark house (black ambient) sends nothing out. |
 | One `opening_reach` per area, both ways, default 4, in the area modal; rooms use their building's | A cellar can be sealed (0), a barn with big doors can take more. |

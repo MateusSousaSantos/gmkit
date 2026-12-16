@@ -113,6 +113,8 @@ export interface MapObject {
   /** Library image drawn centered on `pos`. */
   sprite: LibraryId | null;
   light: ObjLight | null;
+  /** The sprite's outline stops light: the prop casts a shadow (design/hierarchy.md, Prop shadows). */
+  blocks_light: boolean;
 }
 
 /** An object before it is placed: everything but its id and position. */
@@ -207,7 +209,7 @@ export type Command =
 /** Mirrors `LibraryEntry` in library.rs. */
 export interface LibraryEntry {
   name: string;
-  kind: "TerrainAtlas" | "WallAtlas" | "Prop";
+  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap";
   file: string;
   tag: string;
   /** Terrain atlases: library id of the `<atlas>_variants` sheet (3×3 alternate full tiles). */
@@ -220,6 +222,10 @@ export interface LibraryEntry {
   color?: number;
   /** Props: light copied onto the object when placed. */
   light?: ObjLight;
+  /** Props: `blocks_light` copied onto the object when placed. */
+  blocks_light?: boolean;
+  /** Props: library id of the image's `_n.png` normal map (design/normal-maps.md). */
+  normal?: LibraryId;
   /** Props: `[w, h]` on the map in tiles; missing = the PNG's size at 32 px per tile. */
   size?: [number, number];
   /** Props with variants: the variant entries in picker order, first = default. */

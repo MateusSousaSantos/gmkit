@@ -334,6 +334,8 @@ pub struct MapObject {
     /// Library image drawn centered on `pos`.
     pub sprite: Option<LibraryId>,
     pub light: Option<ObjLight>,
+    /// The sprite's outline stops light: the prop casts a shadow (design/hierarchy.md, Prop shadows).
+    pub blocks_light: bool,
 }
 
 /// Light inside an area (design/areas.md).

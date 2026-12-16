@@ -4,6 +4,17 @@ import { Container, Sprite, Texture } from "pixi.js";
 import { api, libraryImage } from "../map/api";
 import type { LibraryEntry, LibraryId, MapObject, ObjectId } from "../map/types";
 import { TILE_SIZE } from "./dualgrid";
+import { objectPoint } from "../map/mirror";
+
+/** Most corners a prop's outline keeps; rounder props are simplified to this. */
+const OUTLINE_POINTS = 16;
+/** The placeholder square's outline, as a share of its 1-tile box. */
+const PLACEHOLDER_OUTLINE: [number, number][] = [
+  [-0.375, -0.375],
+  [0.375, -0.375],
+  [0.375, 0.375],
+  [-0.375, 0.375],
+];
 
 /** Hidden (GM-only) props are drawn see-through in the editor. */
 const HIDDEN_ALPHA = 0.5;
@@ -11,6 +22,8 @@ const HIDDEN_ALPHA = 0.5;
 /** Prop images by library id: the image once loaded, a 1-tile square in the prop's color until then. */
 export class PropTextures {
   private textures = new Map<string, Texture>();
+  /** Convex hull of each loaded image's opaque pixels, in shares of its box from the center. */
+  private outlines = new Map<LibraryId, [number, number][]>();
   private loading = new Set<LibraryId>();
   private entries: Record<LibraryId, LibraryEntry> = {};
   private alive = true;
@@ -35,6 +48,12 @@ export class PropTextures {
     return [t.width / TILE_SIZE, t.height / TILE_SIZE];
   }
 
+  /** A prop's normal map once loaded; null if it has none or it is still loading (design/normal-maps.md). */
+  normal(id: LibraryId): Texture | null {
+    const n = this.entries[id]?.normal;
+    return n ? (this.textures.get(n) ?? (this.get(n), null)) : null;
+  }
+
   get(id: LibraryId): Texture {
     const loaded = this.textures.get(id);
     if (loaded) return loaded;
@@ -53,11 +72,21 @@ export class PropTextures {
     try {
       const bitmap = await createImageBitmap(await libraryImage(id));
       if (!this.alive) return;
+      this.outlines.set(id, opaqueHull(bitmap));
       this.textures.set(id, Texture.from(bitmap, true));
       this.onChange();
     } catch (err) {
       console.warn(`prop ${id} unavailable, using its color:`, err);
     }
+  }
+
+  /**
+   * A prop's outline in shares of its box, centered (design/hierarchy.md, Prop shadows). The same
+   * array until the image loads, so callers can tell when it changed.
+   */
+  outline(id: LibraryId): [number, number][] {
+    this.get(id);
+    return this.outlines.get(id) ?? PLACEHOLDER_OUTLINE;
   }
 
   destroy() {
@@ -77,6 +106,70 @@ function placeholderProp(color: number) {
   ctx.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
   ctx.fillRect(6, 6, TILE_SIZE - 12, TILE_SIZE - 12);
   return Texture.from(canvas, true);
+}
+
+/**
+ * Convex hull of the pixels with alpha ≥ 50 %, in shares of the image from its center, at most
+ * `OUTLINE_POINTS` corners. Wound so the signed area (x right, y down) is positive.
+ */
+function opaqueHull(bitmap: ImageBitmap): [number, number][] {
+  const { width: w, height: h } = bitmap;
+  const ctx = new OffscreenCanvas(w, h).getContext("2d")!;
+  ctx.drawImage(bitmap, 0, 0);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  // Per row, the outer corners of its first and last opaque pixel: enough for the hull.
+  const pts: [number, number][] = [];
+  for (let y = 0; y < h; y++) {
+    let first = -1;
+    let last = -1;
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] < 128) continue;
+      if (first < 0) first = x;
+      last = x;
+    }
+    if (first < 0) continue;
+    pts.push([first, y], [first, y + 1], [last + 1, y], [last + 1, y + 1]);
+  }
+  if (pts.length === 0) return PLACEHOLDER_OUTLINE;
+  const hull = simplify(convexHull(pts), OUTLINE_POINTS);
+  return hull.map(([x, y]) => [x / w - 0.5, y / h - 0.5]);
+}
+
+/** Monotone chain; positive signed area with x right, y down. */
+export function convexHull(points: [number, number][]): [number, number][] {
+  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list: [number, number][]) => {
+    const out: [number, number][] = [];
+    for (const q of list) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], q) <= 0) out.pop();
+      out.push(q);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(p), ...half(p.reverse())];
+}
+
+/** Drops the corner adding the least area until `max` are left (Visvalingam). */
+function simplify(hull: [number, number][], max: number) {
+  const h = [...hull];
+  const area = (i: number) => {
+    const [a, b, c] = [h[(i + h.length - 1) % h.length], h[i], h[(i + 1) % h.length]];
+    return Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  };
+  while (h.length > max) {
+    let best = 0;
+    for (let i = 1; i < h.length; i++) if (area(i) < area(best)) best = i;
+    h.splice(best, 1);
+  }
+  return h;
+}
+
+/** A light-blocking prop's outline on the map, tile units (design/hierarchy.md, Prop shadows). */
+export function propOutline(o: MapObject, textures: PropTextures): [number, number][] {
+  const [w, h] = textures.size(o.sprite!);
+  return textures.outline(o.sprite!).map(([u, v]) => objectPoint(o, [u * w, v * h]));
 }
 
 /** Places a sprite for an object: centered on its position, rotated and scaled. */

@@ -331,6 +331,7 @@ mod tests {
             hidden: false,
             sprite: Some("builtin:props/torch".into()),
             light: Some(ObjLight { offset: (0.0, -0.3), bright: 9.0, dim: 8.0, color: 0xffb060, anim: LightAnim::Flicker, shadows: true, on: true }),
+            blocks_light: true,
         }
     }
 

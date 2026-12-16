@@ -8,6 +8,9 @@ import type { AreaId, Light, ObjectId, Seg } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { api } from "../map/api";
 import { TILE_SIZE } from "./dualgrid";
+import { NormalPass } from "./normals";
+import { propOutline } from "./props";
+import type { PropTextures } from "./props";
 import { drawAreaAmbient, drawAreaMask, drawCellsMask, hasIndoorAmbient, openings, ownAmbient } from "./areas";
 import type { Opening } from "./areas";
 
@@ -37,7 +40,7 @@ const FILL = 0.3;
  * Full light inside `uBright`, then 7 bands (70, 60 … 10 %) out to `uDim`, measured from the segment
  * uA–uB: a point for a light, the opening for daylight through it (design/areas.md). World px.
  * Band edges are Bayer-dithered (design/lighting.md "Look"). With `uSlots` > 0 the mesh is one of a
- * light's disc samples and only draws the pixels whose Bayer threshold picks sample `uSlot`.
+ * light's `uSlots` disc samples and adds 1/`uSlots` of the light; the samples average into soft edges.
  */
 const fragment = /* glsl */ `
 precision highp float;
@@ -46,6 +49,10 @@ out vec4 finalColor;
 // World px = gl_FragCoord * xy + zw. Taken from the fragment, not interpolated per mesh, so every
 // disc sample's mesh sees the exact same world pixel and picks the same sample.
 uniform vec4 uFragToWorld;
+uniform vec2 uScreen;
+uniform float uShade;
+// Props' normals, rgb = n * 0.5 + 0.5, x right, y down, z toward the camera (design/normal-maps.md).
+uniform sampler2D uNormals;
 
 uniform vec2 uA;
 uniform vec2 uB;
@@ -55,6 +62,8 @@ uniform vec3 uLightColor;
 uniform float uIntensity;
 uniform float uSlot;
 uniform float uSlots;
+// 1: only the pixels of props (alpha set in the normal buffer); relights a prop over its own shadow.
+uniform float uPropOnly;
 
 // 8x8 Bayer threshold in [0, 1), anchored to world pixels so the pattern stays put on the map.
 // Arithmetic, not a lookup table: the array constructor fails to compile under Pixi.
@@ -64,15 +73,19 @@ float bayer8(vec2 a) { return (bayer2(a * 0.25) * 0.25 + bayer2(a * 0.5)) * 0.25
 const float DITHER_PX = 16.0;
 // Bands between bright and dim; each is 10 % of the light.
 const float STEPS = 7.0;
+// Height of every light above the ground, world px (1 tile), and the most a face turned toward it gains.
+const float LIGHT_HEIGHT = 32.0;
+const float MAX_BOOST = 1.5;
 
 void main(void) {
   vec2 vPos = gl_FragCoord.xy * uFragToWorld.xy + uFragToWorld.zw;
   float b = bayer8(vPos);
-  if (uSlots > 0.0 && floor(b * uSlots) != uSlot) discard;
+  if (uPropOnly > 0.5 && (uShade < 0.5 || texture(uNormals, gl_FragCoord.xy / uScreen).a < 0.5)) discard;
   // Measured from the art pixel's center so band edges follow the pixel grid.
   vec2 p = floor(vPos) + 0.5;
   vec2 ab = uB - uA;
-  float d = distance(p, uA + ab * clamp(dot(p - uA, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0));
+  vec2 q = uA + ab * clamp(dot(p - uA, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
+  float d = distance(p, q);
   // Band position: 0 at uDim, STEPS at uBright, above it inside.
   float bandPx = max(uDim - uBright, 0.001) / STEPS;
   float x = (uDim - d) / bandPx;
@@ -80,8 +93,20 @@ void main(void) {
   float t = b + 0.5 / 64.0 - 0.5;
   float band = clamp(ceil(x + clamp(t * DITHER_PX / bandPx, -0.5, 0.5)), 0.0, STEPS + 1.0);
   float level = band > STEPS ? 1.0 : 0.1 * band;
+  if (uShade > 0.5) {
+    vec3 n = texture(uNormals, gl_FragCoord.xy / uScreen).rgb * 2.0 - 1.0;
+    // Flat pixels keep today's look exactly; the rest are shaded and cut back into 10 % steps.
+    if (length(n.xy) > 0.02) {
+      vec3 l = normalize(vec3(q - p, LIGHT_HEIGHT));
+      float k = clamp(dot(normalize(n), l) / l.z, 0.0, MAX_BOOST);
+      level = clamp(floor(level * k * 10.0 + 0.5 + t) * 0.1, 0.0, 1.0);
+    }
+  }
   // Alpha 0: additive blending leaves the target's alpha at 1.
-  finalColor = vec4(uLightColor * level * uIntensity, 0.0);
+  // A disc sample adds its share: the samples average into a smooth shadow edge. Picking one
+  // sample per pixel by a dither pattern made stripes and moiré when zoomed out.
+  float share = uSlots > 0.0 ? 1.0 / uSlots : 1.0;
+  finalColor = vec4(uLightColor * level * uIntensity * share, 0.0);
 }
 `;
 
@@ -191,6 +216,57 @@ function clip(ax: number, ay: number, bx: number, by: number, x0: number, y0: nu
   return [ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy];
 }
 
+/** A prop that blocks light (design/hierarchy.md, Prop shadows): its outline in tile units. */
+interface Occluder {
+  id: ObjectId;
+  points: [number, number][];
+  /** Bounding box x0, y0, x1, y1. */
+  box: [number, number, number, number];
+  /** Changes whenever the outline does; part of the cache key of polygons it shadows. */
+  key: string;
+}
+
+/** Whether (x, y) is inside a convex outline. */
+function inside(points: [number, number][], x: number, y: number) {
+  let sign = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = points[i];
+    const [bx, by] = points[(i + 1) % points.length];
+    const c = Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
+    if (c === 0) continue;
+    if (sign !== 0 && c !== sign) return false;
+    sign = c;
+  }
+  return true;
+}
+
+/** Every edge of each outline: the prop's whole footprint is in its shadow (design/hierarchy.md, Prop shadows). */
+function outlineEdges(occluders: Occluder[]): Seg[] {
+  return occluders.flatMap(({ points }) => points.map((a, i) => ({ a, b: points[(i + 1) % points.length] })));
+}
+
+/** The edges of each outline facing away from (x, y): daylight through openings stops on a prop's far side. */
+function farEdges(occluders: Occluder[], x: number, y: number): Seg[] {
+  const segs: Seg[] = [];
+  for (const { points } of occluders) {
+    let area = 0;
+    for (let i = 0; i < points.length; i++) {
+      const [ax, ay] = points[i];
+      const [bx, by] = points[(i + 1) % points.length];
+      area += ax * by - bx * ay;
+    }
+    const s = Math.sign(area);
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      // Outward normal (s·ey, −s·ex); far side when the point is behind the edge's line.
+      const [nx, ny] = [s * (b[1] - a[1]), -s * (b[0] - a[0])];
+      if (nx * (a[0] - x) + ny * (a[1] - y) > 0) segs.push({ a, b });
+    }
+  }
+  return segs;
+}
+
 /** Intensity multiplier for animated lights; `phase` keeps lights out of step. */
 function intensity(l: Light, time: number) {
   const ph = (l.id * 2.39996) % (2 * Math.PI);
@@ -220,6 +296,8 @@ interface LightMeshes {
   fillGroup: Container;
   fillMask: Graphics;
   fills: Mesh<Geometry, Shader>[];
+  /** Per light-blocking prop the light reaches: its outline, lit on the prop's own pixels only. */
+  props: Mesh<Geometry, Shader>[];
   key: string;
   /** Area the fill mask was drawn for, with the areas version. */
   maskKey: string;
@@ -243,7 +321,15 @@ export class LightPass {
   private texture = RenderTexture.create({ width: 1, height: 1 });
   private meshes = new Map<ObjectId, LightMeshes>();
   /** Shared by every light mesh's shader; set once per frame from the camera. */
-  private view = new UniformGroup({ uFragToWorld: { value: new Float32Array(4), type: "vec4<f32>" } });
+  private view = new UniformGroup({
+    uFragToWorld: { value: new Float32Array(4), type: "vec4<f32>" },
+    /** Render target size in device px, to read the normal buffer at gl_FragCoord. */
+    uScreen: { value: new Float32Array(2), type: "vec2<f32>" },
+    /** 1 when the normal buffer was drawn this frame (design/normal-maps.md). */
+    uShade: { value: 0, type: "f32" },
+  });
+  /** Props' normals, read by every light mesh. */
+  private normals: NormalPass;
   /** Bumped when areas or their cells change; fill masks drawn for an older version are redrawn. */
   private areasVersion = 0;
   /** Areas with their own ambient, drawn over the cleared map ambient before lights add (design/areas.md). */
@@ -258,6 +344,10 @@ export class LightPass {
   private version = 0;
   private fetching = false;
   private enabled = false;
+  /** Light-blocking props on visible layers, rebuilt each frame from the mirror. */
+  private occluders: Occluder[] = [];
+  private occluderCache = new Map<ObjectId, { sig: string; outline: [number, number][]; occluder: Occluder }>();
+  private occluderSeq = 0;
   /** A light being dragged in from the panel, lit like a placed one. */
   ghost: Light | null = null;
   private unsubscribe: () => void;
@@ -265,7 +355,9 @@ export class LightPass {
   constructor(
     private app: Application,
     private mirror: MapMirror,
+    private props: PropTextures,
   ) {
+    this.normals = new NormalPass(app, mirror, props);
     this.root.addChild(this.inner);
     this.inner.addChild(this.areaAmbient);
     this.sprite.texture = this.texture;
@@ -290,6 +382,7 @@ export class LightPass {
     for (const { group } of this.shafts) group.destroy({ children: true });
     this.areaAmbient.destroy();
     this.texture.destroy(true);
+    this.normals.destroy();
   }
 
   get isEnabled() {
@@ -324,6 +417,9 @@ export class LightPass {
     f[0] = f[1] = 1 / (resolution * s);
     f[2] = -world.x / s;
     f[3] = -world.y / s;
+    this.view.uniforms.uScreen[0] = width * resolution;
+    this.view.uniforms.uScreen[1] = height * resolution;
+    this.view.uniforms.uShade = this.normals.update(world, width, height, resolution) ? 1 : 0;
 
     if (this.areasDirty) {
       this.areasDirty = false;
@@ -331,9 +427,44 @@ export class LightPass {
     }
     const a = ambient_level;
     const rgb = [(ambient >> 16) & 255, (ambient >> 8) & 255, ambient & 255].map((c) => (c / 255) * a);
+    this.syncOccluders();
     this.syncMeshes(time);
     this.syncShafts(rgb);
     this.app.renderer.render({ container: this.root, target: this.texture, clear: true, clearColor: [...rgb, 1] });
+  }
+
+  private syncOccluders() {
+    const seen = new Set<ObjectId>();
+    this.occluders = [];
+    for (const layer of this.mirror.layers) {
+      if (!layer.visible) continue;
+      for (const o of layer.objects) {
+        if (!o.blocks_light || !o.sprite) continue;
+        seen.add(o.id);
+        const local = this.props.outline(o.sprite!);
+        const sig = `${o.pos},${o.rotation},${o.scale},${o.sprite}`;
+        let c = this.occluderCache.get(o.id);
+        if (!c || c.sig !== sig || c.outline !== local) {
+          const points = propOutline(o, this.props);
+          const xs = points.map((p) => p[0]);
+          const ys = points.map((p) => p[1]);
+          const box: Occluder["box"] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+          c = { sig, outline: local, occluder: { id: o.id, points, box, key: `${o.id}:${++this.occluderSeq}` } };
+          this.occluderCache.set(o.id, c);
+        }
+        this.occluders.push(c.occluder);
+      }
+    }
+    for (const id of this.occluderCache.keys()) if (!seen.has(id)) this.occluderCache.delete(id);
+  }
+
+  /** Light-blocking props a caster reaches, minus its own and any it stands inside. */
+  private occludersFor(l: Caster, own: ObjectId | null): Occluder[] {
+    const [cx, cy] = l.pos;
+    const r = l.dim + 0.5 + SOURCE_RADIUS;
+    return this.occluders.filter(
+      (o) => o.id !== own && o.box[0] < cx + r && o.box[2] > cx - r && o.box[1] < cy + r && o.box[3] > cy - r && !inside(o.points, cx, cy),
+    );
   }
 
   private syncMeshes(time: number) {
@@ -354,7 +485,7 @@ export class LightPass {
         const fillMask = new Graphics();
         fillGroup.addChild(fillMask);
         fillGroup.setMask({ mask: fillMask });
-        m = { lit: [], fillGroup, fillMask, fills: [], key: "", maskKey: "" };
+        m = { lit: [], fillGroup, fillMask, fills: [], props: [], key: "", maskKey: "" };
         for (let k = 0; k < SAMPLES; k++) {
           m.lit.push(this.newMesh());
           m.fills.push(this.newMesh());
@@ -365,10 +496,11 @@ export class LightPass {
       }
       const area = l.shadows ? this.fillArea(l) : null;
       const ready = !l.shadows || !missing || !this.overlaps(l, missing);
-      const key = `${l.pos},${l.dim},${l.shadows},${this.version}`;
+      const occluders = l.shadows ? this.occludersFor(l, l.id) : [];
+      const key = `${l.pos},${l.dim},${l.shadows},${this.version},${occluders.map((o) => o.key)}`;
       if (ready && m.key !== key) {
         m.key = key;
-        this.setLightPolygons(m, l);
+        this.setLightPolygons(m, l, occluders);
       }
       const maskKey = `${area},${this.areasVersion}`;
       if (area !== null && m.maskKey !== maskKey) {
@@ -379,6 +511,8 @@ export class LightPass {
       const slots = l.shadows ? SAMPLES : 0;
       const f = intensity(l, time);
       m.lit.forEach((mesh, k) => this.setLightUniforms(mesh, l, k, slots, f));
+      // With a fill, the prop already gets 30 % from it under its own shadow.
+      m.props.forEach((mesh) => this.setLightUniforms(mesh, l, 0, 0, area !== null ? f * (1 - FILL) : f, true));
       if (area !== null) m.fills.forEach((mesh, k) => this.setLightUniforms(mesh, l, k, slots, f * FILL));
     }
   }
@@ -392,25 +526,52 @@ export class LightPass {
   }
 
   /** Lit polygon per disc sample and the shadow around each; a light without shadows is one square. */
-  private setLightPolygons(m: LightMeshes, l: Light) {
+  private setLightPolygons(m: LightMeshes, l: Light, occluders: Occluder[]) {
     const [cx, cy] = l.pos;
     const r = l.dim + 0.5;
+    m.props.forEach((mesh) => (mesh.visible = false));
     if (!l.shadows) {
       this.setFan(m.lit[0], cx, cy, [cx - r, cy - r, cx + r, cy - r, cx + r, cy + r, cx - r, cy + r]);
       m.lit.forEach((mesh, k) => (mesh.visible = k === 0));
       return;
     }
     const segs = this.segmentsFor(l);
+    const blockers = outlineEdges(occluders);
+    this.setPropMeshes(m, l, occluders, segs);
     discSamples(cx, cy, segs).forEach(([sx, sy], k) => {
       // The square stays centered on the light so every sample covers the same reach.
-      const { points, outer } = visibility(sx, sy, r + SOURCE_RADIUS, segs);
+      const { points, outer } = visibility(sx, sy, r + SOURCE_RADIUS, [...segs, ...blockers]);
       this.setFan(m.lit[k], sx, sy, points);
       this.setShadow(m.fills[k], points, outer);
       m.lit[k].visible = true;
     });
   }
 
-  private setLightUniforms(mesh: Mesh<Geometry, Shader>, l: Light, slot: number, slots: number, intensity: number) {
+  /**
+   * A prop sits in its own shadow, so each one the light reaches is lit again on its own pixels:
+   * fully when nothing (wall or other prop) stands between its center and the light, else not at all.
+   */
+  private setPropMeshes(m: LightMeshes, l: Light, occluders: Occluder[], walls: Seg[]) {
+    const [cx, cy] = l.pos;
+    occluders.forEach((o, i) => {
+      const n = o.points.length;
+      const px = o.points.reduce((s, p) => s + p[0], 0) / n;
+      const py = o.points.reduce((s, p) => s + p[1], 0) / n;
+      const dist = Math.hypot(px - cx, py - cy);
+      const others = outlineEdges(occluders.filter((other) => other !== o));
+      const reached = dist < 1e-6 || rayHit(cx, cy, (px - cx) / dist, (py - cy) / dist, [...walls, ...others]) >= dist;
+      if (!reached) return;
+      let mesh = m.props[i];
+      if (!mesh) {
+        mesh = m.props[i] = this.newMesh();
+        this.inner.addChild(mesh);
+      }
+      this.setFan(mesh, px, py, o.points.flat());
+      mesh.visible = true;
+    });
+  }
+
+  private setLightUniforms(mesh: Mesh<Geometry, Shader>, l: Light, slot: number, slots: number, intensity: number, propOnly = false) {
     const u = mesh.shader!.resources.light.uniforms;
     u.uA[0] = u.uB[0] = l.pos[0] * TILE_SIZE;
     u.uA[1] = u.uB[1] = l.pos[1] * TILE_SIZE;
@@ -422,10 +583,11 @@ export class LightPass {
     u.uIntensity = intensity;
     u.uSlot = slot;
     u.uSlots = slots;
+    u.uPropOnly = propOnly ? 1 : 0;
   }
 
   private destroyLight(m: LightMeshes) {
-    for (const mesh of m.lit) mesh.destroy();
+    for (const mesh of [...m.lit, ...m.props]) mesh.destroy();
     m.fillGroup.destroy({ children: true });
   }
 
@@ -474,9 +636,11 @@ export class LightPass {
       const rgb = inward ? outdoor : ownAmbient(this.mirror, root);
       for (const { opening, caster, slot, mesh } of items) {
         if (missing && this.overlaps(caster, missing)) continue;
-        if (mesh.key !== `${this.version}`) {
-          mesh.key = `${this.version}`;
-          this.setPolygon(mesh.mesh, caster);
+        const occluders = this.occludersFor(caster, null);
+        const key = `${this.version},${occluders.map((o) => o.key)}`;
+        if (mesh.key !== key) {
+          mesh.key = key;
+          this.setPolygon(mesh.mesh, caster, occluders);
         }
         const u = mesh.mesh.shader!.resources.light.uniforms;
         u.uA[0] = opening.a[0] * TILE_SIZE;
@@ -502,6 +666,7 @@ export class LightPass {
       gl: { vertex, fragment, name: "light" },
       resources: {
         view: this.view,
+        uNormals: this.normals.texture.source,
         light: {
           uA: { value: new Float32Array(2), type: "vec2<f32>" },
           uB: { value: new Float32Array(2), type: "vec2<f32>" },
@@ -510,6 +675,7 @@ export class LightPass {
           uLightColor: { value: new Float32Array(3), type: "vec3<f32>" },
           uIntensity: { value: 1, type: "f32" },
           uSlot: { value: 0, type: "f32" },
+          uPropOnly: { value: 0, type: "f32" },
           uSlots: { value: 0, type: "f32" },
         },
       },
@@ -520,10 +686,10 @@ export class LightPass {
   }
 
   /** Triangle fan from the caster over its visibility polygon (or its square, without shadows). */
-  private setPolygon(mesh: Mesh<Geometry, Shader>, l: Caster) {
+  private setPolygon(mesh: Mesh<Geometry, Shader>, l: Caster, occluders: Occluder[]) {
     const [cx, cy] = l.pos;
     const r = l.dim + 0.5;
-    const points = l.shadows ? visibility(cx, cy, r, this.segmentsFor(l)).points : [cx - r, cy - r, cx + r, cy - r, cx + r, cy + r, cx - r, cy + r];
+    const points = l.shadows ? visibility(cx, cy, r, [...this.segmentsFor(l), ...farEdges(occluders, cx, cy)]).points : [cx - r, cy - r, cx + r, cy - r, cx + r, cy + r, cx - r, cy + r];
     this.setFan(mesh, cx, cy, points);
   }
 

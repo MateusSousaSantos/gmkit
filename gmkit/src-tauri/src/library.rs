@@ -28,6 +28,8 @@ pub enum AssetKind {
     TerrainAtlas,
     WallAtlas,
     Prop,
+    /// A prop image's `_n.png` (design/normal-maps.md); not listed as a prop.
+    NormalMap,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -52,6 +54,12 @@ pub struct LibraryEntry {
     /// Props: light copied onto the object when it is placed (design/hierarchy.md, Library defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<ObjLight>,
+    /// Props: `blocks_light` copied onto the object when it is placed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks_light: bool,
+    /// Props: library id of the image's `_n.png` normal map, if there is one (design/normal-maps.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<LibraryId>,
     /// Props: `[w, h]` on the map in tiles; `None` = the PNG's size at 32 px per tile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<(f32, f32)>,
@@ -121,6 +129,9 @@ struct PropDef {
     /// `[w, h]` in tiles the image is scaled to.
     size: Option<(f32, f32)>,
     light: Option<PropLightDef>,
+    /// Placed objects cast a shadow (design/hierarchy.md, Prop shadows).
+    #[serde(default)]
+    blocks_light: bool,
     /// Looks of the prop, first = default (design/library.md, Prop manifest).
     #[serde(default)]
     variants: Vec<PropVariantDef>,
@@ -334,9 +345,9 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
         }
         let dir = path.parent().unwrap();
         let file_of = |f: &str| dir.join(f).to_string_lossy().into_owned();
-        let base = LibraryEntry { name: d.name.clone(), kind: AssetKind::Prop, tag: d.tag.clone(), color: Some(color), light, size: d.size, ..LibraryEntry::default() };
+        let base = LibraryEntry { name: d.name.clone(), kind: AssetKind::Prop, tag: d.tag.clone(), color: Some(color), light, blocks_light: d.blocks_light, size: d.size, ..LibraryEntry::default() };
         let entry = match (d.file, d.variants.is_empty()) {
-            (Some(file), true) => LibraryEntry { file: file_of(&file), ..base },
+            (Some(file), true) => LibraryEntry { normal: prop_normal(&id, &file_of(&file), out), file: file_of(&file), ..base },
             (None, false) => {
                 let mut ids = Vec::new();
                 for v in &d.variants {
@@ -352,6 +363,7 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
                         None => color,
                     };
                     let ventry = LibraryEntry {
+                        normal: prop_normal(&vid, &file_of(&v.file), out),
                         file: file_of(&v.file),
                         color: Some(vcolor),
                         variant_of: Some(id.clone()),
@@ -362,7 +374,8 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
                     ids.push(vid);
                 }
                 // The prop itself shows its first look wherever one image is needed.
-                LibraryEntry { file: file_of(&d.variants[0].file), prop_variants: ids, ..base }
+                let normal = out[&ids[0]].normal.clone();
+                LibraryEntry { file: file_of(&d.variants[0].file), normal, prop_variants: ids, ..base }
             }
             _ => return Err(bad("needs exactly one of \"file\" and \"variants\"")),
         };
@@ -393,6 +406,23 @@ fn parse_color(hex: Option<&str>) -> Result<u32, &'static str> {
         Some(hex) => u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "has a bad color"),
         None => Ok(0x808080),
     }
+}
+
+/// Registers `normals/<stem>_n.png` beside a prop image as `<id>_n`, if present. A normal map that is not a
+/// PNG the image's size is ignored with a warning: it is cosmetic (design/normal-maps.md).
+fn prop_normal(id: &str, image: &str, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Option<LibraryId> {
+    let image = Path::new(image);
+    let stem = image.file_stem()?.to_string_lossy();
+    let path = image.parent()?.join("normals").join(format!("{stem}_n.png"));
+    let size = png_size(&fs::read(&path).ok()?);
+    if size.is_none() || size != fs::read(image).ok().and_then(|b| png_size(&b)) {
+        eprintln!("{}: normal map ignored, not a PNG the size of {}", path.display(), image.display());
+        return None;
+    }
+    let nid = format!("{id}_n");
+    let entry = LibraryEntry { name: format!("{stem} normal map"), kind: AssetKind::NormalMap, file: path.to_string_lossy().into_owned(), ..LibraryEntry::default() };
+    out.insert(nid.clone(), entry);
+    Some(nid)
 }
 
 /// `<stem>_variants.png` next to an atlas, if present; must be 96×96 (3×3 tiles of 32).
@@ -447,6 +477,31 @@ mod tests {
     }
 
     #[test]
+    fn prop_normal_maps_are_found_by_name() {
+        let root = std::env::temp_dir().join("gmkit-test-prop-normals");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("props")).unwrap();
+        let props = r##"[
+            { "id": "crate", "name": "Crate", "file": "crate.png" },
+            { "id": "rug", "name": "Rug", "file": "rug.png" },
+            { "id": "bad", "name": "Bad", "file": "bad.png" },
+            { "id": "bed", "name": "Bed", "variants": [{ "id": "blue", "name": "Blue", "file": "Bed - Blue.png" }] }
+        ]"##;
+        fs::write(root.join("props/props.json"), props).unwrap();
+        fs::create_dir_all(root.join("props/normals")).unwrap();
+        for (f, w) in [("crate.png", 32), ("normals/crate_n.png", 32), ("rug.png", 32), ("rug_n.png", 32), ("bad.png", 32), ("normals/bad_n.png", 64), ("Bed - Blue.png", 32), ("normals/Bed - Blue_n.png", 32)] {
+            fs::write(root.join("props").join(f), png_header(w, 32)).unwrap();
+        }
+        let e = Library::open(root.join("lib"), &root).unwrap().entries();
+        assert_eq!(e["builtin:props/crate"].normal.as_deref(), Some("builtin:props/crate_n"));
+        assert_eq!(e["builtin:props/crate_n"].kind, AssetKind::NormalMap);
+        assert!(e["builtin:props/rug"].normal.is_none(), "_n next to the image, not in normals/, is not used");
+        assert!(e["builtin:props/bad"].normal.is_none(), "wrong size is ignored");
+        assert_eq!(e["builtin:props/bed/blue"].normal.as_deref(), Some("builtin:props/bed/blue_n"));
+        assert_eq!(e["builtin:props/bed"].normal.as_deref(), Some("builtin:props/bed/blue_n"), "prop shows its first look");
+    }
+
+    #[test]
     fn prop_variants_become_entries() {
         let root = std::env::temp_dir().join("gmkit-test-prop-variants");
         let _ = fs::remove_dir_all(&root);
@@ -497,7 +552,7 @@ mod tests {
         fs::write(root.join("builtin/wall/walls.json"), walls).unwrap();
         fs::create_dir_all(root.join("builtin/props")).unwrap();
         let props = r##"[
-            { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40" },
+            { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40", "blocks_light": true },
             { "id": "torch", "name": "Torch", "file": "torch.png", "light": { "offset": [0, -0.25], "bright": 2, "dim": 5, "anim": "Flicker" } }
         ]"##;
         fs::write(root.join("builtin/props/props.json"), props).unwrap();
@@ -523,7 +578,8 @@ mod tests {
         assert_eq!(reopened.entries().len(), 7, "grass, grass variants, wall terrain, stone wall, 2 props, import");
         let entries = reopened.entries();
         let (crate_, torch) = (&entries["builtin:props/crate"], &entries["builtin:props/torch"]);
-        assert_eq!((crate_.kind, crate_.color, crate_.light.is_none()), (AssetKind::Prop, Some(0x8a6a40), true));
+        assert_eq!((crate_.kind, crate_.color, crate_.light.is_none(), crate_.blocks_light), (AssetKind::Prop, Some(0x8a6a40), true, true));
+        assert!(!torch.blocks_light, "blocks_light defaults off");
         let light = torch.light.as_ref().unwrap();
         assert_eq!((light.offset, light.dim, light.color, light.anim, light.shadows), ((0.0, -0.25), 5.0, 0xffb060, LightAnim::Flicker, true));
         let stone = &reopened.default_walls()[0];

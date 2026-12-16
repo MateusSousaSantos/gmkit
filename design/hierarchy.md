@@ -16,7 +16,7 @@ struct MapObject {
   hidden: bool,                      // GM only, never sent to players (was Light.hidden)
   sprite: Option<LibraryId>,         // a prop from the library, drawn centered on pos
   light: Option<ObjLight>,           // the old Light minus id/pos/hidden, plus offset
-  // later: occluder: Option<Shape>  (props that cast shadows)
+  blocks_light: bool,                // the sprite's outline stops light: the prop casts a shadow
 }
 struct ObjLight { offset: (f32, f32), bright, dim, color, anim, shadows, on }
 struct Layer { ..., objects: Vec<MapObject> }   // order = draw order, index 0 = bottom
@@ -29,7 +29,7 @@ flowchart TD
   Layer --> O[objects: placed, in draw order]
   O --> S[sprite part] --> Props[layer's prop container]
   O --> L[light part] --> LP[light pass]
-  O -.later.-> Oc[occluder part] --> LP
+  S -- blocks_light --> Oc[outline] --> LP
 ```
 
 | Decision | Why |
@@ -100,5 +100,23 @@ The editor FSM ([editor-state.md](editor-state.md)) holds one selected object.
 | On the map: the selected prop's handles first, then light icons, the selected light's rings, then sprites (topmost layer and object first) | Handles stay usable over anything; a light sitting on a prop stays reachable. |
 | S snaps an object's image to the grid: odd sizes to cell centers, even sizes to grid lines | A 2-tile table lands on two cells, a crate on one. |
 
-Prop sprites draw above their layer's tiles and walls, so the light pass lights them. Shadows from props (an occluder part) come later.
+Prop sprites draw above their layer's tiles and walls, so the light pass lights them.
+
+## Prop shadows
+
+A prop with `blocks_light` stops light at its outline: the convex hull of its image's opaque pixels, turned and scaled with the object. The whole outline blocks, so the floor under the prop is in its shadow; the prop's own pixels are then lit again by that light.
+
+| Decision | Why |
+|---|---|
+| A flag on the object, not a shape | The image already is the shape; nothing to draw or keep in sync when the look changes. |
+| Outline = convex hull of pixels with alpha ≥ 50 %, computed in TS once per image | A barrel shadows round and a bed long without hand-made shapes. Concave props (an L-shaped counter) shadow a little too much; acceptable for furniture. |
+| The shadow covers the floor under the prop (Mateus 2026-12-16) | Blocking only on the far side left lit floor showing through the prop's transparent parts (bed legs, round corners). |
+| The prop is relit per light: its outline drawn with the light's falloff, only on pixels marked as prop in the normal buffer ([normal-maps.md](normal-maps.md)) | A crate next to a torch keeps a lit top, with normal-map shading, while the floor under it stays dark. |
+| Relit fully when the line from the light to the prop's center is clear of walls and other props, else not at all | One cheap ray instead of a visibility polygon per prop; a prop half behind a wall is lit or dark as a whole. |
+| Inside an area with a fill, the relight is 70 % | The 30 % fill already reaches the prop under its own shadow. |
+| A light ignores its own object's outline and any outline it stands inside | A brazier lights the room instead of being boxed in by itself. |
+| Default from the manifest (`blocks_light`, default off); toggled per object in the inspector (Sprite section, "Blocks light") | Most furniture sits below eye level and shouldn't darken the floor behind it; crates and barrels opt in. Each placed prop can still change it. |
+| Daylight through openings blocks on the prop's far side only | Openings have no single point to relight from; the far-side rule keeps props in a light shaft lit. |
+| Outlines live in TS next to the textures, not in Rust's light edges | Rust doesn't decode prop images; play-mode vision may move it to Rust later. |
+| Hidden props block light in the editor too | Same as hidden lights: the editor previews the map as built. |
 

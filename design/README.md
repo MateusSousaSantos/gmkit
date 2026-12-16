@@ -54,6 +54,7 @@ flowchart LR
 | [hierarchy.md](hierarchy.md) | Map objects (props, lights, props with lights) and the layer tree (proposal) |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
 | [lighting.md](lighting.md) | Lights, banded light pass, shadows, light editing; play mode TBD |
+| [normal-maps.md](normal-maps.md) | Prop normal maps: art convention, normal buffer, shading |
 | [areas.md](areas.md) | Areas: indoor ambient, roofs, room detection |
 | [tile-variety.md](tile-variety.md) | Breaking up repeated tiles: noise tint, tile variants |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |

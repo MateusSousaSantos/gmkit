@@ -209,8 +209,8 @@ export class MapView {
     private app: Application,
     private mirror: MapMirror,
   ) {
-    this.lightPass = new LightPass(app, mirror);
     this.propTextures = new PropTextures(() => this.syncProps());
+    this.lightPass = new LightPass(app, mirror, this.propTextures);
     this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);

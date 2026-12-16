@@ -59,11 +59,11 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 
 ## Prop manifest
 
-`props/props.json` lists the built-in props ([hierarchy.md](hierarchy.md)): `id`, `name`, `file`, `tag`, `color` under the same rules as the terrain manifest, plus an optional `size`, default `light` and `variants`.
+`props/props.json` lists the built-in props ([hierarchy.md](hierarchy.md)): `id`, `name`, `file`, `tag`, `color` under the same rules as the terrain manifest, plus an optional `size`, default `light`, `blocks_light` and `variants`.
 
 ```json
 [
-  { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40" },
+  { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40", "blocks_light": true },
   { "id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "light": { "bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker" } },
   { "id": "edo-bed", "name": "Edo Bed", "tag": "bedroom", "size": [1, 2], "variants": [
     { "id": "blue", "name": "Blue", "file": "Edo Bed - Blue.png", "color": "#4a6a8a" },
@@ -76,6 +76,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 |---|---|---|
 | `file` | `file` or `variants` | The prop's PNG. |
 | `size` | no | `[w, h]` in tiles. Default: the PNG's size at 32 px per tile. |
+| `blocks_light` | no | Default `false`. Copied onto placed objects: the prop casts a shadow ([hierarchy.md](hierarchy.md#prop-shadows)). |
 | `variants` | `file` or `variants` | Looks of the same prop, in picker order; the first is the default. Each has `id` (slug), `name`, `file`, optional `color` (picker swatch and fallback; default the prop's). |
 
 | `light` field | Required | Meaning |
@@ -93,6 +94,8 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 | Each variant is its own library entry `builtin:props/<prop>/<variant>`, with `variant_of` = the prop's id; the prop entry lists `prop_variants` | A placed object keeps a plain sprite id, so drawing, saving and undo don't change; switching variant is an `EditObject` on `sprite`. |
 | Variants share the prop's name, tag, size and light | They are the same thing in another color or material; only the image differs. |
 | The Props tab lists manifest props by tag; Import adds a PNG to the user library as a prop | Same as terrains: shipped art by manifest, the user's own by hash. |
+
+A `normals/<file>_n.png` beside a prop's or variant's image is its normal map ([normal-maps.md](normal-maps.md)).
 
 The shipped crate, barrel, table and brazier PNGs are placeholders to redraw.
 

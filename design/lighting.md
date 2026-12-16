@@ -37,14 +37,15 @@ Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
 | Ambient white at 100 % (midday) skips the light pass | Outdoor maps cost nothing. |
+| Props with a normal map are shaded by light direction ([normal-maps.md](normal-maps.md)) | Relief on props without touching the flat look of everything else. |
 
 ### Shadows
 
-A shadowed light is a small disc (radius 0.35 tile), not a point: 8 visibility polygons from points on that disc, and each art pixel takes one of them by its Bayer threshold. Edges fade in dithered steps, wider the farther they are from the wall. Inside an area with its own ambient, shadows keep 30 % of the light (still banded): the polygons' complements fill at 30 %, masked to the area cells the light stands in.
+A shadowed light is a small disc (radius 0.35 tile), not a point: 8 visibility polygons from points on that disc, each adding an eighth of the light, so shadow edges fade smoothly. Edges fade in dithered steps, wider the farther they are from the wall. Inside an area with its own ambient, shadows keep 30 % of the light (still banded): the polygons' complements fill at 30 %, masked to the area cells the light stands in.
 
 | Decision | Why |
 |---|---|
-| Soft edges by sampling the disc, one sample per pixel picked by the Bayer pattern | Dithered penumbra in the band style with no extra pass; the sum stays one sample per pixel, so bands keep their levels. |
+| Soft edges by averaging the disc's samples (each adds 1/8) | Calm on the eye at any zoom (Mateus 2026-12-16). Picking one sample per pixel by Bayer made stripes and moiré on long shadows; a smooth edge was preferred over noise grain. Fully lit pixels sum to the same banded level. |
 | Fill = 30 % of the light in its shadow, only in the light's own area (room, or building cells outside rooms) | Pure black indoors reads fake; the fill stands for light bouncing off walls, which stays in the room. Outdoors has no walls to bounce off. |
 | Fixed disc size and fill strength | One look for every light; settings later are one uniform each. |
 
@@ -53,6 +54,7 @@ A shadowed light is a small disc (radius 0.35 tile), not a point: 8 visibility p
 ```mermaid
 flowchart LR
   R[Rust: light edges per chunk] --> C[Edge cache, dropped when tiles or walls change]
+  P[Props that block light: image outlines] --> V
   C --> V[8 visibility polygons per light, cached]
   L[Lights in mirror] --> V
   V --> M[8 lit + 8 fill meshes per light: banded falloff shader, additive]
@@ -67,6 +69,7 @@ flowchart LR
 | Edge walls block on their grid line | Only the half of a wall sprite facing the light is lit: from above, the lit inner face of a room. |
 | Thick walls block half a tile inside the blocking cells (Rust erodes the blocking area by ½ tile) | The edge of rock and cliffs shows lit instead of a black cutout. |
 | Singles block nothing | Same rule as [walls.md](walls.md). |
+| Props with `blocks_light` add their outline's edges and are relit on their own pixels ([hierarchy.md](hierarchy.md#prop-shadows)) | Props move often, so their edges stay in TS and only polygons near a changed prop are rebuilt. |
 
 ## Editor
 

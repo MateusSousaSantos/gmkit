@@ -1,6 +1,6 @@
 [
-  {"id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40"},
-  {"id": "barrel", "name": "Barrel", "file": "barrel.png", "tag": "storage", "color": "#78522e"},
+  {"id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40", "blocks_light": true},
+  {"id": "barrel", "name": "Barrel", "file": "barrel.png", "tag": "storage", "color": "#78522e", "blocks_light": true},
   {"id": "table", "name": "Table", "file": "table.png", "tag": "furniture", "color": "#966c3e"},
   {"id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "color": "#3a3a40", "light": {"bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker"}},
   {"id": "bedframe", "name": "Bedframe", "file": "Bedframe.png", "tag": "bedroom", "color": "#7a5a3a", "size": [1, 2]},
@@ -26,9 +26,9 @@
   {"id": "big-sink", "name": "Big Sink", "file": "big_sink.png", "tag": "bathroom", "color": "#9aa0a6"},
   {"id": "toilet", "name": "Toilet", "file": "toilet.png", "tag": "bathroom", "color": "#9aa0a6"},
   {"id": "urinal", "name": "Urinal", "file": "urinal.png", "tag": "bathroom", "color": "#9aa0a6"},
-  {"id": "stove", "name": "Stove", "file": "stove.png", "tag": "kitchen", "color": "#9aa0a6"},
-  {"id": "cooler", "name": "Cooler", "file": "cooler.png", "tag": "kitchen", "color": "#9aa0a6"},
+  {"id": "stove", "name": "Stove", "file": "stove.png", "tag": "kitchen", "color": "#9aa0a6", "blocks_light": true},
+  {"id": "cooler", "name": "Cooler", "file": "cooler.png", "tag": "kitchen", "color": "#9aa0a6", "blocks_light": true},
   {"id": "trash-can", "name": "Trash Can", "file": "trash_can.png", "tag": "kitchen", "color": "#9aa0a6"},
-  {"id": "washing-machine", "name": "Washing Machine", "file": "washing_machine.png", "tag": "laundry", "color": "#9aa0a6"},
-  {"id": "cloth-washing-machine", "name": "Cloth Washing Machine", "file": "cloth_washing_machine.png", "tag": "laundry", "color": "#9aa0a6"}
+  {"id": "washing-machine", "name": "Washing Machine", "file": "washing_machine.png", "tag": "laundry", "color": "#9aa0a6", "blocks_light": true},
+  {"id": "cloth-washing-machine", "name": "Cloth Washing Machine", "file": "cloth_washing_machine.png", "tag": "laundry", "color": "#9aa0a6", "blocks_light": true}
 ]

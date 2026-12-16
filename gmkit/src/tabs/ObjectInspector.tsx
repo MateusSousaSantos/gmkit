@@ -120,6 +120,15 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
           ) : (
             <p className="note">{prop?.name ?? object.sprite}</p>
           )}
+          <div className="checks">
+            <CheckButton
+              label="Blocks light"
+              title="Its outline stops light, so it casts a shadow"
+              checked={object.blocks_light}
+              disabled={locked}
+              onChange={(blocks_light) => change({ blocks_light })}
+            />
+          </div>
           {looks && prop?.variant_of && library[prop.variant_of] && (
             <PropVariantsDialog
               prop={library[prop.variant_of]}

@@ -25,6 +25,7 @@ const propDraft = (id: LibraryId, e: LibraryEntry): ObjectDraft => ({
   hidden: false,
   sprite: id,
   light: e.light ?? null,
+  blocks_light: e.blocks_light ?? false,
 });
 
 /**
