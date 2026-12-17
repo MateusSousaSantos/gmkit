@@ -41,6 +41,7 @@ flowchart LR
 
 | Doc | Covers |
 |---|---|
+| [home.md](home.md) | Home gallery, maps folder, first launch |
 | [map-data.md](map-data.md) | Data model, infinite chunks, save format |
 | [map-settings.md](map-settings.md) | Map-wide settings (name, seed, noise strength, time of day, ambient light) and their panel |
 | [dual-grid.md](dual-grid.md) | Terrain tiles: data grid vs display grid, 16-tile atlases |

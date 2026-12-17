@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import type { RefObject } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
 import { api } from "../map/api";
@@ -55,6 +56,8 @@ interface Props {
   onSelectArea(id: AreaId | null): void;
   /** A message for the status bar (e.g. a room that is not enclosed). */
   onStatus(message: string): void;
+  /** Filled with the map view while mounted, e.g. to render the gallery thumbnail on save. */
+  viewRef?: RefObject<MapView | null>;
 }
 
 /** Lucide's pipette, outlined so it shows on light and dark tiles; the hotspot is its tip. */
@@ -88,7 +91,8 @@ export function MapCanvas(props: Props) {
   const inputRef = useRef<ReturnType<typeof attachInput>>(null);
   const onPlaceEndRef = useRef(onPlaceEnd);
   onPlaceEndRef.current = onPlaceEnd;
-  const view = useRef<MapView>(null);
+  const ownView = useRef<MapView>(null);
+  const view = props.viewRef ?? ownView;
   const showEdgesRef = useRef(showEdges);
   showEdgesRef.current = showEdges;
   const lightingRef = useRef(lighting);

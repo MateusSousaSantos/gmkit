@@ -29,8 +29,9 @@ flowchart LR
 ## Storage
 
 ```
-my-map/
+<maps folder>/my-map/   # see home.md
   map.ron        # or map.bin
+  thumb.png      # home gallery picture
 ```
 
 | Decision | Why |
@@ -46,7 +47,3 @@ flowchart TD
   Tmp --> Rename[Atomic rename to map.ron]
   Load[Open map] --> Read[Read map.ron] --> De[Deserialize] --> Emit[Emit full snapshot to views]
 ```
-
-## Open questions
-
-- Homepage thumbnails: render on save, or lazily on first listing?

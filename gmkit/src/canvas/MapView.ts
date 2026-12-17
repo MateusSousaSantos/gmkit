@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Sprite, Texture, TextureSource } from "pixi.js";
+import { Application, Container, Graphics, Rectangle, Sprite, Texture, TextureSource } from "pixi.js";
 import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
 import type { AreaId, EdgeCoord, LayerId, Light, MapObject, ObjectId, Terrain, WallType } from "../map/types";
 import { lightOf, objectPoint } from "../map/mirror";
@@ -28,6 +28,8 @@ const HANDLE_PX = 4;
 const ROTATE_PX = 22;
 /** Below this on-screen tile size the grid is hidden; it would be noise. */
 const GRID_MIN_PX = 8;
+/** Home gallery thumbnail: longest side, px (design/home.md). */
+const THUMB_PX = 800;
 /** Opacity of the roof over the room under the cursor, in the editor (design/areas.md). Open rooms have none. */
 const ROOF_FADE = 0.3;
 
@@ -248,6 +250,67 @@ export class MapView {
     });
     this.syncLayers();
     app.ticker.add(this.tick);
+  }
+
+  /** Painted bounds in tiles (cells of every layer, plus objects), or null for an empty map. */
+  private contentBounds() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (x: number, y: number) => {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + 1);
+      y1 = Math.max(y1, y + 1);
+    };
+    for (const layer of this.mirror.layers) {
+      if (!layer.visible) continue;
+      for (const [key, cells] of layer.chunks) {
+        const [cx, cy] = parseKey(key);
+        cells.forEach((t, i) => t !== null && add(cx * CHUNK_SIZE + (i % CHUNK_SIZE), cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE)));
+      }
+      for (const o of layer.objects) if (o.sprite) add(Math.floor(o.pos[0]), Math.floor(o.pos[1]));
+    }
+    return x0 === Infinity ? null : { x0, y0, x1, y1 };
+  }
+
+  /** The whole map, unlit and without editor overlays, as a PNG at most THUMB_PX on its long side;
+   * null for an empty map. Fits the camera to the map for one render, then puts it back. */
+  async thumbnail(): Promise<Blob | null> {
+    const b = this.contentBounds();
+    if (!b) return null;
+    const { width, height } = this.app.screen;
+    const pad = 0.5;
+    const bw = (b.x1 - b.x0 + 2 * pad) * TILE_SIZE;
+    const bh = (b.y1 - b.y0 + 2 * pad) * TILE_SIZE;
+    const s = Math.min(width / bw, height / bh);
+    const frame = new Rectangle(Math.floor((width - bw * s) / 2), Math.floor((height - bh * s) / 2), Math.ceil(bw * s), Math.ceil(bh * s));
+    const camera = { x: this.world.x, y: this.world.y, scale: this.world.scale.x };
+    const overlays = [this.lightPass.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite];
+    const shown = overlays.map((c) => c.visible);
+    let canvas;
+    try {
+      overlays.forEach((c) => (c.visible = false));
+      this.world.scale.set(s);
+      this.world.position.set(frame.x - (b.x0 - pad) * TILE_SIZE * s, frame.y - (b.y0 - pad) * TILE_SIZE * s);
+      this.cull();
+      for (const view of this.layers.values()) view.variation.setCamera(this.world);
+      canvas = this.app.renderer.extract.canvas({ target: this.app.stage, frame }) as HTMLCanvasElement;
+    } finally {
+      overlays.forEach((c, i) => (c.visible = shown[i]));
+      this.world.scale.set(camera.scale);
+      this.world.position.set(camera.x, camera.y);
+      this.dirty = true;
+    }
+    // Downscale onto the canvas background (extract is transparent where nothing is painted).
+    const k = Math.min(1, THUMB_PX / Math.max(canvas.width, canvas.height));
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(canvas.width * k));
+    out.height = Math.max(1, Math.round(canvas.height * k));
+    const ctx = out.getContext("2d")!;
+    ctx.fillStyle = "#1b1d22";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    return new Promise((resolve) => out.toBlob(resolve, "image/png"));
   }
 
   destroy() {

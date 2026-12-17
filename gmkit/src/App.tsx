@@ -1,7 +1,7 @@
-import { useEffect, useReducer, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
-import { Armchair, Bug, Flame, FolderOpen, Grid2x2, House, LandPlot, Lightbulb, Save, Settings } from "lucide-react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { Armchair, Bug, Flame, Grid2x2, House, LandPlot, LayoutGrid, Lightbulb, Save, Settings } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
+import type { MapView } from "./canvas/MapView";
 import { TilesTab } from "./tabs/TilesTab";
 import { PropsTab } from "./tabs/PropsTab";
 import { LightsTab } from "./tabs/LightsTab";
@@ -26,7 +26,13 @@ const TABS = [
   ["config", Settings, "Config", "Map settings"],
 ] as const;
 
-function App() {
+interface Props {
+  /** Back to the home gallery (after saving). */
+  onHome(): void;
+}
+
+/** The map editor screen. */
+function App({ onHome }: Props) {
   const [mirror] = useState(() => new MapMirror());
   const [layers, setLayers] = useState<LayerMirror[]>([]);
   // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
@@ -73,25 +79,38 @@ function App() {
 
   const run = (p: Promise<unknown>) => p.then(() => setStatus("")).catch((e) => setStatus(String(e)));
   useEditorKeys(state, dispatch, mirror, run);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        run(save());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const active = layers.find((l) => l.id === layerId);
 
-  const pickFolder = async (action: (dir: string) => Promise<void>) => {
-    const dir = await open({ directory: true });
-    if (dir) run(action(dir));
+  const viewRef = useRef<MapView>(null);
+  // Saves map.ron, then the gallery picture (design/home.md).
+  const save = async () => {
+    const thumb = (await viewRef.current?.thumbnail()) ?? null;
+    await api.save();
+    await api.saveThumbnail(thumb);
   };
 
   return (
     <div className="app">
       <header className="topbar">
+        <button className="icon" onClick={() => run(save().then(onHome))} title="Save and go back to your maps">
+          <LayoutGrid size={16} />
+          <span>Home</span>
+        </button>
         <span className="map-name">{mapName}</span>
-        <button className="icon" onClick={() => pickFolder(api.save)} title="Save map">
+        <button className="icon" onClick={() => run(save())} title="Save map (Ctrl+S)">
           <Save size={16} />
           <span>Save</span>
-        </button>
-        <button className="icon" onClick={() => pickFolder(api.load)} title="Open map">
-          <FolderOpen size={16} />
-          <span>Open</span>
         </button>
         <span className="divider" />
         <button className={`icon ${view.lighting ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "lighting" })} title="Preview lighting (Shift+L)">
@@ -130,6 +149,7 @@ function App() {
           if (id !== null) setStatus("");
         }}
         onStatus={setStatus}
+        viewRef={viewRef}
         showEdges={view.edges}
         lighting={view.lighting}
         selectedObject={selectedObject}

@@ -2,12 +2,13 @@
 
 use crate::command::Command;
 use crate::map::{Map, Terrain, WallType};
-use std::{fs, path::Path};
-
-const MAP_FILE: &str = "map.ron";
+use crate::maps;
+use std::path::{Path, PathBuf};
 
 pub struct Editor {
     pub map: Map,
+    /// The open map's folder in the maps folder (design/home.md); `None` before one is opened.
+    pub dir: Option<PathBuf>,
     /// Terrain stack for new layers, from the built-in manifest (design/library.md).
     defaults: Vec<Terrain>,
     /// Wall types for new layers, from the built-in wall manifest.
@@ -18,7 +19,7 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(defaults: Vec<Terrain>) -> Self {
-        Self { map: Map::new(defaults.clone()), defaults, wall_defaults: Vec::new(), undo: Vec::new(), redo: Vec::new() }
+        Self { map: Map::new(defaults.clone()), dir: None, defaults, wall_defaults: Vec::new(), undo: Vec::new(), redo: Vec::new() }
     }
 
     /// Sets the wall types for new layers and gives them to the starting map.
@@ -67,18 +68,37 @@ impl Editor {
 
     /// Writes `<dir>/map.ron` via a temp file and atomic rename.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
-        let text = ron::ser::to_string_pretty(&self.map, Default::default()).map_err(|e| e.to_string())?;
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!("{MAP_FILE}.tmp"));
-        fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, dir.join(MAP_FILE)).map_err(|e| e.to_string())
+        maps::write(&self.map, dir)
+    }
+
+    /// Saves to the open map's folder, first moving the folder if the map was renamed. Returns the folder.
+    pub fn save_own(&mut self) -> Result<PathBuf, String> {
+        let dir = self.dir.as_ref().ok_or("no map is open")?;
+        let dir = maps::follow_name(dir, &self.map.settings.name)?;
+        self.dir = Some(dir.clone());
+        self.save(&dir)?;
+        Ok(dir)
+    }
+
+    /// Starts a fresh map named `name` in a new folder under `root` and saves it. Returns the folder.
+    pub fn create(&mut self, root: &Path, name: &str) -> Result<PathBuf, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("name can't be empty".into());
+        }
+        let mut fresh = Editor::new(std::mem::take(&mut self.defaults)).with_walls(std::mem::take(&mut self.wall_defaults));
+        fresh.map.settings.name = name.into();
+        let dir = maps::free_dir(root, name, None);
+        fresh.dir = Some(dir.clone());
+        *self = fresh;
+        self.save(&dir)?;
+        Ok(dir)
     }
 
     /// Replaces the map with `<dir>/map.ron` and clears history. Terrains added to
     /// the manifest since the map was saved are appended to each layer's stack; same for wall types.
     pub fn load(&mut self, dir: &Path) -> Result<(), String> {
-        let text = fs::read_to_string(dir.join(MAP_FILE)).map_err(|e| e.to_string())?;
-        let mut map: Map = ron::from_str(&text).map_err(|e| e.to_string())?;
+        let mut map = maps::read(dir)?;
         for layer in &mut map.layers {
             for t in &self.defaults {
                 if t.atlas.is_none() || layer.terrains.iter().any(|have| have.atlas == t.atlas) {
@@ -97,6 +117,7 @@ impl Editor {
         }
         *self = Self {
             map,
+            dir: Some(dir.to_path_buf()),
             defaults: std::mem::take(&mut self.defaults),
             wall_defaults: std::mem::take(&mut self.wall_defaults),
             undo: Vec::new(),

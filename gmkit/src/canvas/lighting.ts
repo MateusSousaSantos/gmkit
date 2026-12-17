@@ -39,7 +39,7 @@ const FILL = 0.3;
 /**
  * Full light inside `uBright`, then 7 bands (70, 60 … 10 %) out to `uDim`, measured from the segment
  * uA–uB: a point for a light, the opening for daylight through it (design/areas.md). World px.
- * Band edges are Bayer-dithered (design/lighting.md "Look"). With `uSlots` > 0 the mesh is one of a
+ * Bands are Bayer-dithered into each other (design/lighting.md "Look"). With `uSlots` > 0 the mesh is one of a
  * light's `uSlots` disc samples and adds 1/`uSlots` of the light; the samples average into soft edges.
  */
 const fragment = /* glsl */ `
@@ -69,10 +69,9 @@ uniform float uPropOnly;
 // Arithmetic, not a lookup table: the array constructor fails to compile under Pixi.
 float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
 float bayer8(vec2 a) { return (bayer2(a * 0.25) * 0.25 + bayer2(a * 0.5)) * 0.25 + bayer2(a); }
-// Width of the dithered fringe on each band edge, world (art) px.
-const float DITHER_PX = 16.0;
-// Bands between bright and dim; each is 10 % of the light.
+// Bands between bright and dim; each is 10 % of the light (70 % down to 10 %).
 const float STEPS = 7.0;
+const float STEP = 0.1;
 // Height of every light above the ground, world px (1 tile), and the most a face turned toward it gains.
 const float LIGHT_HEIGHT = 32.0;
 const float MAX_BOOST = 1.5;
@@ -89,17 +88,18 @@ void main(void) {
   // Band position: 0 at uDim, STEPS at uBright, above it inside.
   float bandPx = max(uDim - uBright, 0.001) / STEPS;
   float x = (uDim - d) / bandPx;
-  // Shift each pixel by a Bayer threshold, at most half a band, so band edges dither.
+  // Shift each pixel by a Bayer threshold across the whole band, so each band dithers evenly
+  // into the next and the falloff reads as a gradient, not rings.
   float t = b + 0.5 / 64.0 - 0.5;
-  float band = clamp(ceil(x + clamp(t * DITHER_PX / bandPx, -0.5, 0.5)), 0.0, STEPS + 1.0);
-  float level = band > STEPS ? 1.0 : 0.1 * band;
+  float band = clamp(ceil(x + t), 0.0, STEPS + 1.0);
+  float level = band > STEPS ? 1.0 : STEP * band;
   if (uShade > 0.5) {
     vec3 n = texture(uNormals, gl_FragCoord.xy / uScreen).rgb * 2.0 - 1.0;
     // Flat pixels keep today's look exactly; the rest are shaded and cut back into 10 % steps.
     if (length(n.xy) > 0.02) {
       vec3 l = normalize(vec3(q - p, LIGHT_HEIGHT));
       float k = clamp(dot(normalize(n), l) / l.z, 0.0, MAX_BOOST);
-      level = clamp(floor(level * k * 10.0 + 0.5 + t) * 0.1, 0.0, 1.0);
+      level = clamp(floor(level * k / STEP + 0.5 + t) * STEP, 0.0, 1.0);
     }
   }
   // Alpha 0: additive blending leaves the target's alpha at 1.

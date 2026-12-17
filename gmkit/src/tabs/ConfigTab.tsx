@@ -19,7 +19,20 @@ export function ConfigTab({ mirror, run }: Props) {
   // Last value Rust accepted; a rejected edit puts the preview back to it.
   const committed = useRef(mirror.settings);
 
-  useEffect(() => mirror.subscribe({ settings: () => setSettings(mirror.settings) }), [mirror]);
+  useEffect(
+    () =>
+      mirror.subscribe({
+        settings: () => setSettings(mirror.settings),
+        // A loaded map replaces the settings without a settings event; the tab mounts before the
+        // first snapshot arrives, so without this it kept the blank defaults (name "", seed 0) and
+        // sent them back in every EditMap, which Rust rejected (empty name).
+        structure: () => {
+          committed.current = mirror.settings;
+          setSettings(mirror.settings);
+        },
+      }),
+    [mirror],
+  );
 
   const preview = (next: MapSettings) => mirror.previewSettings(next);
   const commit = (next: MapSettings) =>

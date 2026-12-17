@@ -28,12 +28,12 @@ struct ObjLight {
 
 ## Look
 
-Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (70 %, 60 % … 10 %). Distances are measured to the art pixel, so band edges are pixel-aligned like the art. Each band edge is a 16 px ordered-dither fringe (8×8 Bayer).
+Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (70 %, 60 % … 10 %). Distances are measured to the art pixel, so bands are pixel-aligned like the art. Each band is ordered-dithered (8×8 Bayer) into the next across its whole width, so the falloff reads as a pixel-art gradient.
 
 | Decision | Why |
 |---|---|
-| 8 bands (full + 7 steps of 10 %), fixed in the shader | Suits 32 px pixel art and keeps bright vs dim readable; 10 % steps with dithered edges read as a smooth fade (4 bands showed visible rings). A setting later is one uniform. |
-| Bayer dither on band edges, anchored to world pixels, at most half a band wide | Hides the hard steps in a pixel-art way; the pattern stays put when panning or flickering. Shafts get it too. |
+| 8 bands (full + 7 steps of 10 %), fixed in the shader | Keeps the step at `bright` so bright vs dim stays readable; blending across the whole band hides the rings that dithering only the band edges showed (Mateus 2026-12-17, over 5 % steps or one fade from 100 %). A setting later is one uniform. |
+| Bayer dither across each whole band, anchored to world pixels | Hides the steps in a pixel-art way; the pattern stays put when panning or flickering. Shafts get it too. |
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
 | Ambient white at 100 % (midday) skips the light pass | Outdoor maps cost nothing. |

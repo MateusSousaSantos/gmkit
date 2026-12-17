@@ -50,11 +50,11 @@ Eraser behaviour over walls: see [walls.md](walls.md#editing).
 
 ## Top bar
 
-Map name, then two groups split by a thin divider: **file** (save, open), **view** (lighting preview, roofs, blocking edges). Map settings are the sidebar's Config tab. Errors show as red text at the right end.
+Home (saves, then back to the gallery, [home.md](home.md)), map name, then two groups split by a thin divider: **file** (save, Ctrl+S), **view** (lighting preview, roofs, blocking edges). Map settings are the sidebar's Config tab. Errors show as red text at the right end.
 
 | Decision | Why |
 |---|---|
-| Every button is a 16 px icon plus a one-word label (Save, Open, Lighting, Roofs, Edges); the tooltip adds the shortcut | One pattern; labels keep rarely used buttons readable. |
+| Every button is a 16 px icon plus a one-word label (Home, Save, Lighting, Roofs, Edges); the tooltip adds the shortcut | One pattern; labels keep rarely used buttons readable. |
 | View toggles use the shared "on" highlight | A toggle's state is visible without opening anything. |
 
 ## Variants

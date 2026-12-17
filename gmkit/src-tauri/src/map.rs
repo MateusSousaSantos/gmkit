@@ -443,6 +443,25 @@ pub fn random_seed() -> u32 {
 }
 
 impl Map {
+    /// Width and height in tiles of the painted cells on every layer; `None` if nothing is painted.
+    /// Sizes the map's card in the home gallery (design/home.md).
+    pub fn painted_size(&self) -> Option<(u32, u32)> {
+        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for layer in &self.layers {
+            for (ChunkCoord(cx, cy), chunk) in &layer.tiles {
+                for (i, cell) in chunk.0.iter().enumerate() {
+                    if cell.is_none() {
+                        continue;
+                    }
+                    let x = cx * CHUNK_SIZE + i as i32 % CHUNK_SIZE;
+                    let y = cy * CHUNK_SIZE + i as i32 / CHUNK_SIZE;
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+        }
+        (x0 <= x1).then(|| ((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32))
+    }
+
     /// A new map with one layer using `terrains`.
     pub fn new(terrains: Vec<Terrain>) -> Self {
         Self {

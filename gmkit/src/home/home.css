@@ -1,0 +1,317 @@
+/* Home gallery and first-launch welcome (design/home.md). */
+
+.home,
+.welcome {
+  height: 100%;
+  background: #1b1d22;
+}
+
+/* Menu on the left (fixed width), gallery on the right (scrolls). */
+.home {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+}
+
+.home-main {
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.home-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  background: #25282e;
+  border-right: 1px solid #33363d;
+}
+
+.home-menu h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.home-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  text-align: left;
+}
+
+.home-menu-item:hover:not(:disabled) {
+  background: #33363d;
+}
+
+.home-menu-item.primary {
+  justify-content: flex-start;
+  height: 34px;
+}
+
+.home-menu-input {
+  height: 34px;
+  padding: 0 10px;
+  font: inherit;
+  color: inherit;
+  background: #1b1d22;
+  border: 1px solid #8ab4ff;
+  border-radius: 4px;
+  outline: none;
+}
+
+.home-menu-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid #33363d;
+}
+
+.home-menu-label {
+  font-size: 12px;
+  color: #8b8f98;
+}
+
+.home-empty {
+  margin: 24px;
+  color: #8b8f98;
+}
+
+.welcome {
+  display: grid;
+  place-items: center;
+}
+
+.welcome-card {
+  width: 420px;
+  padding: 24px 28px;
+  background: #25282e;
+  border: 1px solid #33363d;
+  border-radius: 10px;
+}
+
+.welcome-card h1,
+.home-header h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.welcome-card p {
+  color: #a9adb5;
+  line-height: 1.5;
+}
+
+button.primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  background: #3a4a66;
+  border: 1px solid #8ab4ff;
+}
+
+button.primary:hover {
+  background: #45577a;
+}
+
+.home-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px;
+  background: #25282e;
+  border-bottom: 1px solid #33363d;
+}
+
+.home-header button.icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+}
+
+.home-folder {
+  min-width: 0;
+  overflow: hidden;
+  color: #8b8f98;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-error {
+  margin: 12px 24px 0;
+  color: #ff8a80;
+}
+
+/* Masonry: Home.tsx places every card (absolute) on a grid of narrow columns; bigger maps span more of them. */
+.gallery {
+  padding: 24px;
+}
+
+.gallery-board {
+  position: relative;
+}
+
+.gallery-slot {
+  position: absolute;
+}
+
+/* The hovered card's ⋯ menu stays above its neighbours. */
+.gallery-slot:hover {
+  z-index: 1;
+}
+
+/* A card is its picture; the name rests on the picture's top edge, the save time on its bottom on hover. */
+.map-card {
+  position: relative;
+  background: #25282e;
+  border: 1px solid #33363d;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.12s;
+}
+
+.map-card:hover {
+  border-color: #8ab4ff;
+  transform: translateY(-2px);
+}
+
+.map-title-row {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  /* Room on the right for the ⋯ button. */
+  padding: 0 40px 0 10px;
+  /* Fades into the picture so the name reads on any map. */
+  background: linear-gradient(rgb(0 0 0 / 0.65), transparent);
+  border-radius: 9px 9px 0 0;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
+}
+
+.map-title-row input {
+  pointer-events: auto;
+}
+
+.map-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-frame {
+  position: relative;
+}
+
+.map-picture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #5c6069;
+  background: #1f2126;
+  border-radius: 9px;
+}
+
+.map-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+.map-picture input,
+.map-title-row input {
+  width: calc(100% - 32px);
+  padding: 2px 8px;
+  font: inherit;
+  color: inherit;
+  background: #1b1d22;
+  border: 1px solid #8ab4ff;
+  border-radius: 4px;
+  outline: none;
+}
+
+.map-title-row input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.map-saved {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: #e6e6e6;
+  background: rgb(27 29 34 / 0.85);
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.map-card:hover .map-saved {
+  opacity: 1;
+}
+
+.map-menu-button {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  background: rgb(27 29 34 / 0.8) !important;
+  border-radius: 6px;
+  opacity: 0;
+}
+
+.map-card:hover .map-menu-button,
+.map-menu-button.open {
+  opacity: 1;
+}
+
+.map-menu {
+  position: absolute;
+  top: 36px;
+  right: 6px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 130px;
+  padding: 4px;
+  background: #25282e;
+  border: 1px solid #33363d;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+}
+
+.map-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+
+.map-menu button:hover {
+  background: #33363d;
+}
+
+.map-menu button.danger {
+  color: #ff8a80;
+}
