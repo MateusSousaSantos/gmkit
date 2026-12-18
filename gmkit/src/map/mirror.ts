@@ -47,7 +47,7 @@ const toMirror = ({ tiles, walls, wall_types, ...meta }: Layer): LayerMirror => 
 
 export class MapMirror {
   layers: LayerMirror[] = [];
-  settings: MapSettings = { name: "", seed: 0, variation: 1, ambient: 0xffffff, ambient_level: 1, time: 12 };
+  settings: MapSettings = { name: "", seed: 0, variation: 1, time: 12, north: 0, sun: 0xffffff, sun_level: 0.55, ambient: 0xc8d4f0, ambient_level: 0.45 };
   areas: Area[] = [];
   /** Per chunk: the area of each cell (design/areas.md). */
   areaChunks = new Map<string, (AreaId | null)[]>();

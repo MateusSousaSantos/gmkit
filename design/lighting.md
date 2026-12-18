@@ -1,6 +1,6 @@
 # Lighting
 
-Lights live on layers, render as a banded light texture multiplied over the layers, and stop at walls. This doc covers the editor; play mode (token vision, fog of war) is decided later.
+The map is lit by one sun (or moon) whose light walls shadow, plus lights placed on layers. Everything renders as a banded light texture multiplied over the layers. This doc covers the editor; play mode (token vision, fog of war) is decided later.
 
 ## Model
 
@@ -24,7 +24,7 @@ struct ObjLight {
 | Lights belong to a layer and are listed under it in the layers panel | One hierarchy for everything placed; hiding or removing a layer hides or removes its lights. Light up every layer regardless. |
 | Bright + dim radius in tiles | How GMs already think (torch 4/8); play mode can read "in dim light" from it. |
 | Edited with the object's `EditObject` ([hierarchy.md](hierarchy.md#commands)) | One command for props and lights. |
-| Ambient color + level in `MapSettings` ([map-settings.md](map-settings.md)), edited by `EditMap`, set by hand or from a time of day | Map-wide, so it lives with the other map settings; no new command. |
+| Sun and sky light in `MapSettings` ([map-settings.md](map-settings.md)), edited by `EditMap`, set from a time of day and tuned by hand | Map-wide, so they live with the other map settings; no new command. |
 
 ## Look
 
@@ -33,43 +33,93 @@ Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (
 | Decision | Why |
 |---|---|
 | 8 bands (full + 7 steps of 10 %), fixed in the shader | Keeps the step at `bright` so bright vs dim stays readable; blending across the whole band hides the rings that dithering only the band edges showed (Mateus 2026-12-17, over 5 % steps or one fade from 100 %). A setting later is one uniform. |
-| Bayer dither across each whole band, anchored to world pixels | Hides the steps in a pixel-art way; the pattern stays put when panning or flickering. Shafts get it too. |
+| Bayer dither across each whole band, anchored to world pixels | Hides the steps in a pixel-art way; the pattern stays put when panning or flickering. |
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
-| Ambient white at 100 % (midday) skips the light pass | Outdoor maps cost nothing. |
 | Props with a normal map are shaded by light direction ([normal-maps.md](normal-maps.md)) | Relief on props without touching the flat look of everything else. |
 
 ### Shadows
 
-A shadowed light is a small disc (radius 0.35 tile), not a point: 8 visibility polygons from points on that disc, each adding an eighth of the light, so shadow edges fade smoothly. Edges fade in dithered steps, wider the farther they are from the wall. Inside an area with its own ambient, shadows keep 30 % of the light (still banded): the polygons' complements fill at 30 %, masked to the area cells the light stands in.
+**Rule: every shadow behaves the same**, whatever casts it (placed light or sun, and any source added later): each wall segment casts **one** shadow with a hard core and a smooth penumbra. The penumbra starts at zero on the wall and widens with distance behind it, as from a small round source. A side that another wall continues stays hard, so joined walls cast one shadow with no seam.
+
+```
+ penumbra half-width = source size × distance behind the wall ÷ distance from the source to the wall
+   light: source = 0.35 tile disc     sun: 0.08 per tile behind the wall, tip fades over the last 25 %
+```
+
+Each source draws its segments' shadows into a mask (max blending, so overlaps never darken twice), then the light is drawn through it. Props with `blocks_light` cast too, and their own outline is erased from the mask, so a prop is lit over its own shadow but stays dark in a wall's. Inside an area with its own ambient, a light's shadows keep 30 % of it (still banded), masked to the area cells the light stands in.
+
+**Walls are above the shadows** (Mateus 2026-12-18): a wall's sprite is never darkened by its own shadow, which starts on the floor past the drawn wall. Wall pixels read a second mask channel instead of the floor's:
+
+| Source | What shades a wall pixel |
+|---|---|
+| Placed light | Other walls only: their shadows cast from a line pushed ¼ tile away from the light (past any wall art), so a wall behind another wall stays dark. Props are lower than walls and never shade them. |
+| Sun | Only a roof over the wall's own cell. Walls are the tallest casters, so nothing else reaches a wall's top. |
 
 | Decision | Why |
 |---|---|
-| Soft edges by averaging the disc's samples (each adds 1/8) | Calm on the eye at any zoom (Mateus 2026-12-16). Picking one sample per pixel by Bayer made stripes and moiré on long shadows; a smooth edge was preferred over noise grain. Fully lit pixels sum to the same banded level. |
+| One shadow per caster with a computed penumbra, not several averaged copies (Mateus 2026-12-17) | Averaging 8 hard copies showed as stacked shadows when they spread apart (long sun shadows); one shadow with a real penumbra is calm at any length. |
+| Computed per art pixel | Edges stay on the pixel grid like the art. |
+| Max blending into one mask per source | Overlapping shadows from several walls never darken twice. |
 | Fill = 30 % of the light in its shadow, only in the light's own area (room, or building cells outside rooms) | Pure black indoors reads fake; the fill stands for light bouncing off walls, which stays in the room. Outdoors has no walls to bounce off. |
-| Fixed disc size and fill strength | One look for every light; settings later are one uniform each. |
+| Wall pixels pick their own mask channel, found from a copy of the wall sprites (Mateus 2026-12-18) | Shading only the floor keeps every wall whole; using the sprites themselves fits any wall art width, while the ¼ tile push is wider than any wall art. |
+| Fixed source size and fill strength | One look for every light; settings later are one uniform each. |
+
+## Sun
+
+One directional source lights the whole map: the sun by day, the moon by night. Where it reaches, a cell gets sky + sun; in a wall's shadow, only sky. Placed lights add on top of both.
+
+```
+ lit = sky + sun * (1 - shadow) * facing     shadow: 0–1 from the shadow mask
+                                             facing: 1 on flat pixels, normal maps shade props
+```
+
+Walls and blocking props stand up from the ground, so their shadow is the outline pushed away from the source by `height / tan(elevation)`: short at noon, long at dawn and dusk.
+
+| Height | Tiles |
+|---|---|
+| Edge walls, light-blocking terrain | 1 |
+| Props with `blocks_light` | 0.5 |
+
+| Decision | Why |
+|---|---|
+| A directional source, not a flat ambient | Walls cast shadows that move with the time of day, which a flat ambient can't. |
+| Shadows only keep the sky light, a separate color and level | Shadows read as cool sky-lit areas (blue at day, dark at night) instead of black holes. |
+| Moon replaces the sun from 18:00 to 6:00, same rules, faint (Mateus 2026-12-17) | Moonlit shadows sell a night scene; one code path all day. |
+| Same shadows as lights ([Shadows](#shadows)), plus a fading tip | One shadow look for the whole map (Mateus 2026-12-17); a long dawn shadow doesn't end in a hard block. |
+| Fixed heights per kind, no per-wall height | Enough for believable shadows; a height setting later is one field. |
+| Shadow length capped at 6 tiles | Near the horizon shadows would cross the map; the source is faint there anyway. |
+| Thick wall tops and the sun-facing props stay lit | From above, a wall's top is in the sun; the shadow starts at its edge. Same for a prop over its own shadow ([hierarchy.md](hierarchy.md#prop-shadows)). |
+| Shadows use Rust's full blocking outline, not the half-tile-eroded light edges | The sun is above the wall, so the shadow starts at the wall's edge; the erosion is for lights on the ground. |
+| Edge walls cast from their grid line, but their sprites stay lit ([Shadows](#shadows), walls above the shadows) | The shadow starts on the floor at the wall; the wall itself reads as its lit top. |
+| Props with a normal map are shaded by the sun's direction and elevation | Same relief as with placed lights. |
+| White sky at 100 % still skips the light pass | Sky alone already lights everything fully, so shadows can't show. |
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
   R[Rust: light edges per chunk] --> C[Edge cache, dropped when tiles or walls change]
-  P[Props that block light: image outlines] --> V
-  C --> V[8 visibility polygons per light, cached]
-  L[Lights in mirror] --> V
-  V --> M[8 lit + 8 fill meshes per light: banded falloff shader, additive]
-  A[Ambient] --> T
-  M --> T[Light texture, screen-sized, cleared to ambient]
+  RS[Rust: shadow outline + solid cells per chunk] --> SC[Sun cache, same invalidation]
+  P[Props that block light: image outlines] --> LM & SM
+  C --> LM[Per light: shadow wedges behind each segment, penumbra shader, cached]
+  S[Time, north, sun] --> SM[Sun mask: outlines pushed away from the sun; wall tops cut out]
+  SC --> SM --> SP[Sun quad: sun * unshadowed * facing]
+  A[Sky] --> T[Light texture, screen-sized, cleared to sky]
+  SP --> T
+  LM --> M[Light square: banded falloff * unshadowed, + 30 % fill in its area]
+  M -- one light at a time, additive --> T
   T --> X[Multiply over map layers] --> O[Editor gizmos on top]
 ```
 
 | Decision | Why |
 |---|---|
-| Visibility polygons by ray casting in TS, against Rust's edges | Crisp, grid-free shadows; only recomputed when a light or nearby wall changes. |
+| Shadow geometry in TS from Rust's edges, one mask texture reused light by light | Grid-free shadows, rebuilt only when a light or nearby wall changes; memory stays one screen-sized texture however many lights. |
 | Edge walls block on their grid line | Only the half of a wall sprite facing the light is lit: from above, the lit inner face of a room. |
 | Thick walls block half a tile inside the blocking cells (Rust erodes the blocking area by ½ tile) | The edge of rock and cliffs shows lit instead of a black cutout. |
+| A blocking strip too thin to keep a core after erosion (one cell wide) blocks along its center line | It still stops light instead of vanishing. |
 | Singles block nothing | Same rule as [walls.md](walls.md). |
-| Props with `blocks_light` add their outline's edges and are relit on their own pixels ([hierarchy.md](hierarchy.md#prop-shadows)) | Props move often, so their edges stay in TS and only polygons near a changed prop are rebuilt. |
+| Props with `blocks_light` add their outline's edges and are erased from the mask over their own pixels ([hierarchy.md](hierarchy.md#prop-shadows)) | Props move often, so their edges stay in TS and only shadows near a changed prop are rebuilt. |
 
 ## Editor
 

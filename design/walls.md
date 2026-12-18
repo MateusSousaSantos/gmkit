@@ -41,7 +41,7 @@ struct Layer     { ..., walls: HashMap<ChunkCoord, WallChunk>, wall_types: Vec<W
 | Store pieces, derive vertex sprites at render time | Same as terrains: undo, save, and sync never touch neighbors. |
 | Axis-aligned only, no diagonals | Diagonals would need 8 directions per vertex (up to 256 cases). Diagonal rock can be a thick-wall terrain. |
 | Every edge wall blocks light and movement; singles block nothing | A single is a point with no length. Pillars that block can come with the lighting work. |
-| No doors or windows yet | Deferred to be designed with more care. Maps saved with them load them as plain walls. |
+| No doors or windows yet | Deferred to be designed with more care. |
 | `wall_types` per layer, order = draw priority | Same rule as terrain stacks. A secret wall can live on a `gm_only` layer. |
 
 ### Sprites
@@ -128,4 +128,4 @@ Edge walls are already grid edges, so they join the terrain outline in `chunk_ed
 
 ## Later
 
-Doors and windows, walls feeding lighting.
+Doors and windows; per-wall heights for sun shadows.

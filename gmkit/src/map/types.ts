@@ -71,12 +71,18 @@ export interface MapSettings {
   seed: number;
   /** Noise tint strength on every terrain layer, 0–1 (design/tile-variety.md). */
   variation: number;
-  /** Ambient light color, 0xRRGGBB (design/lighting.md). */
-  ambient: number;
-  /** Ambient light level, 0–1. White at 1 is daylight: no light pass. */
-  ambient_level: number;
-  /** Hour of day, 0–24: where the time arc's sun sits; sets ambient in the dialog (design/map-settings.md). */
+  /** Hour of day, 0–24: where the sun (6–18) or moon is, so its shadows (design/map-settings.md). */
   time: number;
+  /** Degrees clockwise, 0–360: turns the sun's path on the map. */
+  north: number;
+  /** Sun (or moon) color, 0xRRGGBB (design/lighting.md, Sun). */
+  sun: number;
+  /** Sun level, 0–1. */
+  sun_level: number;
+  /** Sky light color, 0xRRGGBB: what shadows and unlit places get. */
+  ambient: number;
+  /** Sky light level, 0–1. White at 1: no light pass. */
+  ambient_level: number;
 }
 
 export type LightAnim = "None" | "Flicker" | "Pulse";
@@ -128,22 +134,23 @@ export interface Light extends Omit<ObjLight, "offset"> {
   hidden: boolean;
 }
 
-/** Light inside an area: the map's ambient, or its own (design/areas.md). */
-export type Ambient = "Outdoor" | { Own: { color: number; level: number } };
+/** Base light inside an area: a share of the sky, or a fixed color (design/areas.md, Light). */
+export type Ambient = { Sky: { share: number } } | { Own: { color: number; level: number } };
 
-/** A named set of cells with its own ambient and an optional roof (design/areas.md). */
+/** A named set of cells under a roof, with its own base light (design/areas.md). */
 export interface Area {
   id: AreaId;
   name: string;
   /** Editor overlay color, 0xRRGGBB. */
   color: number;
+  /** Base light inside, replacing the sky on its cells. */
   ambient: Ambient;
+  /** The roof stops the sun: it enters only through doorways and holes. */
+  covered: boolean;
   /** Terrain atlas from the library drawn over the area's cells. */
   roof: LibraryId | null;
   /** Roof not drawn for players. */
   open: boolean;
-  /** Tiles light travels through openings, in and out; 0 = sealed (design/areas.md, Openings). */
-  opening_reach: number;
   /** Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms). */
   parent: AreaId | null;
 }
@@ -203,7 +210,7 @@ export type Command =
   /** Add (`old: null`), change, or remove (`new: null`, also clears its cells) an area. */
   | { type: "EditArea"; old: Area | null; new: Area | null }
   | { type: "PaintAreas"; cells: AreaCell[] }
-  /** Several commands as one undo step (e.g. erasing tiles and walls together). */
+  /** Several commands as one undo step (e.g. erasing cells and the props on them). */
   | { type: "Batch"; commands: Command[] };
 
 /** Mirrors `LibraryEntry` in library.rs. */
@@ -248,6 +255,14 @@ export interface Edge {
 export interface Seg {
   a: [number, number];
   b: [number, number];
+}
+
+/** What casts sun shadows in one chunk (`sun_shadows` in edges.rs), tiles. */
+export interface SunShadows {
+  /** Outline of light-blocking terrain and edge walls. */
+  segs: Seg[];
+  /** Light-blocking cells as row runs [y, x start, x end), whose tops stay lit. */
+  solid: [number, number, number][];
 }
 
 export const chunkKey = (cx: number, cy: number) => `${cx},${cy}`;

@@ -93,14 +93,24 @@ class ChunkView {
  */
 class WallLayer {
   readonly container = new Container();
+  /** A copy of every sprite, drawn by the light pass to find wall pixels (design/lighting.md, Shadows). */
+  readonly cover = new Container();
   private groups: Container[] = [];
-  /** "x,y" → sprite per priority. */
+  /** "x,y" → sprite per priority, and its copy in `cover`. */
   private vertices = new Map<string, (Sprite | undefined)[]>();
+  private copies = new Map<Sprite, Sprite>();
 
   clear() {
     for (const g of this.groups) g.destroy({ children: true });
+    this.cover.removeChildren().forEach((c) => c.destroy());
     this.groups = [];
     this.vertices.clear();
+    this.copies.clear();
+  }
+
+  destroy() {
+    this.clear();
+    this.cover.destroy();
   }
 
   private group(priority: number) {
@@ -117,13 +127,27 @@ class WallLayer {
       if (!s) {
         s = sprites[p] = this.group(p).addChild(new Sprite({ anchor: 0.5 }));
         s.position.set(x * TILE_SIZE, y * TILE_SIZE);
+        const copy = this.cover.addChild(new Sprite({ anchor: 0.5 }));
+        copy.position.copyFrom(s.position);
+        this.copies.set(s, copy);
       }
       s.texture = textures[p][mask];
       s.visible = true;
     }
+    for (const s of sprites) {
+      const copy = s && this.copies.get(s);
+      if (!copy) continue;
+      copy.texture = s!.texture;
+      copy.visible = s!.visible;
+    }
     if (parts.length) this.vertices.set(key, sprites);
     else if (sprites.length) {
-      sprites.forEach((s) => s?.destroy());
+      sprites.forEach((s) => {
+        if (!s) return;
+        this.copies.get(s)?.destroy();
+        this.copies.delete(s);
+        s.destroy();
+      });
       this.vertices.delete(key);
     }
   }
@@ -630,10 +654,12 @@ export class MapView {
     }
   }
 
-  /** Roofs are outside: lit by the map ambient only, while the lighting preview is on. */
+  /** Roofs are outside: lit by sky + sun only (no shadows on them), while the lighting preview is on. */
   private tintRoofs() {
-    const { ambient, ambient_level: a } = this.mirror.settings;
-    const rgb = [(ambient >> 16) & 255, (ambient >> 8) & 255, ambient & 255].map((c) => Math.round(c * a));
+    const { ambient, ambient_level: a, sun, sun_level: l } = this.mirror.settings;
+    const ch = (c: number, k: number) => [(c >> 16) & 255, (c >> 8) & 255, c & 255].map((v) => v * k);
+    const [sky, src] = [ch(ambient, a), ch(sun, l)];
+    const rgb = sky.map((v, i) => Math.min(255, Math.round(v + src[i])));
     this.roofRoot.tint = this.lightPass.isEnabled ? (rgb[0] << 16) | (rgb[1] << 8) | rgb[2] : 0xffffff;
   }
 
@@ -713,6 +739,7 @@ export class MapView {
       if (ids.has(id)) continue;
       view.chunks.forEach((c) => this.release(c));
       view.container.destroy();
+      view.walls.destroy();
       view.variation.destroy();
       this.layers.delete(id);
     }
@@ -741,6 +768,7 @@ export class MapView {
       view.variation.setCamera(this.world);
       this.applyProps(l, view);
       this.layerRoot.addChildAt(view.container, i);
+      this.lightPass.walls.addChildAt(view.walls.cover, i);
     });
     this.dirty = true;
     this.edgesDirty = true;
@@ -750,7 +778,7 @@ export class MapView {
   /** Visibility and opacity from the layer's props; noise tint from the map settings. */
   private applyProps(l: LayerMirror, view: LayerView) {
     const { variation } = this.mirror.settings;
-    view.container.visible = l.visible;
+    view.container.visible = view.walls.cover.visible = l.visible;
     view.container.alpha = l.opacity;
     view.variation.strength = variation;
     // Skip the extra render pass when the tint would do nothing.

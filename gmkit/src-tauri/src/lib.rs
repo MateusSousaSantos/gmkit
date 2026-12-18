@@ -185,6 +185,12 @@ fn light_edges(min: ChunkCoord, max: ChunkCoord, state: Shared<Editor>) -> Vec<(
     edges::light_edges(&state.lock().unwrap().map, min, max)
 }
 
+/// Sun shadow casters per owning chunk (design/lighting.md, Sun).
+#[tauri::command]
+fn sun_shadows(min: ChunkCoord, max: ChunkCoord, state: Shared<Editor>) -> Vec<(ChunkCoord, edges::SunShadows)> {
+    edges::sun_shadows(&state.lock().unwrap().map, min, max)
+}
+
 /// Adds the room enclosed around `cell` to `area`, or to a new area; returns the area's id
 /// (design/areas.md).
 #[tauri::command]
@@ -211,6 +217,22 @@ fn detect_rooms(app: AppHandle, state: Shared<Editor>) -> Result<usize, String> 
         }
     }
     Ok(count)
+}
+
+/// Moves every piece of `area` but the largest to a new area (design/areas.md, Editor: Split);
+/// resolves to how many areas were added.
+#[tauri::command]
+fn split_area(area: AreaId, app: AppHandle, state: Shared<Editor>) -> Result<usize, String> {
+    let mut editor = state.lock().unwrap();
+    let Some(cmd) = areas::split_command(&editor.map, area)? else { return Ok(0) };
+    let added = match &cmd {
+        Command::Batch { commands } => commands.len() / 2,
+        _ => 0,
+    };
+    if let Some(cmd) = editor.apply(cmd)? {
+        emit(&app, EV_COMMAND, cmd)?;
+    }
+    Ok(added)
 }
 
 #[tauri::command]
@@ -265,8 +287,10 @@ pub fn run() {
             delete_map,
             blocking_edges,
             light_edges,
+            sun_shadows,
             detect_area,
             detect_rooms,
+            split_area,
             library_list,
             library_import,
             library_read

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MapMirror } from "./mirror";
-import type { AreaId, ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData, Seg, TileCoord } from "./types";
+import type { AreaId, ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData, Seg, SunShadows, TileCoord } from "./types";
 
 /** A map in the maps folder, as the home gallery lists it. */
 export interface MapEntry {
@@ -38,10 +38,13 @@ export const api = {
   deleteMap: (dir: string) => invoke<void>("delete_map", { dir }),
   blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),
   lightEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, Seg[]][]>("light_edges", { min, max }),
+  sunShadows: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, SunShadows][]>("sun_shadows", { min, max }),
   /** Adds the room enclosed around `cell` to `area`, or a new area; resolves to the area's id. */
   detectArea: (cell: TileCoord, area: AreaId | null) => invoke<AreaId>("detect_area", { cell, area }),
   /** Adds an area per enclosed room not in one yet; resolves to how many. */
   detectRooms: () => invoke<number>("detect_rooms"),
+  /** Moves every piece of the area but the largest to a new area; resolves to how many were added. */
+  splitArea: (area: AreaId) => invoke<number>("split_area", { area }),
   libraryList: () => invoke<Record<LibraryId, LibraryEntry>>("library_list"),
   /** Library entries, fetched once per session (built-ins can't change while running). */
   library: () => (library ??= invoke<Record<LibraryId, LibraryEntry>>("library_list").catch(() => ({}) as Record<LibraryId, LibraryEntry>)),

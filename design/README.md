@@ -48,13 +48,13 @@ flowchart LR
 | [library.md](library.md) | Shared tile/image library: built-in and imported art, ids, loading |
 | [editor-tools.md](editor-tools.md) | Top bar, toolbar tools, no-tool state, sidebar layout |
 | [editor-state.md](editor-state.md) | Editor state machine: tool, draw target, tab, selections, shortcuts |
-| [walls.md](walls.md) | Thick wall terrains, thin wall/door segments, blocking edges |
+| [walls.md](walls.md) | Thick wall terrains, edge walls and singles, blocking edges |
 | [commands.md](commands.md) | Edit pipeline, undo/redo, sync messages |
 | [layers.md](layers.md) | Layer order, visibility, GM-only layers |
 | [layers-ui.md](layers-ui.md) | Layers panel: cards, drag reorder, opacity, lock, rename |
-| [hierarchy.md](hierarchy.md) | Map objects (props, lights, props with lights) and the layer tree (proposal) |
+| [hierarchy.md](hierarchy.md) | Map objects (props, lights, props with lights) and the layer tree, prop shadows |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
-| [lighting.md](lighting.md) | Lights, banded light pass, shadows, light editing; play mode TBD |
+| [lighting.md](lighting.md) | Sun and sky, lights, banded light pass, shadows, light editing; play mode TBD |
 | [normal-maps.md](normal-maps.md) | Prop normal maps: art convention, normal buffer, shading |
 | [areas.md](areas.md) | Areas: indoor ambient, roofs, room detection |
 | [tile-variety.md](tile-variety.md) | Breaking up repeated tiles: noise tint, tile variants |

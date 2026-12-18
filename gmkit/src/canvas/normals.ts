@@ -1,6 +1,6 @@
 // Normal buffer (design/normal-maps.md): the props of visible layers drawn again with their normal
 // maps into a screen-sized texture that the light meshes read. Pixels without a prop, and props
-// without a map, stay flat. Alpha marks prop pixels, so a prop can be lit over its own shadow.
+// without a map, stay flat. Alpha marks prop pixels (not read yet).
 
 import { Container, Geometry, Mesh, RenderTexture, Shader } from "pixi.js";
 import type { Application, Texture } from "pixi.js";

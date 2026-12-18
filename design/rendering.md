@@ -10,7 +10,7 @@ flowchart TD
   Stage --> Screen[Screen-space UI]
   World --> Layers[One Container per Layer]
   Layers --> Chunks[One Container per visible chunk]
-  Layers --> Props[Props container, sortableChildren by z]
+  Layers --> Props[Props container, in object list order]
   World --> Tokens
   World --> LightPass[Light / fog sprite]
 ```

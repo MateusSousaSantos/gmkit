@@ -1242,3 +1242,30 @@ button.icon.labelled {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+/* North dial (design/map-settings.md) */
+.north-dial {
+  width: 36px;
+  height: 36px;
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+}
+
+.north-dial circle {
+  fill: #1b1d22;
+  stroke: #5a5e68;
+  stroke-width: 1.5;
+}
+
+.north-dial .needle {
+  fill: #e06c6c;
+}
+
+.north-dial .tail {
+  fill: #8b8f98;
+}
+
+.north-dial:focus-visible circle {
+  stroke: #8ab4ff;
+}

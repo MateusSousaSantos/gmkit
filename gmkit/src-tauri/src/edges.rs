@@ -74,6 +74,35 @@ pub fn light_edges(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<(ChunkCoo
         .collect()
 }
 
+/// What casts sun shadows in one chunk (design/lighting.md, Sun), in tiles.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct SunShadows {
+    /// Outline of light-blocking terrain (not eroded) and edge walls, merged into runs.
+    pub segs: Vec<Seg>,
+    /// Light-blocking cells as row runs `(y, x_start, x_end)`, end exclusive: wall tops stay lit.
+    pub solid: Vec<(i32, i32, i32)>,
+}
+
+/// Sun shadow casters of chunks in `min..=max`, grouped by owning chunk; chunks without any are left out.
+pub fn sun_shadows(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<(ChunkCoord, SunShadows)> {
+    owning_chunks(map, min, max)
+        .into_iter()
+        .filter_map(|(cx, cy)| {
+            let (x0, y0) = (cx * CHUNK_SIZE, cy * CHUNK_SIZE);
+            let mut edges = Vec::new();
+            chunk_edges(map, x0, y0, &mut edges);
+            let segs: Vec<Seg> = edges
+                .into_iter()
+                .filter(|e| e.blocks_light)
+                .map(|e| Seg { a: (e.a.0 as f32, e.a.1 as f32), b: (e.b.0 as f32, e.b.1 as f32) })
+                .collect();
+            let mut solid = Vec::new();
+            runs(CHUNK_SIZE, |y, x| blocking(map, TileCoord(x0 + x, y0 + y)).0, |y, a, b| solid.push((y0 + y, x0 + a, x0 + b)));
+            (!segs.is_empty() || !solid.is_empty()).then_some((ChunkCoord(cx, cy), SunShadows { segs, solid }))
+        })
+        .collect()
+}
+
 /// Calls `emit(line, start, end)` for each run of steps `0..len` on lines `0..len` where `on` holds.
 fn runs(len: i32, on: impl Fn(i32, i32) -> bool, mut emit: impl FnMut(i32, i32, i32)) {
     for line in 0..len {
@@ -311,5 +340,18 @@ mod tests {
         edges.sort_by_key(|e| (e.a, e.b));
         let e = |a, b| Edge { a, b, blocks_light: true, blocks_move: true };
         assert_eq!(edges, vec![e((40, 3), (40, 5)), e((40, 3), (42, 3))], "runs merge across wall types");
+    }
+
+    #[test]
+    fn sun_shadows_use_the_full_outline_and_cells() {
+        let mut map = Map::new(crate::map::test_terrains());
+        map.layer_mut(1).unwrap().set(TileCoord(2, 3), Some(WALL));
+        let all = ChunkCoord(-10, -10);
+        let s = sun_shadows(&map, all, ChunkCoord(10, 10));
+        assert_eq!(s.len(), 1);
+        let s = &s[0].1;
+        assert_eq!(s.solid, vec![(3, 2, 3)]);
+        assert_eq!(s.segs.len(), 4);
+        assert!(s.segs.contains(&Seg { a: (2.0, 3.0), b: (3.0, 3.0) }));
     }
 }

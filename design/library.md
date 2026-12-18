@@ -13,7 +13,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
   props/props.json             #   prop manifest, see below
   props/<file>.png             #   id builtin:props/<manifest id>
 <app data>/library/            # user imports (Windows: %APPDATA%\com.msantos.gmkit\library)
-  library.ron                  #   LibraryId → { name, kind: TerrainAtlas | Prop, file }
+  library.ron                  #   LibraryId → { name, kind: TerrainAtlas | WallAtlas | Prop | NormalMap, file }
   <sha256>.png                 #   id = the hex hash
 ```
 
@@ -111,7 +111,7 @@ sequenceDiagram
   participant R as Rust Library
   participant D as Disk
   Note over R,D: Startup
-  R->>D: Read terrains.json, scan props/, read library.ron
+  R->>D: Read terrains.json, walls.json, props.json (+ _variants, normals/), read library.ron
   Note over UI,D: Import (right-click a terrain swatch)
   UI->>R: library_import(path, TerrainAtlas)
   R->>D: Check 128×128, hash, copy <hash>.png, update library.ron

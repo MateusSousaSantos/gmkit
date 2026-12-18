@@ -6,13 +6,15 @@ Every change to the map is a `Command`. It is the only way state changes.
 enum Command {
   PaintCells  { layer, cells: Vec<(TileCoord, Option<TerrainId>, Option<TerrainId>)> }, // (pos, old, new)
   PaintEdges  { layer, edges: Vec<EdgeChange> },  // walls and singles, see walls.md
-  EditObject  { layer, old: Option<MapObject>, new: Option<MapObject> },  // props and lights, hierarchy.md
-  ReorderObject { layer, from, to },
-  ReorderLayer{ from, to },
+  AddLayer    { index, layer }, RemoveLayer { index, layer }, ReorderLayer { from, to },
+  EditLayer   { layer, old: LayerProps, new: LayerProps },  // name, opacity; layers.md
+  EditTerrain { layer, old: Terrain, new: Terrain },        // atlas, variant weights; dual-grid.md
+  EditObject  { layer, index, old: Option<MapObject>, new: Option<MapObject> },  // props and lights, hierarchy.md
+  MoveObject  { from_layer, from, to_layer, to },           // reorder or change layer, hierarchy.md
   EditMap     { old: MapSettings, new: MapSettings },  // map-settings.md
   EditArea    { old: Option<Area>, new: Option<Area> }, PaintAreas { cells },  // areas.md
-  MoveToken   { id, from, to },
-  Batch       { commands: Vec<Command> },   // built: erase sends PaintCells + PaintEdges as one
+  MoveToken   { id, from, to },                       // planned, play-mode.md
+  Batch       { commands: Vec<Command> },   // e.g. erasing cells and the props on them as one step
 }
 fn apply(&self, map: &mut Map); fn revert(&self, map: &mut Map);
 ```

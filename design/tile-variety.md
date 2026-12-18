@@ -94,10 +94,10 @@ flowchart LR
 | Weights stored per map on the layer's `Terrain` (`variant_weights: Option<Vec<u32>>`) | Different maps want different looks (a rocky pass vs. a meadow). Built-in `terrains.json` is bundled read-only, so a global edit would need a separate override file anyway. |
 | `None` = use the library default (`variant_weights` in the manifest, else all equal) | Old maps and untouched terrains follow the art; "Reset" just sets `None`. |
 | Edited with the existing `EditTerrain` command | Undo, save and second-screen/network sync come for free; no new command. |
-| Each weight is 0–10 on a slider, label shows the resulting % | Whole numbers are easy to reason about; % makes the effect obvious. 0 hides a variant on this map. |
+| Each weight is 0–10 on a slider (wider when a library default is above 10), label shows the resulting % | Whole numbers are easy to reason about; % makes the effect obvious. 0 hides a variant on this map. |
 | All 0 is rejected (Rust) | Nothing to pick; the UI keeps at least one above 0. |
 | Live preview while dragging, one command on release | Same pattern as opacity and variation sliders. |
-| Button appears only for the selected terrain, only if it has a variants sheet | No clutter for terrains without variants. |
+| Badge only on terrains with a variants sheet | No clutter for terrains without variants. |
 | Sliders live in a modal, not inline in the sidebar | Keeps the Tiles tab short; the modal has room for a preview. |
 | Preview patch picks tiles with the map's hash, seed and flip, from the live weights | Shows the real mix while dragging, without hunting for a grass area on the map. |
 | Weights apply per layer's terrain | Terrains are per layer already; the same grass on two layers can differ. Rarely matters. |
@@ -118,7 +118,7 @@ flowchart LR
 | `dualgrid.ts` | `TerrainTextures`, `findVariantCells`, `hash2`, `pickTile` |
 | `MapView.ts` | One filter per layer; sprites centre-anchored so variants can mirror |
 | `map.rs`, `command.rs` (C) | `Terrain.variant_weights: Option<Vec<u32>>`; `EditTerrain` rejects all-zero weights |
-| `VariantWeights.tsx` (new, C) | Variants grid with sliders under the Tileset swatches |
+| `VariantWeights.tsx` (new, C) | Variants modal: sliders and preview, opened from the swatch badge |
 | `MapView.ts` (C) | Map weights override library weights; changing them re-picks visible chunks |
 
 Constraint: the filter must be the layer container's only filter, with no filtered ancestor, because its vertex shader reads the screen position from `uOutputFrame`.

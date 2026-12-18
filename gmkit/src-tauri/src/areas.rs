@@ -216,6 +216,56 @@ pub fn rooms_command(map: &Map, buildings: Vec<Vec<Vec<TileCoord>>>) -> Command 
     Command::Batch { commands }
 }
 
+/// Edge-connected pieces of an area's own cells, largest first.
+pub fn pieces(map: &Map, id: AreaId) -> Vec<Vec<TileCoord>> {
+    let cells: HashSet<TileCoord> = map.area_cells_of(id).into_iter().collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut sorted: Vec<TileCoord> = cells.iter().copied().collect();
+    sorted.sort_by_key(|c| (c.1, c.0));
+    for start in sorted {
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut piece = vec![start];
+        let mut i = 0;
+        while i < piece.len() {
+            for (next, _) in neighbours(piece[i]) {
+                if cells.contains(&next) && seen.insert(next) {
+                    piece.push(next);
+                }
+            }
+            i += 1;
+        }
+        out.push(piece);
+    }
+    out.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    out
+}
+
+/// One `Batch` that keeps the largest piece of `id` and moves every other piece to a new area with the
+/// same settings (design/areas.md, Editor: Split). Areas with rooms can't be split.
+pub fn split_command(map: &Map, id: AreaId) -> Result<Option<Command>, String> {
+    let area = map.area(id).ok_or("unknown area")?;
+    if map.rooms_of(id).next().is_some() {
+        return Err("split the rooms instead".into());
+    }
+    let pieces = pieces(map, id);
+    if pieces.len() < 2 {
+        return Ok(None);
+    }
+    let mut next = map.next_area_id();
+    let mut commands = Vec::new();
+    for (n, cells) in pieces.into_iter().enumerate().skip(1) {
+        let new = Area { id: next, name: format!("{} {}", area.name, n + 1), ..Area::new(next) };
+        let new = Area { ambient: area.ambient, covered: area.covered, roof: area.roof.clone(), open: area.open, parent: area.parent, ..new };
+        commands.push(Command::EditArea { old: None, new: Some(new) });
+        commands.push(Command::PaintAreas { cells: cells.into_iter().map(|pos| AreaCell { pos, old: Some(id), new: Some(next) }).collect() });
+        next += 1;
+    }
+    Ok(Some(Command::Batch { commands }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +423,27 @@ mod tests {
         let (cmd, _) = fill_command(&loaded.map, vec![TileCoord(0, 0)], None);
         loaded.apply(cmd).unwrap();
         assert_eq!(loaded.map.areas.last().unwrap().id, 2, "next id survives a save");
+    }
+
+    #[test]
+    fn split_keeps_the_largest_piece_and_undoes() {
+        let mut ed = room(3, &[]);
+        let id = areas_test_add(&mut ed, &[TileCoord(1, 1), TileCoord(2, 1), TileCoord(5, 5)]);
+        let cmd = split_command(&ed.map, id).unwrap().unwrap();
+        ed.apply(cmd).unwrap();
+        assert_eq!(ed.map.areas.len(), 2);
+        assert_eq!(ed.map.area_cells_of(id).len(), 2);
+        let other = ed.map.area_at(TileCoord(5, 5)).unwrap();
+        assert_ne!(other, id);
+        assert!(split_command(&ed.map, id).unwrap().is_none());
+        ed.undo().unwrap();
+        assert_eq!(ed.map.areas.len(), 1);
+        assert_eq!(ed.map.area_at(TileCoord(5, 5)), Some(id));
+    }
+
+    fn areas_test_add(ed: &mut Editor, cells: &[TileCoord]) -> AreaId {
+        let (cmd, id) = fill_command(&ed.map, cells.to_vec(), None);
+        ed.apply(cmd).unwrap();
+        id
     }
 }

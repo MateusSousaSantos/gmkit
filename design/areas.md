@@ -1,20 +1,20 @@
 # Areas
 
-An area is a named set of cells with its own ambient light and an optional roof. An area can hold rooms, revealed one at a time. Buildings are the main case: map ambient (daylight) stops at their walls, so only lights placed inside light them. The same tool covers other special zones: a dim cellar, magical darkness, a sunlit courtyard at night, a tree canopy.
+An area is a named set of cells under a roof: the sun doesn't reach in except through doorways and holes, and the inside gets its own base light. An area can hold rooms, revealed one at a time. Buildings are the main case; the same tool covers other zones: a dim cellar, magical darkness, a tree canopy, an awning.
 
 ## Model
 
 ```rust
 type AreaId = u32;
-enum Ambient { Outdoor, Own { color: u32, level: f32 } }  // Outdoor = follows MapSettings
+enum Ambient { Sky { share: f32 }, Own { color: u32, level: f32 } }  // Sky = that share of the map's sky light
 struct Area {
   id: AreaId,
   name: String,
   color: u32,                  // editor overlay color
-  ambient: Ambient,            // default Own { black, 0 }
+  ambient: Ambient,            // base light inside; default Sky { 0.25 }
+  covered: bool,               // the sun doesn't reach under it; default true
   roof: Option<LibraryId>,     // a terrain atlas from the library
   open: bool,                  // roof not drawn for players
-  opening_reach: u8,           // tiles light travels through openings, in and out; 0 = sealed
   parent: Option<AreaId>,      // Some = a room of that area
 }
 struct AreaChunk(Vec<Option<AreaId>>);   // 32×32, like tile chunks
@@ -25,8 +25,10 @@ struct Map { ..., areas: Vec<Area>, area_cells: HashMap<ChunkCoord, AreaChunk>, 
 |---|---|
 | An area is a set of cells | Walls sit on grid edges, so a room is exactly a set of cells, and the brush, rectangle and bucket tools edit it as they edit tiles. |
 | Areas live on the Map, not a layer | Ambient is map-wide, and a building is one footprint however many layers draw it. |
-| A cell is in at most one area | No priority rules. A courtyard inside a building is cells left out of it. |
-| `Ambient::Outdoor` | An outdoor area with a roof is a cover (canopy, awning, bridge): one concept for buildings and covers. |
+| A cell is in at most one area | No priority rules. A courtyard or skylight inside a building is cells left out of it (erased): a hole. |
+| An area may be in several pieces; Split makes each piece its own area (Mateus 2026-12-17) | Erasing never surprises by creating areas; splitting stays a deliberate step. |
+| Base light `Sky { share }` by default, `Own` as an option (Mateus 2026-12-17) | Interiors darken with the day by themselves (a cellar is 0 %); magical darkness or a lit tavern still get a fixed color. |
+| `covered` on by default, off for zones that only change the base light | A canopy is a covered area; a sunlit courtyard at night is an uncovered one with its own light. |
 | Roof is a library terrain, not a layer terrain | Roofs belong to no layer. Dual-grid autotiling over the area's cells gives roof edges that follow its shape. Placeholder color when the atlas has no art. |
 | Areas are plain data after creation | Wall edits never change them, so hand edits survive. |
 
@@ -37,7 +39,7 @@ A room is an area with a `parent`. A building's cells are its own cells (a hallw
 | Decision | Why |
 |---|---|
 | One level: a room has no rooms, and an area with rooms can't become a room (Rust rejects both) | A house and its rooms is the case; deeper trees add UI weight for nothing. |
-| A room uses its building's ambient, roof and color; it only has its own `name` and `open` | Rooms of a house share light and roof. Its own fields are kept but ignored while nested, so un-nesting restores them. |
+| A room uses its building's ambient, `covered`, roof and color; it only has its own `name` and `open` | Rooms of a house share light and roof. Its own fields are kept but ignored while nested, so un-nesting restores them. |
 | Revealing a room = its `open` flag: its cells are cut out of the building's roof | The roof stays one tiling over the building, and its edge wraps around each revealed room. The building's `open` reveals every room. Play mode and fog will read the same flag. |
 | Overlay: each room in a shade of its building's color | Rooms stay tellable apart and still read as one building. |
 | Deleting a building deletes its rooms, in one undo step | No rooms left without a building. |
@@ -46,7 +48,7 @@ A room is an area with a `parent`. A building's cells are its own cells (a hallw
 flowchart LR
   C[Cell] --> L[Its area: room or building]
   L --> R["Root: parent, or itself"]
-  R --> A[Ambient, roof tiles, color]
+  R --> A[Base light, covered, roof tiles, color]
   L --> O{"Room or root open?"}
   O -- yes --> CUT[No roof on this cell, for players and in the editor]
   O -- no --> ROOF[Roof]
@@ -55,11 +57,11 @@ flowchart LR
 ## Commands
 
 ```rust
-EditArea   { old: Option<Area>, new: Option<Area> }               // add / change / delete, like EditLight
+EditArea   { old: Option<Area>, new: Option<Area> }               // add / change / delete, like EditObject
 PaintAreas { cells: Vec<(TileCoord, Option<AreaId>, Option<AreaId>)> }  // (pos, old, new)
 ```
 
-Creating an area by detection is `Batch [EditArea, PaintAreas]`. Deleting one is `EditArea { new: None }`, which Rust expands to `Batch [PaintAreas (clear), EditArea]` so no cell points at a missing area. Each is one undo step. Rust assigns ids on add.
+Creating an area by detection is `Batch [EditArea, PaintAreas]`. Split is `Batch [EditArea (add) + PaintAreas]` per extra piece, built in Rust by `split_area(id)`. Deleting one is `EditArea { new: None }`, which Rust expands to `Batch [PaintAreas (clear), EditArea]` so no cell points at a missing area. Each is one undo step. Rust assigns ids on add.
 
 Detection is two Tauri calls, `detect_area(cell, area)` and `detect_rooms()`, that build and apply those commands in Rust.
 
@@ -85,53 +87,30 @@ flowchart LR
 | Detect rooms skips cells already in an area and spaces with no tiles | Running it twice adds nothing; the void outside the map is not a room. |
 | Detected spaces that touch across a wall become rooms of one new building; a lone space is a plain area | A house with several rooms comes out ready to reveal room by room. Row houses sharing a wall merge; split them by hand. |
 
-## Lighting and roofs
+## Light
 
 ```mermaid
 flowchart LR
-  A[Map ambient] --> T[Light texture: clear to map ambient]
-  T --> F[Fill area cells with their Own ambient]
-  F --> L[Lights add on top]
-  L --> X[Multiply over map layers]
-  X --> R[Roofs: dual-grid sprites, tinted by map ambient]
-  R --> G[Editor overlays and gizmos]
+  S[Sky] --> T[Light texture: clear to sky]
+  T --> B["Area cells: base light replaces it (sky × share, or own color)"]
+  B --> SU["Sun added where the mask lets it"]
+  M[Sun mask] --> SU
+  W[Wall shadows] --> M
+  R["Covered areas: footprint pushed by the sun offset (roof shadow)"] --> M
+  SU --> L[Placed lights add; 30 % fill in their area]
+  L --> X[Multiply over map layers] --> RF[Roofs, tinted by sky + sun]
 ```
+
+A covered area's roof sits at wall height (1 tile). Its shadow is the area's cells pushed away from the sun by the same offset as a wall's shadow ([lighting.md](lighting.md#sun)). Inside, a cell is sunlit only where that shadow misses it, which happens next to a doorway or hole on the sun's side; the walls beside the doorway shadow the rest. So patches of sun fall through doorways and holes, move with the time of day, and the building also shades the ground behind it.
 
 | Decision | Why |
 |---|---|
-| Area ambient replaces map ambient before lights add | Inside is dark unless lit; lights still shine out of doorways. The boundary wall sprite ends up half outdoor, half indoor, matching how lights treat walls. |
-| Daylight skip only when no area has its own ambient | Outdoor maps still cost nothing. |
-| Roofs draw above the light texture, tinted by map ambient only | A roof is outside: dark blue at night, and a lamp inside doesn't shine through it. |
-| Roofs block neither light nor movement | They are a cover drawn on top, not walls. |
-
-## Openings
-
-Light passes through an area's openings both ways, spreading evenly from the gap: a doorway or a removed wall lets daylight (or moonlight) fall a few tiles into the room, and the room's own ambient (a warm lit tavern) shine a few tiles out.
-
-An **opening** is an edge on the border of an area with its own ambient that does not block light (no edge wall, no blocking terrain) and whose other cell is outdoors (no area, or an `Outdoor` area). Consecutive opening edges on one line form one opening.
-
-```mermaid
-flowchart LR
-  B[Area border edges] --> O{"Blocks light?"}
-  O -- no, other side outdoors --> M[Merge runs on one line]
-  M --> IN["In: 8 light points along the opening, just inside, masked to the building's cells, color = map ambient"]
-  M --> OUT["Out: 8 light points along the opening, just outside, masked to everything else, color = area ambient"]
-  E[Light edges] --> IN & OUT
-  IN & OUT --> F["Banded falloff by distance to the opening, out to opening_reach"]
-  F --> T[Added to the light texture]
-```
-
-| Decision | Why |
-|---|---|
-| Openings are derived from walls and areas, never stored | Removing a wall opens it, building one closes it; windows later are a wall kind that blocks movement but not light, and need nothing here. |
-| The opening is an area light: 8 points along it, 0.05 tile past it on the side the light falls to, each adding an eighth (like a light's disc, [lighting.md](lighting.md) Shadows); polygons masked to that side | Each point sees the whole side, so light spreads evenly from the gap with no cone or triangles beside the jambs (Mateus 2026-12-09); interior walls still cast soft shadows. A shaft never brightens the side it comes from. |
-| Falloff measured from the opening segment, full for the first tile then the dim bands | A wide gap lights evenly along its width and reads like the other lights. |
-| In: map ambient; out: the area's own ambient | Day gives a bright shaft in, night a dim blue one; a dark house (black ambient) sends nothing out. |
-| One `opening_reach` per area, both ways, default 4, in the area modal; rooms use their building's | A cellar can be sealed (0), a barn with big doors can take more. |
-| Only between an area and outdoors; no spill between two indoor areas | A lit room bleeding into a dark hallway is what placed lights already do. |
-| Placed lights are unchanged | They already shine out through openings, stopped only by walls. |
-| Detection's sealed doorways (gaps ≤ 2) are openings for light | Sealing is only for finding rooms, same as for movement. |
-| Recomputed with the light edge cache (tiles, walls) and on area edits | Same invalidation as lights. |
+| The roof blocks the sun; it enters only through doorways and holes, as patches along its direction (Mateus 2026-12-17) | Reuses the sun's shadows: no extra settings, and the patches move with the time of day. Replaces the old light shafts. |
+| Roof shadow = the area's cells pushed by the sun offset, with a soft outer edge as wide as a wall shadow's penumbra at that length | Exactly where a flat roof at wall height shades the ground, inside and outside; same softness rule as every shadow. |
+| Base light replaces the sky on the area's cells, before the sun and lights add | Inside is as dark as its base unless lit; lamps still shine out of doorways. |
+| Rooms and holes need nothing special | A hole is cells left out of the area: no roof there, so sun and sky reach in. |
+| Roofs draw above the light texture, tinted by sky + sun | A roof is outside: in the sun by day, dark blue at night, and a lamp inside doesn't shine through it. |
+| Roofs block neither light nor movement | They are a cover drawn on top; their shadow is their only light effect. |
 
 ## Visibility
 
@@ -149,11 +128,12 @@ Hiding a roof when a token walks in waits for play mode and token vision ([play-
 Areas  (A)                       [👁]     Area: Tavern                    [x]
  [Detect rooms]                           Name     [Tavern          ]
  ■ Tavern         [🚪] [⚙] [🗑]            Color    ■
-   ■ Hall         [🚪] [⚙] [🗑]            Ambient  (•) Own ■ ▬○──── 0%
-   ■ Kitchen      [🚪] [⚙] [🗑]                     ( ) Outdoor
- ■ Canopy         [🚪] [⚙] [🗑]            Reach    ▬▬○── 4 tiles through openings
+   ■ Hall         [🚪] [⚙] [🗑]            Inside   (•) Sky  ▬○──── 25%
+   ■ Kitchen      [🚪] [⚙] [🗑]                     ( ) Own  ■ ▬○──── 0%
+ ■ Canopy         [🚪] [⚙] [🗑]            [✓ Covered (blocks the sun)]
                                           Roof     [Thatch ▾ | none]
                                           [ ] Open (players don't see the roof)
+                                          [Split into 3 areas]   (only when in pieces)
 ```
 
 | Input | Action |
@@ -168,6 +148,7 @@ Areas  (A)                       [👁]     Area: Tavern                    [x]
 | Erase / Rectangle erase / Bucket erase | Removes cells from whatever area holds them (bucket: the clicked area's connected cells). |
 | Picker | Selects the area under the cursor. |
 | Esc / Delete | Deselect / delete the selected area. |
+| Split (area modal) | Shown while the area is in more than one piece (cells touching by edge). Keeps the largest piece, makes each other piece a new area with the same settings and a numbered name, in one undo step. Areas with rooms can't be split (split the rooms instead). |
 
 | Decision | Why |
 |---|---|

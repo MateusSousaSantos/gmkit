@@ -36,7 +36,7 @@ pub struct LayerProps {
 #[serde(tag = "type")]
 pub enum Command {
     PaintCells { layer: LayerId, cells: Vec<Cell> },
-    /// Places, changes or erases edge walls, doors and windows (design/walls.md).
+    /// Places, changes or erases edge walls and singles (design/walls.md).
     PaintEdges { layer: LayerId, edges: Vec<EdgeChange> },
     AddLayer { index: usize, layer: Layer },
     RemoveLayer { index: usize, layer: Layer },
@@ -58,7 +58,7 @@ pub enum Command {
     EditArea { old: Option<Area>, new: Option<Area> },
     /// Moves cells into, out of, or between areas.
     PaintAreas { cells: Vec<AreaCell> },
-    /// Several commands as one undo step, applied in order (e.g. erasing tiles and walls together).
+    /// Several commands as one undo step, applied in order (e.g. erasing cells and the props on them).
     Batch { commands: Vec<Command> },
 }
 
@@ -207,6 +207,9 @@ impl Command {
                 new.ambient &= 0xffffff;
                 new.ambient_level = new.ambient_level.clamp(0.0, 1.0);
                 new.time = new.time.clamp(0.0, 24.0);
+                new.north = new.north.rem_euclid(360.0);
+                new.sun &= 0xffffff;
+                new.sun_level = new.sun_level.clamp(0.0, 1.0);
                 if map.settings == new {
                     return Ok(None);
                 }
@@ -273,9 +276,13 @@ impl Command {
                                 return Err("an area with rooms can't become a room".into());
                             }
                         }
-                        if let Ambient::Own { color, level } = &mut a.ambient {
-                            *color &= 0xffffff;
-                            *level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
+                        let unit = |v: &mut f32| *v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+                        match &mut a.ambient {
+                            Ambient::Own { color, level } => {
+                                *color &= 0xffffff;
+                                unit(level);
+                            }
+                            Ambient::Sky { share } => unit(share),
                         }
                         Some(a)
                     }

@@ -1,18 +1,17 @@
 import { useRef } from "react";
 import { Moon, Sun } from "lucide-react";
 
-/** Sky curve keys: hour, ambient color, ambient level; linear between (design/map-settings.md). */
-const SKY: [number, number, number][] = [
-  [0, 0x5a6aa8, 0.25],
-  [5, 0x6878b8, 0.3],
-  [6, 0xffa070, 0.55],
-  [8, 0xfff0d8, 0.9],
-  [10, 0xffffff, 1],
-  [14, 0xffffff, 1],
-  [16, 0xfff0d8, 0.9],
-  [18, 0xffb88a, 0.6],
-  [19.5, 0x8a78b0, 0.4],
-  [24, 0x5a6aa8, 0.25],
+/** Sky curve keys: hour, sun color + level, sky color + level; linear between (design/map-settings.md). */
+const SKY: [number, number, number, number, number][] = [
+  [0, 0xa8b8ff, 0.2, 0x3a4878, 0.2],
+  [5, 0xa8b8ff, 0.05, 0x4a5890, 0.22],
+  [6, 0xff9a60, 0.25, 0x6a70a8, 0.35],
+  [8, 0xffe2b8, 0.5, 0xa8b4d8, 0.4],
+  [12, 0xffffff, 0.55, 0xc8d4f0, 0.45],
+  [16, 0xffe2b8, 0.5, 0xa8b4d8, 0.4],
+  [18, 0xff9a60, 0.25, 0x7a6aa0, 0.35],
+  [19, 0xa8b8ff, 0.05, 0x4a5890, 0.22],
+  [24, 0xa8b8ff, 0.2, 0x3a4878, 0.2],
 ];
 
 const MARKERS: [number, string][] = [
@@ -25,16 +24,24 @@ const MARKERS: [number, string][] = [
 
 const rgb = (c: number) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
 
-/** Ambient color and level for an hour of the day. */
-export function skyAt(time: number): { ambient: number; ambient_level: number } {
-  const i = Math.max(1, SKY.findIndex(([h]) => h >= time));
-  const [h0, c0, l0] = SKY[i - 1];
-  const [h1, c1, l1] = SKY[i];
-  const f = h1 > h0 ? Math.min(1, Math.max(0, (time - h0) / (h1 - h0))) : 0;
+const mix = (c0: number, c1: number, f: number) => {
   const [a, b] = [rgb(c0), rgb(c1)];
   const c = a.map((v, k) => Math.round(v + (b[k] - v) * f));
-  return { ambient: (c[0] << 16) | (c[1] << 8) | c[2], ambient_level: Math.round((l0 + (l1 - l0) * f) * 100) / 100 };
+  return (c[0] << 16) | (c[1] << 8) | c[2];
+};
+const level = (l0: number, l1: number, f: number) => Math.round((l0 + (l1 - l0) * f) * 100) / 100;
+
+/** Sun and sky color and level for an hour of the day. */
+export function skyAt(time: number): { sun: number; sun_level: number; ambient: number; ambient_level: number } {
+  const i = Math.max(1, SKY.findIndex(([h]) => h >= time));
+  const [h0, s0, sl0, a0, al0] = SKY[i - 1];
+  const [h1, s1, sl1, a1, al1] = SKY[i];
+  const f = h1 > h0 ? Math.min(1, Math.max(0, (time - h0) / (h1 - h0))) : 0;
+  return { sun: mix(s0, s1, f), sun_level: level(sl0, sl1, f), ambient: mix(a0, a1, f), ambient_level: level(al0, al1, f) };
 }
+
+/** Moon from dusk to dawn. */
+export const isNight = (time: number) => time < 6 || time >= 18;
 
 export const formatTime = (t: number) => {
   const m = Math.round(t * 60) % (24 * 60);
@@ -86,7 +93,7 @@ export function TimeArc({ time, onPreview, onCommit }: Props) {
   };
 
   const [tx, ty] = at(time);
-  const night = skyAt(time).ambient_level < 0.5;
+  const night = isNight(time);
   return (
     <svg
       ref={svg}
@@ -119,9 +126,10 @@ export function TimeArc({ time, onPreview, onCommit }: Props) {
       >
         {Array.from({ length: SEGMENTS }, (_, i) => {
           const [t0, t1] = [(i * 24) / SEGMENTS, ((i + 1) * 24) / SEGMENTS];
-          const { ambient, ambient_level } = skyAt((t0 + t1) / 2);
-          const k = 0.3 + 0.7 * ambient_level;
-          const [r, g, b] = rgb(ambient).map((v) => Math.round(v * k));
+          // What lit ground looks like then: sky + sun.
+          const sky = skyAt((t0 + t1) / 2);
+          const lit = rgb(sky.ambient).map((v, k) => v * sky.ambient_level + rgb(sky.sun)[k] * sky.sun_level);
+          const [r, g, b] = lit.map((v) => Math.min(255, Math.round(40 + v * 0.85)));
           const [x0, y0] = at(t0);
           const [x1, y1] = at(Math.min(24, t1 + 0.2)); // overlap hides seams
           return <path key={i} d={`M${x0} ${y0} A${R} ${R} 0 0 1 ${x1} ${y1}`} stroke={`rgb(${r} ${g} ${b})`} />;

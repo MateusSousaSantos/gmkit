@@ -42,8 +42,7 @@ Per light and pixel: `k = dot(n, L) / dot(flat, L)`, clamped to `0 … 1.5`, whe
 | Re-cut into 10 % steps | Shading follows the same steps and dither as the falloff; no smooth gradients on pixel art. |
 | Faces toward the light up to 1.5×, capped at full light | Gives relief without blowing out; one constant to tune. |
 | One fixed `LIGHT_HEIGHT` (1 tile) for every light, in the shader | Torches and braziers sit around that height. A per-light height later is one field on `ObjLight` and one uniform. |
-| Daylight through openings uses the same rule | Its source is the nearest point on the opening, the same as its falloff. |
-| Ambient is not shaded | It has no direction. Normal-mapped props in daylight look as today. |
+| The sun is shaded by its direction and elevation; the sky light is not ([lighting.md](lighting.md#sun)) | The sky has no direction; the sun gives props relief that moves with the time of day. |
 
 ## Later
 

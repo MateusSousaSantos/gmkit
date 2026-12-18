@@ -40,6 +40,7 @@ flowchart TD
 | `ObjLight.on` stays on the light part | A torch put out keeps its sprite. |
 | `hidden` moves to the object | A hidden trap prop and a hidden light follow one rule. |
 | An object with no parts is rejected by Rust | Nothing invisible and unselectable can exist. |
+| Rust clamps scale to 0.25–8× and light radii to 60 tiles | Keeps values usable; the same limits apply to manifest lights. |
 | `Vec` order is draw order (no `z` field) | Same rule as layers. Lights ignore it; they add up in the light pass. |
 | Named `MapObject` (TS and Rust) | `Object` shadows the JS global. |
 | Tokens stay separate (play-mode.md) but reuse `ObjLight` | They have owners, vision and their own undo history; a token carrying a torch uses the same light part. |
@@ -93,6 +94,9 @@ The editor FSM ([editor-state.md](editor-state.md)) holds one selected object.
 | The selected prop shows handles: a knob above its top edge turns it, its corners scale it | Turning and sizing happen where the prop is, like moving it. |
 | Turning snaps to 15° (90° in snap mode), scaling to 0.25 steps; Shift drags freely | Furniture usually sits square; free values are still one key away. |
 | Lights tab drags out a bare light; Props tab drags out library props (with their default light) and imports PNGs | Placing stays deliberate. |
+| A dropped object goes on top of the selected layer's list | It lands visible, above what is already there. |
+| The look picked on a prop card is remembered while the app runs, not saved | It is a palette choice, not map data. |
+| Right-click, or the eraser, on an object in Props or Lights deletes it | Same gesture as erasing a tile. |
 | Prop cards are a grid of 64 px thumbnails with the name below | Props are told apart by their look; tiny chips made them hard to recognize. |
 | A prop with variants shows one card with a looks button (count) in its corner; it opens a modal with every look as a large thumbnail. Click picks the look the card places; dragging a look out places it at once | One card per thing keeps the list short, and looks need room to be compared; swatches were too small to tell or hit. |
 | The inspector's Sprite section shows the selected prop's look as a button opening the same modal; picking swaps the look (undoable) | Fixing a bed's color after placing it is one click, and position, turn and scale stay. |
@@ -116,7 +120,7 @@ A prop with `blocks_light` stops light at its outline: the convex hull of its im
 | Inside an area with a fill, the relight is 70 % | The 30 % fill already reaches the prop under its own shadow. |
 | A light ignores its own object's outline and any outline it stands inside | A brazier lights the room instead of being boxed in by itself. |
 | Default from the manifest (`blocks_light`, default off); toggled per object in the inspector (Sprite section, "Blocks light") | Most furniture sits below eye level and shouldn't darken the floor behind it; crates and barrels opt in. Each placed prop can still change it. |
-| Daylight through openings blocks on the prop's far side only | Openings have no single point to relight from; the far-side rule keeps props in a light shaft lit. |
 | Outlines live in TS next to the textures, not in Rust's light edges | Rust doesn't decode prop images; play-mode vision may move it to Rust later. |
 | Hidden props block light in the editor too | Same as hidden lights: the editor previews the map as built. |
+| Hidden props draw see-through in the editor; a hidden light's icon is hollow | The GM sees what players won't. |
 

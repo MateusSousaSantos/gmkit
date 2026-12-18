@@ -268,24 +268,6 @@ mod tests {
     }
 
     #[test]
-    fn walls_saved_with_doors_and_no_corners_still_load() {
-        use crate::map::{CHUNK_SIZE, EdgeCoord, EdgeWall};
-        let cells = (CHUNK_SIZE * CHUNK_SIZE) as usize;
-        // The earlier format: 2 entries per cell, each with a kind.
-        let mut old = vec!["None".to_string(); 2 * cells];
-        old[0] = "Some((ty: 1, kind: Door(open: false)))".into();
-        old[cells] = "Some((ty: 0, kind: Wall))".into();
-        let mut ed = Editor::new(crate::map::test_terrains());
-        ed.map.layers[0].wall_types = crate::map::test_wall_types();
-        let text = ron::ser::to_string(&ed.map).unwrap().replace("walls:[]", &format!("walls:[((0,0),[{}])]", old.join(",")));
-        let map: Map = ron::from_str(&text).unwrap();
-        let layer = &map.layers[0];
-        assert_eq!(layer.wall(EdgeCoord::top(0, 0)), Some(EdgeWall { ty: 1 }), "a door loads as a wall");
-        assert_eq!(layer.wall(EdgeCoord::left(0, 0)), Some(EdgeWall { ty: 0 }));
-        assert_eq!(layer.wall(EdgeCoord::corner(0, 0)), None);
-    }
-
-    #[test]
     fn maps_saved_before_walls_still_load() {
         let mut ed = Editor::new(crate::map::test_terrains());
         ed.apply(paint(0, 1)).unwrap();

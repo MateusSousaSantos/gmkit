@@ -3,7 +3,8 @@ import { Dices } from "lucide-react";
 import { api } from "../map/api";
 import type { MapMirror } from "../map/mirror";
 import type { MapSettings } from "../map/types";
-import { TimeArc, skyAt } from "./TimeArc";
+import { NorthDial } from "./NorthDial";
+import { TimeArc, isNight, skyAt } from "./TimeArc";
 
 interface Props {
   mirror: MapMirror;
@@ -11,7 +12,7 @@ interface Props {
 }
 
 /**
- * Map-wide settings: name, seed, noise strength, time of day, ambient light (design/map-settings.md).
+ * Map-wide settings: name, seed, noise strength, time of day, sun and sky light (design/map-settings.md).
  * The sidebar's Config tab, so the map stays in view while settings change (design/editor-tools.md).
  */
 export function ConfigTab({ mirror, run }: Props) {
@@ -45,12 +46,33 @@ export function ConfigTab({ mirror, run }: Props) {
         },
       ),
     );
-  // The time sets ambient like a preset; ambient stays editable by hand after.
+  // The time moves the sun and sets sun and sky like a preset; both stay editable by hand after.
   const atTime = (time: number): MapSettings => ({ ...settings, time, ...skyAt(time) });
   const reroll = () => commit({ ...settings, seed: crypto.getRandomValues(new Uint32Array(1))[0] });
   const noise = Math.round(settings.variation * 100);
-  const ambient = Math.round(settings.ambient_level * 100);
-  const hex = `#${settings.ambient.toString(16).padStart(6, "0")}`;
+  const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
+  // Color + level row for the sun and the sky.
+  const lightRow = (label: string, title: string, color: "sun" | "ambient", lvl: "sun_level" | "ambient_level") => (
+    <label className="field" title={title}>
+      <span className="prop">{label}</span>
+      <input
+        type="color"
+        value={hex(settings[color])}
+        onChange={(e) => preview({ ...settings, [color]: parseInt(e.target.value.slice(1), 16) })}
+        onBlur={() => commit(mirror.settings)}
+      />
+      <input
+        type="range"
+        min={0}
+        max={100}
+        value={Math.round(settings[lvl] * 100)}
+        onChange={(e) => preview({ ...settings, [lvl]: Number(e.target.value) / 100 })}
+        onPointerUp={() => commit(mirror.settings)}
+        onKeyUp={() => commit(mirror.settings)}
+      />
+      <span className="value">{Math.round(settings[lvl] * 100)}%</span>
+    </label>
+  );
 
   return (
     <div className="dialog docked" aria-label="Map settings">
@@ -100,28 +122,16 @@ export function ConfigTab({ mirror, run }: Props) {
 
       <section>
         <h2>Lighting</h2>
-        <div title="Time of day: sets the ambient color and level below. Drag the sun, click a marker, or use the arrow keys.">
+        <div title="Time of day: moves the sun (or moon) and sets its color and the sky's. Drag the sun, click a marker, or use the arrow keys.">
           <TimeArc time={settings.time} onPreview={(t) => preview(atTime(t))} onCommit={(t) => commit(atTime(t))} />
         </div>
-        <label className="field" title="Ambient light where no light reaches; fine-tunes what the time of day set. White at 100% turns the light pass off">
-          <span className="prop">Ambient</span>
-          <input
-            type="color"
-            value={hex}
-            onChange={(e) => preview({ ...settings, ambient: parseInt(e.target.value.slice(1), 16) })}
-            onBlur={() => commit(mirror.settings)}
-          />
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={ambient}
-            onChange={(e) => preview({ ...settings, ambient_level: Number(e.target.value) / 100 })}
-            onPointerUp={() => commit(mirror.settings)}
-            onKeyUp={() => commit(mirror.settings)}
-          />
-          <span className="value">{ambient}%</span>
-        </label>
+        <div className="field" title="Turns the sun's path on this map: where noon shadows point. Drag (Shift: 1° steps) or use the arrow keys">
+          <span className="prop">North</span>
+          <NorthDial north={settings.north} onPreview={(north) => preview({ ...settings, north })} onCommit={(north) => commit({ ...settings, north })} />
+          <span className="value">{Math.round(settings.north)}°</span>
+        </div>
+        {lightRow(isNight(settings.time) ? "Moon" : "Sun", "Light from the sun or moon; walls shadow it. Fine-tunes what the time of day set", "sun", "sun_level")}
+        {lightRow("Sky", "Light in shadows and wherever the sun doesn't reach. White at 100% turns the light pass off", "ambient", "ambient_level")}
       </section>
     </div>
   );

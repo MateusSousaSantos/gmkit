@@ -1,8 +1,8 @@
-// Area cells as rectangles, for the editor overlay and the indoor ambient fill (design/areas.md).
+// Area cells as rectangles, for the editor overlay, base light and roof shadows (design/areas.md).
 
 import type { Graphics } from "pixi.js";
 import { CHUNK_SIZE, parseKey } from "../map/types";
-import type { AreaId, EdgeCoord } from "../map/types";
+import type { AreaId } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { TILE_SIZE } from "./dualgrid";
 
@@ -72,118 +72,56 @@ export function drawAreaOverlay(g: Graphics, mirror: MapMirror, selected: AreaId
   }
 }
 
-/** Fills the cells of areas with their own ambient, as the light pass's starting light. */
-export function drawAreaAmbient(g: Graphics, mirror: MapMirror) {
+/** An area's base light (its building's, for a room) as 0xRRGGBB, given the sky's lit color (design/areas.md, Light). */
+export function baseLight(mirror: MapMirror, id: AreaId, sky: number): number | null {
+  const a = mirror.rootArea(id);
+  if (!a) return null;
+  const [color, level] = "Own" in a.ambient ? [a.ambient.Own.color, a.ambient.Own.level] : [sky, a.ambient.Sky.share];
+  const rgb = [(color >> 16) & 255, (color >> 8) & 255, color & 255].map((c) => Math.round(c * level));
+  return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+}
+
+/** Fills every area's cells with its base light, replacing the sky in the light pass. `sky` = sky color × level. */
+export function drawAreaAmbient(g: Graphics, mirror: MapMirror, sky: number) {
   g.clear();
-  const own = new Map<AreaId, number>();
-  for (const area of mirror.areas) {
-    // Rooms use their building's ambient.
-    const a = mirror.rootArea(area.id);
-    if (!a || a.ambient === "Outdoor") continue;
-    const { color, level } = a.ambient.Own;
-    const rgb = [(color >> 16) & 255, (color >> 8) & 255, color & 255].map((c) => Math.round(c * level));
-    own.set(area.id, (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]);
-  }
+  const base = new Map<AreaId, number | null>();
   for (const [x, y, w, a] of areaRuns(mirror)) {
-    const color = own.get(a);
-    if (color !== undefined) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color });
+    if (!base.has(a)) base.set(a, baseLight(mirror, a, sky));
+    const color = base.get(a);
+    if (color != null) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color });
   }
 }
 
-/** True if any area replaces the map ambient, so the light pass can't be skipped. */
-export const hasIndoorAmbient = (mirror: MapMirror) => mirror.areas.some((a) => a.parent === null && a.ambient !== "Outdoor");
-
-/** A run of border edges light passes through, both ways (design/areas.md, Openings). Tile units. */
-export interface Opening {
-  /** Building (or plain area) the light falls into; masked to its cells, rooms included. */
-  root: AreaId;
-  reach: number;
-  a: [number, number];
-  b: [number, number];
-  /** Unit normal pointing into the area. */
-  n: [number, number];
+/** Whether the cell is under a covered area's roof (a room follows its building). */
+export function coveredAt(mirror: MapMirror, x: number, y: number) {
+  const a = mirror.areaAt(x, y);
+  return a !== null && !!mirror.rootArea(a)?.covered;
 }
 
-/** Openings of every area with its own ambient: border edges to outdoor cells that don't block light. */
-export function openings(mirror: MapMirror): Opening[] {
-  const blocks = (x: number, y: number) =>
-    mirror.layers.some((l) => {
-      const t = mirror.get(l, x, y);
-      return t !== null && !!l.terrains.find((tt) => tt.id === t)?.blocks_light;
-    });
-  const wall = (edge: EdgeCoord) => mirror.layers.some((l) => mirror.getWall(l, edge) !== null);
-  const outdoor = (x: number, y: number) => {
-    const a = mirror.areaAt(x, y);
-    return a === null || mirror.rootArea(a)?.ambient === "Outdoor";
-  };
-  // Per root, side and grid line: positions along the line of open edges.
-  const runs = new Map<string, { root: AreaId; reach: number; side: number; line: number; at: number[] }>();
-  for (const [key, chunk] of mirror.areaChunks) {
-    const [cx, cy] = parseKey(key);
-    chunk.forEach((id, i) => {
-      if (id === null) return;
-      const root = mirror.rootArea(id);
-      if (!root || root.ambient === "Outdoor" || root.opening_reach <= 0) return;
-      const x = cx * CHUNK_SIZE + (i % CHUNK_SIZE);
-      const y = cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE);
-      if (blocks(x, y)) return;
-      // side: 0 N, 1 S, 2 W, 3 E; the edge, its grid line and position along it.
-      const sides: [number, number, EdgeCoord, number, number][] = [
-        [x, y - 1, { cell: [x, y], side: "Top" }, y, x],
-        [x, y + 1, { cell: [x, y + 1], side: "Top" }, y + 1, x],
-        [x - 1, y, { cell: [x, y], side: "Left" }, x, y],
-        [x + 1, y, { cell: [x + 1, y], side: "Left" }, x + 1, y],
-      ];
-      sides.forEach(([nx, ny, edge, line, at], side) => {
-        if (!outdoor(nx, ny) || blocks(nx, ny) || wall(edge)) return;
-        const k = `${root.id}|${side}|${line}`;
-        let run = runs.get(k);
-        if (!run) runs.set(k, (run = { root: root.id, reach: root.opening_reach, side, line, at: [] }));
-        run.at.push(at);
-      });
-    });
-  }
-  const normals: [number, number][] = [
-    [0, 1],
-    [0, -1],
-    [1, 0],
-    [-1, 0],
-  ];
-  const out: Opening[] = [];
-  for (const { root, reach, side, line, at } of runs.values()) {
-    at.sort((p, q) => p - q);
-    let start = 0;
-    for (let i = 1; i <= at.length; i++) {
-      if (i < at.length && at[i] === at[i - 1] + 1) continue;
-      const [from, to] = [at[start], at[i - 1] + 1];
-      const horizontal = side < 2;
-      out.push({
-        root,
-        reach,
-        a: horizontal ? [from, line] : [line, from],
-        b: horizontal ? [to, line] : [line, to],
-        n: normals[side],
-      });
-      start = i;
+/**
+ * Covered cells as row runs [x, y, width], their outline as edges [ax, ay, bx, by] (tiles), each
+ * running so that the outside is on its right-hand normal (ab.y, −ab.x), and their convex outer corners
+ * as [x, y, sx, sy] (sx, sy: the outside quadrant's direction).
+ */
+export function coveredShape(mirror: MapMirror) {
+  const runs: [number, number, number][] = [];
+  const edges: [number, number, number, number][] = [];
+  const corners: [number, number, number, number][] = [];
+  for (const [x, y, w, a] of areaRuns(mirror)) {
+    if (!mirror.rootArea(a)?.covered) continue;
+    runs.push([x, y, w]);
+    for (let cx = x; cx < x + w; cx++) {
+      // A corner is convex when neither cell beside it along the edges is covered.
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        if (!coveredAt(mirror, cx + sx, y) && !coveredAt(mirror, cx, y + sy)) corners.push([cx + (sx + 1) / 2, y + (sy + 1) / 2, sx, sy]);
+      }
+      if (!coveredAt(mirror, cx, y - 1)) edges.push([cx, y, cx + 1, y]);
+      if (!coveredAt(mirror, cx, y + 1)) edges.push([cx + 1, y + 1, cx, y + 1]);
     }
+    if (!coveredAt(mirror, x - 1, y)) edges.push([x, y + 1, x, y]);
+    if (!coveredAt(mirror, x + w, y)) edges.push([x + w, y, x + w, y + 1]);
   }
-  return out;
-}
-
-/** An area's own ambient as linear 0–1 rgb (black for Outdoor): what shines out of its openings. */
-export function ownAmbient(mirror: MapMirror, id: AreaId) {
-  const a = mirror.rootArea(id)?.ambient;
-  if (!a || a === "Outdoor") return [0, 0, 0];
-  const { color, level } = a.Own;
-  return [(color >> 16) & 255, (color >> 8) & 255, color & 255].map((c) => (c / 255) * level);
-}
-
-/** Fills `g` with the cells of `root` and its rooms: the mask for its openings' light. */
-export function drawAreaMask(g: Graphics, mirror: MapMirror, root: AreaId) {
-  g.clear();
-  for (const [x, y, w, a] of areaRuns(mirror)) {
-    if (mirror.rootArea(a)?.id === root) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color: 0xffffff });
-  }
+  return { runs, edges, corners };
 }
 
 /** Fills `g` with the cells of area `id` alone (a room, or a building's cells outside its rooms). */
@@ -192,4 +130,28 @@ export function drawCellsMask(g: Graphics, mirror: MapMirror, id: AreaId) {
   for (const [x, y, w, a] of areaRuns(mirror)) {
     if (a === id) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color: 0xffffff });
   }
+}
+
+/** How many edge-connected pieces an area's own cells form (design/areas.md, Editor: Split). */
+export function pieceCount(mirror: MapMirror, id: AreaId) {
+  const cells = new Set<string>();
+  for (const [x, y, w, a] of areaRuns(mirror)) if (a === id) for (let cx = x; cx < x + w; cx++) cells.add(`${cx},${y}`);
+  const seen = new Set<string>();
+  let count = 0;
+  for (const start of cells) {
+    if (seen.has(start)) continue;
+    count++;
+    const stack = [start];
+    seen.add(start);
+    while (stack.length) {
+      const [x, y] = stack.pop()!.split(",").map(Number);
+      for (const k of [`${x + 1},${y}`, `${x - 1},${y}`, `${x},${y + 1}`, `${x},${y - 1}`]) {
+        if (cells.has(k) && !seen.has(k)) {
+          seen.add(k);
+          stack.push(k);
+        }
+      }
+    }
+  }
+  return count;
 }

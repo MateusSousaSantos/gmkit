@@ -111,8 +111,7 @@ impl EdgeCoord {
     }
 }
 
-/// A wall piece. Doors and windows are deferred; maps saved with them load them as walls
-/// (serde skips their old `kind` field).
+/// A wall piece. Doors and windows are deferred (design/walls.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeWall {
     pub ty: WallTypeId,
@@ -131,14 +130,9 @@ impl Default for WallChunk {
 
 impl TryFrom<Vec<Option<EdgeWall>>> for WallChunk {
     type Error = String;
-    fn try_from(mut edges: Vec<Option<EdgeWall>>) -> Result<Self, String> {
+    fn try_from(edges: Vec<Option<EdgeWall>>) -> Result<Self, String> {
         match edges.len() {
             n if n == 3 * CHUNK_CELLS => Ok(Self(edges)),
-            // Saved before corner singles existed.
-            n if n == 2 * CHUNK_CELLS => {
-                edges.resize(3 * CHUNK_CELLS, None);
-                Ok(Self(edges))
-            }
             n => Err(format!("wall chunk has {n} entries, expected {}", 3 * CHUNK_CELLS)),
         }
     }
@@ -279,17 +273,34 @@ pub struct MapSettings {
     pub seed: u32,
     /// Strength of the world-space noise tint on every terrain layer, 0–1 (design/tile-variety.md).
     pub variation: f32,
-    /// Ambient light color, 0xRRGGBB (design/lighting.md).
-    pub ambient: u32,
-    /// Ambient light level, 0–1. White at 1 is daylight: no light pass.
-    pub ambient_level: f32,
-    /// Hour of day, 0–24: where the time arc's sun sits. Sets ambient in the UI, not read by rendering.
+    /// Hour of day, 0–24: where the sun (6–18) or moon is, so its shadows' direction and length
+    /// (design/map-settings.md, Time of day).
     pub time: f32,
+    /// Degrees clockwise, 0–360: turns the sun's path on the map.
+    pub north: f32,
+    /// Sun (or moon) color, 0xRRGGBB (design/lighting.md, Sun).
+    pub sun: u32,
+    /// Sun level, 0–1.
+    pub sun_level: f32,
+    /// Sky light color, 0xRRGGBB: what shadows and unlit places get.
+    pub ambient: u32,
+    /// Sky light level, 0–1. White at 1: no light pass.
+    pub ambient_level: f32,
 }
 
 impl Default for MapSettings {
     fn default() -> Self {
-        Self { name: "Untitled".into(), seed: random_seed(), variation: 1.0, ambient: 0xffffff, ambient_level: 1.0, time: 12.0 }
+        Self {
+            name: "Untitled".into(),
+            seed: random_seed(),
+            variation: 1.0,
+            time: 12.0,
+            north: 0.0,
+            sun: 0xffffff,
+            sun_level: 0.55,
+            ambient: 0xc8d4f0,
+            ambient_level: 0.45,
+        }
     }
 }
 
@@ -341,9 +352,9 @@ pub struct MapObject {
 /// Light inside an area (design/areas.md).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Ambient {
-    /// Follows the map ambient: a cover such as a canopy.
-    Outdoor,
-    /// Replaces the map ambient: black for a building lit only by its own lights.
+    /// That share (0–1) of the map's sky light: follows the time of day.
+    Sky { share: f32 },
+    /// A fixed color and level: magical darkness, a lit tavern.
     Own { color: u32, level: f32 },
 }
 
@@ -354,13 +365,14 @@ pub struct Area {
     pub name: String,
     /// Editor overlay color, 0xRRGGBB.
     pub color: u32,
+    /// Base light inside, replacing the sky on its cells (design/areas.md, Light).
     pub ambient: Ambient,
+    /// The roof stops the sun: it enters only through doorways and holes.
+    pub covered: bool,
     /// Terrain atlas from the library drawn over the area's cells.
     pub roof: Option<LibraryId>,
     /// Roof not drawn for players.
     pub open: bool,
-    /// Tiles light travels through openings, in and out; 0 = sealed (design/areas.md, Openings).
-    pub opening_reach: u8,
     /// Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms).
     pub parent: Option<AreaId>,
 }
@@ -369,16 +381,16 @@ pub struct Area {
 const AREA_COLORS: [u32; 8] = [0xe6194b, 0x3cb44b, 0x4363d8, 0xf58231, 0x911eb4, 0x42d4f4, 0xf032e6, 0xbfef45];
 
 impl Area {
-    /// A building: no ambient inside, no roof.
+    /// A building: covered, a quarter of the sky inside, no roof art.
     pub fn new(id: AreaId) -> Self {
         Self {
             id,
             name: format!("Area {id}"),
             color: AREA_COLORS[id as usize % AREA_COLORS.len()],
-            ambient: Ambient::Own { color: 0, level: 0.0 },
+            ambient: Ambient::Sky { share: 0.25 },
+            covered: true,
             roof: None,
             open: false,
-            opening_reach: 4,
             parent: None,
         }
     }

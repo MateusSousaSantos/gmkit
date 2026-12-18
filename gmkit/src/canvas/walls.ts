@@ -124,7 +124,7 @@ export function nearestEdge(px: number, py: number): EdgeCoord {
   return { cell: [x + 1, y], side: "Left" };
 }
 
-/** Every wall piece touching cell (x, y): its 4 edges and 4 corners. Erasing a cell removes these. */
+/** Every wall piece touching cell (x, y): its 4 edges and 4 corners. A rectangle erase that starts on a wall removes these. */
 export const cellPieces = (x: number, y: number): EdgeCoord[] => [
   { cell: [x, y], side: "Top" },
   { cell: [x, y + 1], side: "Top" },
