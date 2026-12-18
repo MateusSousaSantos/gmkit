@@ -75,6 +75,8 @@ export interface MapSettings {
   time: number;
   /** Degrees clockwise, 0–360: turns the sun's path on the map. */
   north: number;
+  /** Sun and sky colors and levels were set by hand, so the time of day no longer changes them. */
+  custom_sky: boolean;
   /** Sun (or moon) color, 0xRRGGBB (design/lighting.md, Sun). */
   sun: number;
   /** Sun level, 0–1. */

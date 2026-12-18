@@ -1118,67 +1118,154 @@ button.look-button:hover:not(:disabled) {
 }
 
 /* Time of day (design/map-settings.md) */
-.time-arc {
-  display: block;
-  width: 100%;
-  margin: 4px 0 2px;
-  outline: none;
-  user-select: none;
+.time-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
-.time-arc .track path {
-  fill: none;
-  stroke-width: 10;
-  cursor: pointer;
-}
-
-.time-arc .track path.hit {
-  stroke: transparent;
-  stroke-width: 28;
-}
-
-.time-arc .marker {
-  cursor: pointer;
-}
-
-.time-arc .marker line {
-  stroke: #5a5e68;
-  stroke-width: 2;
-}
-
-.time-arc .marker text {
-  font-size: 11px;
-  fill: #8b8f98;
-}
-
-.time-arc .marker:hover text,
-.time-arc .marker.on text {
-  fill: #d8dbe0;
-}
-
-.time-arc .marker.on line {
-  stroke: #8ab4ff;
-}
-
-.time-arc .clock {
-  font-size: 20px;
+.time-readout .clock {
+  font-size: 22px;
   font-weight: 600;
-  fill: #d8dbe0;
+  color: #d8dbe0;
   font-variant-numeric: tabular-nums;
 }
 
-.time-arc .thumb circle {
+.time-readout .part {
+  font-size: 12px;
+  color: #8b8f98;
+}
+
+.time-bar svg {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  outline: none;
+  user-select: none;
+  touch-action: none;
+}
+
+.time-bar .track {
+  cursor: pointer;
+}
+
+.time-bar .track .hit {
+  fill: transparent;
+}
+
+.time-bar .tick {
+  stroke: #1b1d22;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.time-bar .marker {
+  font-size: 11px;
+  fill: #8b8f98;
+  cursor: pointer;
+}
+
+.time-bar .marker:hover,
+.time-bar .marker.on {
+  fill: #d8dbe0;
+}
+
+.time-bar .thumb circle {
   fill: #25282e;
   stroke: #d8dbe0;
   stroke-width: 2;
 }
 
-.time-arc .thumb svg {
+.time-bar .thumb svg {
   color: #ffd36a;
 }
 
-.time-arc:focus-visible .thumb circle {
+.time-bar svg:focus-visible .thumb circle {
   stroke: #8ab4ff;
+}
+
+/* Shadow dial (design/map-settings.md, Shadows) */
+.shadow-dial {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.shadow-dial svg {
+  flex: none;
+  width: 104px;
+  height: 104px;
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.shadow-dial .face {
+  fill: #4a5162;
+  stroke: #33363d;
+  stroke-width: 2;
+}
+
+.shadow-dial svg:focus-visible .face {
+  stroke: #8ab4ff;
+}
+
+.shadow-dial .cross {
+  stroke: #575e70;
+}
+
+.shadow-dial .trail {
+  fill: none;
+  stroke: #8b91a0;
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+}
+
+.shadow-dial .shadow {
+  fill: #12151c;
+  opacity: 0.8;
+}
+
+.shadow-dial .pillar {
+  fill: #b8a888;
+  stroke: #e8dcc0;
+}
+
+.shadow-dial .knob {
+  fill: #8ab4ff;
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+
+.shadow-dial .readout {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #8b8f98;
+}
+
+.shadow-dial .readout b {
+  color: #e6e6e6;
+  font-weight: 600;
+}
+
+.shadow-dial .hint {
+  font-size: 11px;
+}
+
+/* Sun & sky colors: whether the time of day still sets them */
+.sky-state {
+  font-size: 11px;
+  color: #8b8f98;
+  background: #25282e;
+  border: 1px solid #33363d;
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+
+button.sky-state {
+  color: #ffd36a;
+  cursor: pointer;
 }
 
 /* Sidebar tabs (design/editor-tools.md); map settings are the Config tab */
@@ -1243,29 +1330,3 @@ button.icon.labelled {
   font-variant-numeric: tabular-nums;
 }
 
-/* North dial (design/map-settings.md) */
-.north-dial {
-  width: 36px;
-  height: 36px;
-  cursor: grab;
-  outline: none;
-  touch-action: none;
-}
-
-.north-dial circle {
-  fill: #1b1d22;
-  stroke: #5a5e68;
-  stroke-width: 1.5;
-}
-
-.north-dial .needle {
-  fill: #e06c6c;
-}
-
-.north-dial .tail {
-  fill: #8b8f98;
-}
-
-.north-dial:focus-visible circle {
-  stroke: #8ab4ff;
-}

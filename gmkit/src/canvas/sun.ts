@@ -35,7 +35,7 @@ export function sunAt({ time, north }: Pick<MapSettings, "time" | "north">) {
 }
 
 /** Shadow of something `height` tiles tall: the offset its outline is pushed by, in tiles. */
-function shadowOffset(dir: [number, number], elevation: number, height: number): [number, number] {
+export function shadowOffset(dir: [number, number], elevation: number, height: number): [number, number] {
   const length = Math.min(MAX_SHADOW, height / Math.tan(Math.max(elevation, MIN_ELEVATION)));
   return [-dir[0] * length, -dir[1] * length];
 }

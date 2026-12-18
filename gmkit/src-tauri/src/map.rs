@@ -278,6 +278,9 @@ pub struct MapSettings {
     pub time: f32,
     /// Degrees clockwise, 0–360: turns the sun's path on the map.
     pub north: f32,
+    /// Sun and sky colors and levels were set by hand, so the time of day no longer changes them.
+    #[serde(default)]
+    pub custom_sky: bool,
     /// Sun (or moon) color, 0xRRGGBB (design/lighting.md, Sun).
     pub sun: u32,
     /// Sun level, 0–1.
@@ -296,6 +299,7 @@ impl Default for MapSettings {
             variation: 1.0,
             time: 12.0,
             north: 0.0,
+            custom_sky: false,
             sun: 0xffffff,
             sun_level: 0.55,
             ambient: 0xc8d4f0,

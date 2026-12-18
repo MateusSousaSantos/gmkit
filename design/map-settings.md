@@ -9,6 +9,7 @@ struct MapSettings {
   variation: f32,  // noise tint strength, 0–1
   time: f32,       // hour of day, 0–24: where the sun (6–18) or moon is, so its direction and shadow length
   north: f32,      // degrees, 0–360, clockwise: turns the source's path on the map
+  custom_sky: bool, // sun/sky colors and levels were set by hand: the time no longer changes them
   sun: u32,        // sun or moon color
   sun_level: f32,  // 0–1
   ambient: u32,    // sky color: what shadows and unlit places get
@@ -23,9 +24,9 @@ struct MapSettings {
 | Seed is shown with a Reroll button | Lets the GM shuffle the variant/noise pattern if it lands badly. |
 | Name trimmed, must not be empty; variation clamped (Rust) | Rust stays the authority; the UI only previews. |
 | Sliders preview live in the mirror, commit one `EditMap` on release | Same pattern as opacity. |
-| Time of day sets sun and sky color + level from a sky curve; all four stay editable after | Friendlier than presets (one drag), while the GM can still tint a scene by hand. Editing them by hand doesn't move the sun. |
+| Time of day sets sun and sky color + level from a sky curve, until the GM edits one by hand (`custom_sky`); Reset goes back (Mateus 2026-12-18) | One drag gives a believable scene, and a hand-tuned tint is never silently overwritten by moving the time. |
 | `time` also places the source, so it drives shadow direction and length (Mateus 2026-12-17) | One drag gives a believable day: shadows swing and stretch toward dawn and dusk. |
-| `north` turns the whole path, set with a small compass dial (Mateus 2026-12-17) | Lets a GM aim noon shadows where they look best on that map, without leaving the time arc. |
+| `north` turns the whole path; the GM sets it by aiming the shadow, not a compass (Mateus 2026-12-18) | Where shadows fall is what a GM cares about on a battle map; "north" had to be combined with the time in your head. |
 
 ## UI
 
@@ -42,17 +43,24 @@ General
   Seed   1834201          [Reroll]
 Tile variety
   Noise  ▬▬▬▬▬▬○───  70%
-Lighting
-              Noon ☀
-        Dawn ╭───●───╮ Dusk
-   Midnight ─╯  14:30 ╰─ Midnight
-  North  (↑)  0°        Sun  ■  ▬▬▬▬○───  55%
-                       Sky  ■  ▬▬▬○────  45%
+Time of day
+  15:00  Afternoon
+  [night▒▒dawn░░░░noon░░░(☀)░dusk▒▒night]
+  0      Dawn     Noon     Dusk      24
+Shadows
+   ╭───╮   Drag the dot to aim shadows.
+   │ ■◣●│   Now: up-right, 1.1 tiles
+   ╰───╯   Length follows the time.
+▸ Sun & sky colors              [Follows time]
+    Sun  ■  ▬▬▬▬○───  55%       (open)
+    Sky  ■  ▬▬▬○────  45%
 ```
 
 ### Time of day
 
-A half circle: Midnight (0:00) at the left end, Dawn (6:00), Noon (12:00) on top, Dusk (18:00), Midnight (24:00) at the right end. The arc is painted with the sky curve; the thumb is a sun by day and a moon by night; the time shows under the arc in 15 min steps.
+A flat 24 h bar, midnight at both ends, painted with the sky curve (what lit ground looks like at each hour). Labels under it: 0, Dawn (6:00), Noon (12:00), Dusk (18:00), 24. The thumb is a sun by day, a moon by night. Above the bar: the time (15 min steps) and the name of that part of the day (Night, Dawn, Morning, Noon, Afternoon, Dusk).
+
+Dragging anywhere on the bar sets the time, snapping to a marker within 30 min; clicking a label jumps to it; arrow keys step 15 min (Shift: 1 h).
 
 Day (6–18) the source is the sun, night the moon, on the same path 12 h later. At fraction `f` of its 12 h it rises at the map's right, passes below it at its highest, and sets at its left (direction `(cos πf, sin πf)`, y down), so with `north` 0 noon shadows point up. `north` turns that direction clockwise. Elevation is `60° · sin(πf)`.
 
@@ -68,11 +76,23 @@ Day (6–18) the source is the sun, night the moon, on the same path 12 h later.
 | 19 | `#a8b8ff` | 5 % | `#4a5890` | 22 % |
 | 24 Midnight | `#a8b8ff` | 20 % | `#3a4878` | 20 % |
 
-Linear between keys. Dragging snaps to a marker within 30 min; clicking a marker label jumps to it; arrow keys step 15 min (Shift: 1 h). The North dial snaps to 15° when dragged or stepped with the arrow keys (Shift: free / 1°).
+Linear between keys.
+
+### Shadows
+
+A small top-down dial: a pillar in the middle and the shadow it casts now, with a handle at the shadow's tip. A faint dotted trail shows where the tip goes over the whole day (or night). Dragging the handle (or anywhere on the dial) aims the shadow at that angle, snapped to 15° (Shift: free); arrow keys turn it 15° (Shift: 1°). Beside it: the direction in words (up, up-right, …) and the length in tiles.
+
+Aiming sets `north` so that the shadow at the current time points there: `north = aim − 180° − 180°·f`. Moving the time keeps `north`, so shadows keep swinging east to west from the aimed angle.
+
+### Sun & sky colors
+
+Collapsed by default. The header shows **Follows time** while `custom_sky` is off, **Custom** plus a Reset button once a color or level was edited by hand. Inside: color + level rows for Sun (Moon at night) and Sky.
 
 | Decision | Why |
 |---|---|
-| Whole day on one half circle, midnight at both ends | Reads like the sun's path; noon on top is where people expect it. A full circle would need more room in the 380 px sidebar. |
+| Straight 24 h bar instead of the half-circle arc (Mateus 2026-12-18) | A wide, easy target that reads like a timeline; the arc was thin and drawn side-on while the map is top-down. |
+| Aim the shadow instead of a North dial (Mateus 2026-12-18) | Sets the thing the GM sees on the map, directly; the trail shows how it will move with the time. |
+| Colors folded away, with Follows time / Custom (Mateus 2026-12-18) | Most GMs only need the time; hand tuning stays one click away and is no longer overwritten without notice. |
 | Replaces the Day / Dusk / Night / Pitch black buttons | Same job, one control. Pitch black is both levels at 0. |
 | Sun + sky ≈ 100 % at noon | Lit ground shows the art as drawn; shadows keep 45 %. |
 | Sources fade out near the horizon | The longest shadows are the faintest, and the sun-to-moon swap has no jump. |
@@ -82,8 +102,8 @@ Variant chances stay per terrain, in the Tileset's Variants modal ([tile-variety
 ```mermaid
 flowchart LR
   Open[Config tab] --> Dlg[Panel reads mirror.settings]
-  Dlg -- time arc moves --> Curve[sky curve: time to sun + sky] --> Prev
-  Dlg -- dial or slider moves --> Prev[mirror.previewSettings] --> View[MapView re-applies]
+  Dlg -- time bar moves --> Curve[sky curve unless custom_sky] --> Prev
+  Dlg -- shadow dial or slider moves --> Prev[mirror.previewSettings] --> View[MapView re-applies]
   Dlg -- release / blur / Reroll --> Cmd[EditMap] --> Rust[Rust: validate, apply, undo, sync]
   Rust -- map:command --> M[Mirror commits] --> View
 ```

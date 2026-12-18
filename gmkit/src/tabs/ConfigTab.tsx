@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Dices } from "lucide-react";
+import { ChevronDown, ChevronRight, Dices, RotateCcw } from "lucide-react";
 import { api } from "../map/api";
 import type { MapMirror } from "../map/mirror";
 import type { MapSettings } from "../map/types";
-import { NorthDial } from "./NorthDial";
-import { TimeArc, isNight, skyAt } from "./TimeArc";
+import { ShadowDial } from "./ShadowDial";
+import { TimeBar, isNight, skyAt } from "./TimeBar";
 
 interface Props {
   mirror: MapMirror;
@@ -17,6 +17,7 @@ interface Props {
  */
 export function ConfigTab({ mirror, run }: Props) {
   const [settings, setSettings] = useState(mirror.settings);
+  const [colorsOpen, setColorsOpen] = useState(false);
   // Last value Rust accepted; a rejected edit puts the preview back to it.
   const committed = useRef(mirror.settings);
 
@@ -46,8 +47,9 @@ export function ConfigTab({ mirror, run }: Props) {
         },
       ),
     );
-  // The time moves the sun and sets sun and sky like a preset; both stay editable by hand after.
-  const atTime = (time: number): MapSettings => ({ ...settings, time, ...skyAt(time) });
+  // The time moves the sun, and sets sun and sky colors until they were edited by hand.
+  const atTime = (time: number): MapSettings => (settings.custom_sky ? { ...settings, time } : { ...settings, time, ...skyAt(time) });
+  const resetSky = () => commit({ ...settings, custom_sky: false, ...skyAt(settings.time) });
   const reroll = () => commit({ ...settings, seed: crypto.getRandomValues(new Uint32Array(1))[0] });
   const noise = Math.round(settings.variation * 100);
   const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
@@ -58,7 +60,7 @@ export function ConfigTab({ mirror, run }: Props) {
       <input
         type="color"
         value={hex(settings[color])}
-        onChange={(e) => preview({ ...settings, [color]: parseInt(e.target.value.slice(1), 16) })}
+        onChange={(e) => preview({ ...settings, custom_sky: true, [color]: parseInt(e.target.value.slice(1), 16) })}
         onBlur={() => commit(mirror.settings)}
       />
       <input
@@ -66,7 +68,7 @@ export function ConfigTab({ mirror, run }: Props) {
         min={0}
         max={100}
         value={Math.round(settings[lvl] * 100)}
-        onChange={(e) => preview({ ...settings, [lvl]: Number(e.target.value) / 100 })}
+        onChange={(e) => preview({ ...settings, custom_sky: true, [lvl]: Number(e.target.value) / 100 })}
         onPointerUp={() => commit(mirror.settings)}
         onKeyUp={() => commit(mirror.settings)}
       />
@@ -121,17 +123,46 @@ export function ConfigTab({ mirror, run }: Props) {
       </section>
 
       <section>
-        <h2>Lighting</h2>
-        <div title="Time of day: moves the sun (or moon) and sets its color and the sky's. Drag the sun, click a marker, or use the arrow keys.">
-          <TimeArc time={settings.time} onPreview={(t) => preview(atTime(t))} onCommit={(t) => commit(atTime(t))} />
+        <h2>Time of day</h2>
+        <div title="Moves the sun (or moon) and sets its color and the sky's. Drag, click a label, or use the arrow keys (Shift: 1 h).">
+          <TimeBar time={settings.time} onPreview={(t) => preview(atTime(t))} onCommit={(t) => commit(atTime(t))} />
         </div>
-        <div className="field" title="Turns the sun's path on this map: where noon shadows point. Drag (Shift: 1° steps) or use the arrow keys">
-          <span className="prop">North</span>
-          <NorthDial north={settings.north} onPreview={(north) => preview({ ...settings, north })} onCommit={(north) => commit({ ...settings, north })} />
-          <span className="value">{Math.round(settings.north)}°</span>
+      </section>
+
+      <section>
+        <h2>Shadows</h2>
+        <ShadowDial
+          time={settings.time}
+          north={settings.north}
+          onPreview={(north) => preview({ ...settings, north })}
+          onCommit={(north) => commit({ ...settings, north })}
+        />
+      </section>
+
+      <section>
+        <div className="section-head">
+          <h2>
+            <button className="collapse" onClick={() => setColorsOpen(!colorsOpen)}>
+              {colorsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              Sun &amp; sky colors
+            </button>
+          </h2>
+          {settings.custom_sky ? (
+            <button className="icon labelled sky-state" onClick={resetSky} title="Go back to the colors of the time of day">
+              <RotateCcw size={12} /> Custom · Reset
+            </button>
+          ) : (
+            <span className="sky-state" title="The time of day sets these; editing one makes them custom">
+              Follows time
+            </span>
+          )}
         </div>
-        {lightRow(isNight(settings.time) ? "Moon" : "Sun", "Light from the sun or moon; walls shadow it. Fine-tunes what the time of day set", "sun", "sun_level")}
-        {lightRow("Sky", "Light in shadows and wherever the sun doesn't reach. White at 100% turns the light pass off", "ambient", "ambient_level")}
+        {colorsOpen && (
+          <>
+            {lightRow(isNight(settings.time) ? "Moon" : "Sun", "Light from the sun or moon; walls shadow it", "sun", "sun_level")}
+            {lightRow("Sky", "Light in shadows and wherever the sun doesn't reach. White at 100% turns the light pass off", "ambient", "ambient_level")}
+          </>
+        )}
       </section>
     </div>
   );
