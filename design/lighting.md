@@ -12,6 +12,7 @@ struct ObjLight {
   offset: (f32, f32),    // tiles from the object's center, before its turn and scale
   bright: f32, dim: f32, // radii in tiles, 0 ≤ bright ≤ dim
   color: u32,            // 0xRRGGBB
+  intensity: f32,        // 0–1, shown as 0–100 %; scales the whole light
   anim: LightAnim,
   shadows: bool,         // false = a glow that ignores walls
   on: bool,              // switched off without deleting (a torch put out)
@@ -23,6 +24,7 @@ struct ObjLight {
 |---|---|
 | Lights belong to a layer and are listed under it in the layers panel | One hierarchy for everything placed; hiding or removing a layer hides or removes its lights. Light up every layer regardless. |
 | Bright + dim radius in tiles | How GMs already think (torch 4/8); play mode can read "in dim light" from it. |
+| Intensity 0–100 % (default 100 %), multiplies the light's color and bands | A candle and a bonfire differ in strength, not just reach; a percent is clearer than raw numbers. Capped at 100 % so lights never wash out the art. |
 | Edited with the object's `EditObject` ([hierarchy.md](hierarchy.md#commands)) | One command for props and lights. |
 | Sun and sky light in `MapSettings` ([map-settings.md](map-settings.md)), edited by `EditMap`, set from a time of day and tuned by hand | Map-wide, so they live with the other map settings; no new command. |
 
@@ -130,6 +132,7 @@ Layers                         Lights
    ● Light 2          1/3       └╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┘
                                 Light 2 on Ground  [🗑]   (only while a light is selected)
                                 Bright ▬▬○──── 4   Dim ▬▬▬▬○── 8
+                                Intensity ▬▬▬▬▬▬○ 100%
                                 Color ■   Anim [None ▾]
                                 [✓ Casts shadows] [ Hidden] [✓ On]
 ```

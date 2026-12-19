@@ -35,6 +35,8 @@ interface Props {
   mirror: MapMirror;
   brush: Brush;
   showEdges: boolean;
+  /** Grid lines over the map (Shift+G). */
+  showGrid: boolean;
   /** Lighting preview (design/lighting.md). */
   lighting: boolean;
   selectedObject: ObjectId | null;
@@ -77,7 +79,7 @@ const PICK_CURSOR = (() => {
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
 export function MapCanvas(props: Props) {
-  const { mirror, brush, showEdges, lighting, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs } = props;
+  const { mirror, brush, showEdges, showGrid, lighting, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs } = props;
   const areaCallbacks = useRef(props);
   areaCallbacks.current = props;
   const host = useRef<HTMLDivElement>(null);
@@ -95,6 +97,8 @@ export function MapCanvas(props: Props) {
   const view = props.viewRef ?? ownView;
   const showEdgesRef = useRef(showEdges);
   showEdgesRef.current = showEdges;
+  const showGridRef = useRef(showGrid);
+  showGridRef.current = showGrid;
   const lightingRef = useRef(lighting);
   lightingRef.current = lighting;
   const selectedRef = useRef(selectedObject);
@@ -122,6 +126,7 @@ export function MapCanvas(props: Props) {
         el.appendChild(app.canvas);
         const v = (view.current = new MapView(app, mirror));
         v.setShowEdges(showEdgesRef.current);
+        v.setShowGrid(showGridRef.current);
         v.setLighting(lightingRef.current);
         v.setSelectedObject(selectedRef.current);
         const input = attachInput(
@@ -161,6 +166,7 @@ export function MapCanvas(props: Props) {
   }, [mirror]);
 
   useEffect(() => view.current?.setShowEdges(showEdges), [showEdges]);
+  useEffect(() => view.current?.setShowGrid(showGrid), [showGrid]);
   useEffect(() => view.current?.setLighting(lighting), [lighting]);
   useEffect(() => view.current?.setSelectedObject(selectedObject), [selectedObject]);
   useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer, brush.target, brush.area, brush.erase]);

@@ -18,7 +18,7 @@ struct MapObject {
   light: Option<ObjLight>,           // the old Light minus id/pos/hidden, plus offset
   blocks_light: bool,                // the sprite's outline stops light: the prop casts a shadow
 }
-struct ObjLight { offset: (f32, f32), bright, dim, color, anim, shadows, on }
+struct ObjLight { offset: (f32, f32), bright, dim, color, intensity, anim, shadows, on }
 struct Layer { ..., objects: Vec<MapObject> }   // order = draw order, index 0 = bottom
 ```
 
@@ -90,7 +90,7 @@ The editor FSM ([editor-state.md](editor-state.md)) holds one selected object.
 |---|---|
 | Props (P) and Lights (L) are both draw targets; in either, clicks select, drag and delete any object | One set of map gestures for everything placed. |
 | Selecting from another tab opens Props for a prop, Lights for a bare light; inside Props or Lights the tab stays | The tab follows the thing without flipping between two tabs that show the same inspector. |
-| Both tabs show the same object inspector: name, a plain readout of position, turn and scale, Hidden, Light (add or remove on a prop; offset, radii, color, anim, shadows, on) | A torch is tuned in one place; "Add light" on any prop is how a prop starts emitting light. Placement is done on the map, so the panel only reports it. |
+| Both tabs show the same object inspector: name, a plain readout of position, turn and scale, Hidden, Light (add or remove on a prop; offset, radii, intensity, color, anim, shadows, on) | A torch is tuned in one place; "Add light" on any prop is how a prop starts emitting light. Placement is done on the map, so the panel only reports it. |
 | The selected prop shows handles: a knob above its top edge turns it, its corners scale it | Turning and sizing happen where the prop is, like moving it. |
 | Turning snaps to 15° (90° in snap mode), scaling to 0.25 steps; Shift drags freely | Furniture usually sits square; free values are still one key away. |
 | Lights tab drags out a bare light; Props tab drags out library props (with their default light) and imports PNGs | Placing stays deliberate. |

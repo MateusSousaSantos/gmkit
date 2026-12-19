@@ -428,6 +428,11 @@ export class MapView {
     }
   }
 
+  /** Grid lines over the map (top bar Grid, Shift+G). */
+  setShowGrid(on: boolean) {
+    this.grid.visible = on;
+  }
+
   /** Debug overlay of blocking edges computed by Rust (red = both, yellow = light only, blue = move only). */
   setShowEdges(on: boolean) {
     this.showEdges = on;

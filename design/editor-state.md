@@ -59,5 +59,5 @@ stateDiagram-v2
 | Esc | Clears the selected object; in Areas also the selected area |
 | Delete / Backspace | In Areas, deletes the selected area; else deletes the selected object |
 | S | Snap toggle, only while the target is Props or Lights |
-| Shift+L, Shift+R | Lighting preview, roofs |
+| Shift+L, Shift+R, Shift+G | Lighting preview, roofs, grid |
 | Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Undo, redo |

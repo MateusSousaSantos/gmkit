@@ -455,11 +455,12 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
     o.rotation = o.rotation.rem_euclid(360.0);
     o.scale = o.scale.clamp(OBJECT_SCALE.0, OBJECT_SCALE.1);
     if let Some(l) = &mut o.light {
-        if ![l.offset.0, l.offset.1, l.bright, l.dim].iter().all(|v| v.is_finite()) {
+        if ![l.offset.0, l.offset.1, l.bright, l.dim, l.intensity].iter().all(|v| v.is_finite()) {
             return Err("light has a bad offset or radius".into());
         }
         l.dim = l.dim.clamp(0.0, MAX_LIGHT_RADIUS);
         l.bright = l.bright.clamp(0.0, l.dim);
+        l.intensity = l.intensity.clamp(0.0, 1.0);
         l.color &= 0xffffff;
     }
     Ok(o)

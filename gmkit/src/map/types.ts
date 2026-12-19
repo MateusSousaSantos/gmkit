@@ -99,6 +99,8 @@ export interface ObjLight {
   dim: number;
   /** 0xRRGGBB. */
   color: number;
+  /** Strength, 0 (dark) to 1 (full); shown as 0–100 %. */
+  intensity: number;
   anim: LightAnim;
   /** False: a glow that ignores walls. */
   shadows: boolean;

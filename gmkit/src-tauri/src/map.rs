@@ -315,6 +315,10 @@ pub enum LightAnim {
     Pulse,
 }
 
+pub fn full_intensity() -> f32 {
+    1.0
+}
+
 /// The light part of a map object (design/lighting.md, design/hierarchy.md).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObjLight {
@@ -326,6 +330,9 @@ pub struct ObjLight {
     pub dim: f32,
     /// 0xRRGGBB.
     pub color: u32,
+    /// Strength, 0 (dark) to 1 (full); shown as 0–100 %.
+    #[serde(default = "full_intensity")]
+    pub intensity: f32,
     pub anim: LightAnim,
     /// False: a glow that ignores walls.
     pub shadows: bool,

@@ -411,7 +411,7 @@ export class LightPass {
       }
       m.shadows = l.shadows;
       m.fillGroup.visible = area !== null;
-      const f = intensity(l, time);
+      const f = intensity(l, time) * l.intensity;
       this.setLightUniforms(m.lit, l, f, l.shadows ? 1 : 0);
       if (area !== null) this.setLightUniforms(m.fill, l, f * FILL, 2);
       this.active.push(m);

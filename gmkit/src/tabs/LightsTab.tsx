@@ -6,7 +6,7 @@ import { ObjectInspector } from "./ObjectInspector";
 export const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
 
 /** Light part given to a dropped light, or added to a prop; change it once placed. */
-export const DEFAULT_LIGHT: ObjLight = { offset: [0, 0], bright: 4, dim: 8, color: 0xffb060, anim: "None", shadows: true, on: true };
+export const DEFAULT_LIGHT: ObjLight = { offset: [0, 0], bright: 4, dim: 8, color: 0xffb060, intensity: 1, anim: "None", shadows: true, on: true };
 
 /** A bare light: an object with only a light part (design/hierarchy.md). */
 export const LIGHT_DRAFT: ObjectDraft = { name: null, rotation: 0, scale: 1, hidden: false, sprite: null, light: DEFAULT_LIGHT, blocks_light: false };

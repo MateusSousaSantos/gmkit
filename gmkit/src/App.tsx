@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Armchair, Bug, Flame, Grid2x2, House, LandPlot, LayoutGrid, Lightbulb, Save, Settings } from "lucide-react";
+import { Armchair, Bug, Flame, Grid2x2, Grid3x3, House, LandPlot, LayoutGrid, Lightbulb, Save, Settings } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import type { MapView } from "./canvas/MapView";
 import { TilesTab } from "./tabs/TilesTab";
@@ -113,6 +113,10 @@ function App({ onHome }: Props) {
           <span>Save</span>
         </button>
         <span className="divider" />
+        <button className={`icon ${view.grid ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "grid" })} title="Show grid (Shift+G)">
+          <Grid3x3 size={16} />
+          <span>Grid</span>
+        </button>
         <button className={`icon ${view.lighting ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "lighting" })} title="Preview lighting (Shift+L)">
           <Lightbulb size={16} />
           <span>Lighting</span>
@@ -151,6 +155,7 @@ function App({ onHome }: Props) {
         onStatus={setStatus}
         viewRef={viewRef}
         showEdges={view.edges}
+        showGrid={view.grid}
         lighting={view.lighting}
         selectedObject={selectedObject}
         onSelectObject={onSelectObject}

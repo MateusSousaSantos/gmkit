@@ -232,6 +232,20 @@ function LightFields({ value: light, prop, onPreview, onCommit, disabled }: Fiel
     <fieldset className="light-fields" disabled={disabled}>
       {slider("bright", "Bright")}
       {slider("dim", "Dim")}
+      <label className="field" title="How strong the light is">
+        <span className="prop">Intensity</span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={Math.round(light.intensity * 100)}
+          onChange={(e) => onPreview({ ...light, intensity: Number(e.target.value) / 100 })}
+          onPointerUp={commitLatest}
+          onKeyUp={commitLatest}
+        />
+        <span className="value">{Math.round(light.intensity * 100)}%</span>
+      </label>
       <label className="field">
         <span className="prop">Color</span>
         <input type="color" value={hex(light.color)} onChange={(e) => onPreview({ ...light, color: parseInt(e.target.value.slice(1), 16) })} onBlur={commitLatest} />

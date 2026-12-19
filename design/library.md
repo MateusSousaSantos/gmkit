@@ -84,6 +84,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 | `bright`, `dim` | yes | Radii in tiles, `0 ≤ bright ≤ dim ≤ 60`. |
 | `offset` | no | `[x, y]` tiles from the prop's center, before its turn and scale. Default `[0, 0]`. |
 | `color` | no | `#rrggbb`. Default `#ffb060`. |
+| `intensity` | no | `0`–`1`. Default `1`. |
 | `anim` | no | `None`, `Flicker` or `Pulse`. Default `None`. |
 | `shadows` | no | Default `true`. |
 

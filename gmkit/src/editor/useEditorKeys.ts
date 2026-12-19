@@ -21,6 +21,7 @@ const KEYS: Record<string, EditorEvent> = {
 const SHIFT_KEYS: Record<string, EditorEvent> = {
   l: { type: "view", flag: "lighting" },
   r: { type: "view", flag: "roofs" },
+  g: { type: "view", flag: "grid" },
 };
 
 export function useEditorKeys(

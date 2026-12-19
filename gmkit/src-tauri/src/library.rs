@@ -159,6 +159,9 @@ struct PropLightDef {
     dim: f32,
     /// `#rrggbb`; default warm white.
     color: Option<String>,
+    /// 0–1; default full.
+    #[serde(default = "crate::map::full_intensity")]
+    intensity: f32,
     #[serde(default = "no_anim")]
     anim: LightAnim,
     #[serde(default = "yes")]
@@ -334,7 +337,7 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
                     Some(c) => parse_color(Some(&c)).map_err(&bad)?,
                     None => 0xffb060,
                 };
-                Some(ObjLight { offset: l.offset, bright: l.bright, dim: l.dim, color, anim: l.anim, shadows: l.shadows, on: true })
+                Some(ObjLight { offset: l.offset, bright: l.bright, dim: l.dim, color, intensity: l.intensity.clamp(0.0, 1.0), anim: l.anim, shadows: l.shadows, on: true })
             }
             None => None,
         };

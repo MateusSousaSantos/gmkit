@@ -34,7 +34,7 @@ export interface EditorState {
   placing: ObjectDraft | null;
   /** Props and lights snap to the grid (S). */
   snap: boolean;
-  view: { lighting: boolean; roofs: boolean; edges: boolean; areas: boolean };
+  view: { lighting: boolean; roofs: boolean; edges: boolean; areas: boolean; grid: boolean };
 }
 
 export type EditorEvent =
@@ -74,7 +74,7 @@ export const initialState: EditorState = {
   area: null,
   placing: null,
   snap: false,
-  view: { lighting: false, roofs: false, edges: false, areas: false },
+  view: { lighting: false, roofs: false, edges: false, areas: false, grid: true },
 };
 
 const draw = (shape: Shape): Tool => ({ kind: "draw", shape });
