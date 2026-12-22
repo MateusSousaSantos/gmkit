@@ -38,7 +38,7 @@ stateDiagram-v2
 
 ## Target and tab
 
-Target (tiles, walls, props, lights, areas) is an orthogonal region: W, P, L, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props and Lights act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light ([hierarchy.md](hierarchy.md)). Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay.
+Target (tiles, walls, props, lights, effects, areas) is an orthogonal region: W, P, L, F, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props, Lights and Effects act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light, Effects for a bare effect ([hierarchy.md](hierarchy.md)), and inside any of the three the tab stays. Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay.
 
 ```mermaid
 stateDiagram-v2
@@ -58,6 +58,6 @@ stateDiagram-v2
 |---|---|
 | Esc | Clears the selected object; in Areas also the selected area |
 | Delete / Backspace | In Areas, deletes the selected area; else deletes the selected object |
-| S | Snap toggle, only while the target is Props or Lights |
-| Shift+L, Shift+R, Shift+G | Lighting preview, roofs, grid |
+| S | Snap toggle, only while the target is Props, Lights or Effects |
+| Shift+L, Shift+R, Shift+G, Shift+F | Lighting preview, roofs, grid, effects (particles and weather) |
 | Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Undo, redo |

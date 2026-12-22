@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, Terrain, TerrainId } from "./types";
+import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, Terrain, TerrainId, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls"> {
@@ -47,7 +47,7 @@ const toMirror = ({ tiles, walls, wall_types, ...meta }: Layer): LayerMirror => 
 
 export class MapMirror {
   layers: LayerMirror[] = [];
-  settings: MapSettings = { name: "", seed: 0, variation: 1, time: 12, north: 0, custom_sky: false, sun: 0xffffff, sun_level: 0.55, ambient: 0xc8d4f0, ambient_level: 0.45 };
+  settings: MapSettings = { name: "", seed: 0, variation: 1, time: 12, north: 0, custom_sky: false, sun: 0xffffff, sun_level: 0.55, ambient: 0xc8d4f0, ambient_level: 0.45, weather: NO_WEATHER };
   areas: Area[] = [];
   /** Per chunk: the area of each cell (design/areas.md). */
   areaChunks = new Map<string, (AreaId | null)[]>();
@@ -320,7 +320,10 @@ export function lightOf(o: MapObject): Light | null {
   return { ...light, id: o.id, pos: objectPoint(o, offset), hidden: o.hidden };
 }
 
-/** An object's display name: its own, the prop's, or "Light <id>". */
-export function objectName(o: MapObject, propName?: string) {
-  return o.name ?? propName ?? (o.sprite ? "Prop" : `Light ${o.id}`);
+/** An object's display name: its own, the prop's, the effect's, or "Light <id>". */
+export function objectName(o: MapObject, propName?: string, effectName?: string) {
+  return o.name ?? propName ?? (o.sprite ? "Prop" : o.light ? `Light ${o.id}` : (effectName ?? `Effect ${o.id}`));
 }
+
+/** Clear, calm weather (design/weather.md). */
+export const NO_WEATHER: Weather = { precip: "None", amount: 0.5, storm: false, fog: 0, wind_dir: 90, wind: 0.2 };

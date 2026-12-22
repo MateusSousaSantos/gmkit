@@ -289,6 +289,41 @@ pub struct MapSettings {
     pub ambient: u32,
     /// Sky light level, 0–1. White at 1: no light pass.
     pub ambient_level: f32,
+    /// Rain, snow, fog and wind (design/weather.md).
+    #[serde(default)]
+    pub weather: Weather,
+}
+
+/// Rain or snow (design/weather.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Precip {
+    #[default]
+    None,
+    Rain,
+    Snow,
+}
+
+/// Map-wide weather, part of `MapSettings` (design/weather.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Weather {
+    pub precip: Precip,
+    /// 0–1: drizzle to downpour, flurries to blizzard.
+    pub amount: f32,
+    /// Rain only: lightning flashes.
+    pub storm: bool,
+    /// 0–1: no fog to thick.
+    pub fog: f32,
+    /// Degrees clockwise from up the map: where things blow to.
+    pub wind_dir: f32,
+    /// 0–1: calm to gale.
+    pub wind: f32,
+}
+
+impl Default for Weather {
+    /// Clear and calm; a light breeze to the right for smoke and leaves.
+    fn default() -> Self {
+        Self { precip: Precip::None, amount: 0.5, storm: false, fog: 0.0, wind_dir: 90.0, wind: 0.2 }
+    }
 }
 
 impl Default for MapSettings {
@@ -304,6 +339,7 @@ impl Default for MapSettings {
             sun_level: 0.55,
             ambient: 0xc8d4f0,
             ambient_level: 0.45,
+            weather: Weather::default(),
         }
     }
 }
@@ -340,6 +376,26 @@ pub struct ObjLight {
     pub on: bool,
 }
 
+/// The particle part of a map object: a looping effect from the effects manifest (design/particles.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObjParticles {
+    /// A preset from `effects/effects.json`, e.g. `builtin:effects/embers`.
+    pub effect: LibraryId,
+    /// From the object's position, in tiles before its rotation and scale.
+    pub offset: (f32, f32),
+    /// Where particles are born, in tiles; 0 = a point.
+    pub radius: f32,
+    /// 0–1; scales the preset's spawn rate.
+    pub density: f32,
+    /// 0xRRGGBB replacing the preset's colors; only for tintable presets.
+    pub tint: Option<u32>,
+    /// Off without being deleted.
+    pub on: bool,
+}
+
+/// Largest particle emitter radius, in tiles.
+pub const MAX_PARTICLE_RADIUS: f32 = 20.0;
+
 /// Something placed on a layer: a prop (sprite), a light, or a prop that emits light (design/hierarchy.md).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MapObject {
@@ -356,6 +412,9 @@ pub struct MapObject {
     /// Library image drawn centered on `pos`.
     pub sprite: Option<LibraryId>,
     pub light: Option<ObjLight>,
+    /// Looping particle effect (design/particles.md).
+    #[serde(default)]
+    pub particles: Option<ObjParticles>,
     /// The sprite's outline stops light: the prop casts a shadow (design/hierarchy.md, Prop shadows).
     pub blocks_light: bool,
 }
@@ -380,6 +439,9 @@ pub struct Area {
     pub ambient: Ambient,
     /// The roof stops the sun: it enters only through doorways and holes.
     pub covered: bool,
+    /// Rain, snow and fog fall inside although it is covered: a ruin, a broken roof (design/weather.md).
+    #[serde(default)]
+    pub weather_inside: bool,
     /// Terrain atlas from the library drawn over the area's cells.
     pub roof: Option<LibraryId>,
     /// Roof not drawn for players.
@@ -400,6 +462,7 @@ impl Area {
             color: AREA_COLORS[id as usize % AREA_COLORS.len()],
             ambient: Ambient::Sky { share: 0.25 },
             covered: true,
+            weather_inside: false,
             roof: None,
             open: false,
             parent: None,

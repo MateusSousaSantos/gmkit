@@ -15,6 +15,7 @@ const KEYS: Record<string, EditorEvent> = {
   w: { type: "target", target: "walls" },
   p: { type: "target", target: "props" },
   l: { type: "target", target: "lights" },
+  f: { type: "target", target: "effects" },
   a: { type: "target", target: "areas" },
   s: { type: "snap" },
 };
@@ -22,6 +23,7 @@ const SHIFT_KEYS: Record<string, EditorEvent> = {
   l: { type: "view", flag: "lighting" },
   r: { type: "view", flag: "roofs" },
   g: { type: "view", flag: "grid" },
+  f: { type: "view", flag: "effects" },
 };
 
 export function useEditorKeys(

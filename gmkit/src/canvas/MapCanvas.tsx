@@ -3,7 +3,7 @@ import type { RefObject } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
 import { api } from "../map/api";
-import { lightOf } from "../map/mirror";
+import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, TerrainId } from "../map/types";
 import { cellPieces, connectedWalls, edgeKey, nearestEdge, rectOutline, samplePath, vertexPath, wallAt } from "./walls";
@@ -17,7 +17,7 @@ export interface Brush {
   shape: "free" | "rect" | "fill" | "pick" | "none";
   /** Paint cells, draw edge walls along grid lines (design/walls.md), or select and edit props and lights
    * (design/hierarchy.md); both of those act on any object. */
-  target: "tiles" | "walls" | "props" | "lights" | "areas";
+  target: "tiles" | "walls" | "props" | "lights" | "effects" | "areas";
   /** Wall placed by the left button in walls mode (a click places a single on a corner, a drag places walls);
    * `null` erases. Erasing works on cells in both modes and removes only their tiles (and the props on them);
    * an erase (freehand, rectangle or bucket) that starts on a wall or single removes only wall pieces. */
@@ -39,6 +39,8 @@ interface Props {
   showGrid: boolean;
   /** Lighting preview (design/lighting.md). */
   lighting: boolean;
+  /** Particles and weather animate (design/particles.md). */
+  effects: boolean;
   selectedObject: ObjectId | null;
   /** An object was clicked, placed, or the selection cleared. */
   onSelectObject(id: ObjectId | null): void;
@@ -79,7 +81,7 @@ const PICK_CURSOR = (() => {
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
 export function MapCanvas(props: Props) {
-  const { mirror, brush, showEdges, showGrid, lighting, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs } = props;
+  const { mirror, brush, showEdges, showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs } = props;
   const areaCallbacks = useRef(props);
   areaCallbacks.current = props;
   const host = useRef<HTMLDivElement>(null);
@@ -101,6 +103,8 @@ export function MapCanvas(props: Props) {
   showGridRef.current = showGrid;
   const lightingRef = useRef(lighting);
   lightingRef.current = lighting;
+  const effectsRef = useRef(effects);
+  effectsRef.current = effects;
   const selectedRef = useRef(selectedObject);
   selectedRef.current = selectedObject;
   const onSelectObjectRef = useRef(onSelectObject);
@@ -128,6 +132,7 @@ export function MapCanvas(props: Props) {
         v.setShowEdges(showEdgesRef.current);
         v.setShowGrid(showGridRef.current);
         v.setLighting(lightingRef.current);
+        v.setEffects(effectsRef.current);
         v.setSelectedObject(selectedRef.current);
         const input = attachInput(
           app.canvas,
@@ -168,6 +173,7 @@ export function MapCanvas(props: Props) {
   useEffect(() => view.current?.setShowEdges(showEdges), [showEdges]);
   useEffect(() => view.current?.setShowGrid(showGrid), [showGrid]);
   useEffect(() => view.current?.setLighting(lighting), [lighting]);
+  useEffect(() => view.current?.setEffects(effects), [effects]);
   useEffect(() => view.current?.setSelectedObject(selectedObject), [selectedObject]);
   useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer, brush.target, brush.area, brush.erase]);
   useEffect(() => view.current?.setAreaOverlay(showAreas, brush.area), [showAreas, brush.area]);
@@ -260,7 +266,7 @@ function attachInput(
   } | null = null;
   /** Moving an object (`grab`: pointer minus its position), turning or scaling a prop by its handles,
    * or dragging one of its light's radius rings. */
-  let objectDrag: { layer: LayerId; orig: MapObject; part: "move" | "rotate" | "scale" | "bright" | "dim"; grab: [number, number]; moved: boolean } | null = null;
+  let objectDrag: { layer: LayerId; orig: MapObject; part: "move" | "rotate" | "scale" | "bright" | "dim" | "radius"; grab: [number, number]; moved: boolean } | null = null;
   /** Set after placing an object: the next object Rust adds gets selected. */
   let selectNextAdded = false;
   const objectIds = () => new Set(mirror.allObjects().map(({ object }) => object.id));
@@ -300,7 +306,7 @@ function attachInput(
     const selected = getSelected();
     const sel = selected === null ? undefined : mirror.object(selected);
     const selLight = sel && lightOf(sel);
-    const ring = selLight && e.button === 0 ? view.ringAt(e.offsetX, e.offsetY, selLight) : null;
+    const ring = e.button !== 0 || !sel ? null : (selLight && view.ringAt(e.offsetX, e.offsetY, selLight)) || (view.effectRingAt(e.offsetX, e.offsetY, sel) ? "radius" : null);
     // The selected prop's rotate and scale handles come first.
     const handle = sel && e.button === 0 ? view.handleAt(e.offsetX, e.offsetY, sel) : null;
     if (sel && handle) {
@@ -337,7 +343,7 @@ function attachInput(
       const selected = getSelected();
       const sel = selected === null ? undefined : mirror.object(selected);
       const selLight = sel && lightOf(sel);
-      const ring = selLight && view.ringAt(e.offsetX, e.offsetY, selLight);
+      const ring = sel && ((selLight && view.ringAt(e.offsetX, e.offsetY, selLight)) || view.effectRingAt(e.offsetX, e.offsetY, sel));
       const handle = sel && view.handleAt(e.offsetX, e.offsetY, sel);
       canvas.style.cursor = handle ? handle.cursor : ring ? "ew-resize" : view.objectAt(e.offsetX, e.offsetY) ? "move" : "";
       return;
@@ -362,6 +368,15 @@ function attachInput(
       const raw = orig.scale * ratio;
       const scale = Math.min(8, Math.max(0.25, e.shiftKey ? Math.round(raw * 100) / 100 : Math.round(raw * 4) / 4));
       return mirror.setObject(layer, orig.id, { ...cur, scale });
+    }
+    if (part === "radius") {
+      // The effect's radius ring: whole tiles in snap mode, else tenths.
+      const fx = cur.particles;
+      if (!fx) return;
+      const [cx, cy] = objectPoint(cur, fx.offset);
+      const raw = Math.min(20, Math.hypot(x - cx, y - cy));
+      const radius = getBrush().snap ? Math.round(raw) : Math.round(raw * 10) / 10;
+      return mirror.setObject(layer, orig.id, { ...cur, particles: { ...fx, radius } });
     }
     const light = lightOf(cur);
     if (!light || !cur.light) return;
@@ -571,7 +586,7 @@ function attachInput(
     // No tool: the left button selects and drags props and lights, the right button does nothing.
     if (brush.shape === "none") return e.button === 0 ? objectDown(e) : undefined;
     // Any object can be selected; editing checks the object's own layer.
-    if (brush.target === "props" || brush.target === "lights") return objectDown(e);
+    if (brush.target === "props" || brush.target === "lights" || brush.target === "effects") return objectDown(e);
     // Areas belong to the map too.
     if (brush.target === "areas") return areaDown(e, tile);
     const layer = mirror.layer(brush.layer);
@@ -620,7 +635,7 @@ function attachInput(
       if (!spaceHeld) objectMove(e);
       return;
     }
-    if ((b.target === "props" || b.target === "lights") && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
+    if ((b.target === "props" || b.target === "lights" || b.target === "effects") && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
       view.setHover(null);
       return objectMove(e);
     }

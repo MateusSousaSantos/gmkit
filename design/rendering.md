@@ -11,8 +11,11 @@ flowchart TD
   World --> Layers[One Container per Layer]
   Layers --> Chunks[One Container per visible chunk]
   Layers --> Props[Props container, in object list order]
+  Layers --> Fx[Lit particles, per layer above props]
   World --> Tokens
   World --> LightPass[Light / fog sprite]
+  World --> Glow[Glow particles, then roofs]
+  World --> Weather[Weather quad, particles.md / weather.md]
 ```
 
 | Decision | Why |

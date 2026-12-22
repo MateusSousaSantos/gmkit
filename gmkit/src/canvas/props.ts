@@ -54,6 +54,13 @@ export class PropTextures {
     return n ? (this.textures.get(n) ?? (this.get(n), null)) : null;
   }
 
+  /** The loaded image, or null while it loads (starts loading it). */
+  ready(id: LibraryId): Texture | null {
+    const t = this.textures.get(id);
+    if (!t) this.get(id);
+    return t ?? null;
+  }
+
   get(id: LibraryId): Texture {
     const loaded = this.textures.get(id);
     if (loaded) return loaded;

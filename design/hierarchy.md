@@ -16,6 +16,7 @@ struct MapObject {
   hidden: bool,                      // GM only, never sent to players (was Light.hidden)
   sprite: Option<LibraryId>,         // a prop from the library, drawn centered on pos
   light: Option<ObjLight>,           // the old Light minus id/pos/hidden, plus offset
+  particles: Option<ObjParticles>,   // a looping effect, particles.md
   blocks_light: bool,                // the sprite's outline stops light: the prop casts a shadow
 }
 struct ObjLight { offset: (f32, f32), bright, dim, color, intensity, anim, shadows, on }

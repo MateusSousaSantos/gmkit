@@ -258,7 +258,7 @@ pub fn split_command(map: &Map, id: AreaId) -> Result<Option<Command>, String> {
     let mut commands = Vec::new();
     for (n, cells) in pieces.into_iter().enumerate().skip(1) {
         let new = Area { id: next, name: format!("{} {}", area.name, n + 1), ..Area::new(next) };
-        let new = Area { ambient: area.ambient, covered: area.covered, roof: area.roof.clone(), open: area.open, parent: area.parent, ..new };
+        let new = Area { ambient: area.ambient, covered: area.covered, weather_inside: area.weather_inside, roof: area.roof.clone(), open: area.open, parent: area.parent, ..new };
         commands.push(Command::EditArea { old: None, new: Some(new) });
         commands.push(Command::PaintAreas { cells: cells.into_iter().map(|pos| AreaCell { pos, old: Some(id), new: Some(next) }).collect() });
         next += 1;

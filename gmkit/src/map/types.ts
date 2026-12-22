@@ -85,6 +85,65 @@ export interface MapSettings {
   ambient: number;
   /** Sky light level, 0–1. White at 1: no light pass. */
   ambient_level: number;
+  /** Rain, snow, fog and wind (design/weather.md). */
+  weather: Weather;
+}
+
+export type Precip = "None" | "Rain" | "Snow";
+
+/** Map-wide weather, part of `MapSettings` (design/weather.md). */
+export interface Weather {
+  precip: Precip;
+  /** 0–1: drizzle to downpour, flurries to blizzard. */
+  amount: number;
+  /** Rain only: lightning flashes. */
+  storm: boolean;
+  /** 0–1: no fog to thick. */
+  fog: number;
+  /** Degrees clockwise from up the map: where things blow to. */
+  wind_dir: number;
+  /** 0–1: calm to gale. */
+  wind: number;
+}
+
+/** The particle part of a map object: a looping effect from the effects manifest (design/particles.md). */
+export interface ObjParticles {
+  /** Library id of an effect preset, e.g. `builtin:effects/embers`. */
+  effect: LibraryId;
+  /** From the object's position, in tiles before its rotation and scale. */
+  offset: [number, number];
+  /** Where particles are born, in tiles; 0 = a point. */
+  radius: number;
+  /** 0–1; scales the preset's spawn rate. */
+  density: number;
+  /** 0xRRGGBB replacing the preset's colors; only for tintable presets. */
+  tint: number | null;
+  on: boolean;
+}
+
+/** Mirrors `EffectRecipe` in library.rs: everything about an effect the GM does not tune. */
+export interface EffectRecipe {
+  rate: number;
+  burst: number;
+  life: [number, number];
+  speed: [number, number];
+  dir: number;
+  spread: number;
+  gravity: number;
+  wind: number;
+  drag: number;
+  motion: "straight" | "wander" | "sway";
+  size: [number, number];
+  grow: number;
+  spin: number;
+  flicker: number;
+  colors: string[];
+  glow: boolean;
+  tintable: boolean;
+  cap: number;
+  frames: number;
+  radius: number;
+  density: number;
 }
 
 export type LightAnim = "None" | "Flicker" | "Pulse";
@@ -123,6 +182,8 @@ export interface MapObject {
   /** Library image drawn centered on `pos`. */
   sprite: LibraryId | null;
   light: ObjLight | null;
+  /** Looping particle effect (design/particles.md). */
+  particles: ObjParticles | null;
   /** The sprite's outline stops light: the prop casts a shadow (design/hierarchy.md, Prop shadows). */
   blocks_light: boolean;
 }
@@ -151,6 +212,8 @@ export interface Area {
   ambient: Ambient;
   /** The roof stops the sun: it enters only through doorways and holes. */
   covered: boolean;
+  /** Rain, snow and fog fall inside although it is covered (design/weather.md). */
+  weather_inside: boolean;
   /** Terrain atlas from the library drawn over the area's cells. */
   roof: LibraryId | null;
   /** Roof not drawn for players. */
@@ -220,7 +283,7 @@ export type Command =
 /** Mirrors `LibraryEntry` in library.rs. */
 export interface LibraryEntry {
   name: string;
-  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap";
+  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap" | "Effect";
   file: string;
   tag: string;
   /** Terrain atlases: library id of the `<atlas>_variants` sheet (3×3 alternate full tiles). */
@@ -245,6 +308,10 @@ export interface LibraryEntry {
   variant_of?: LibraryId;
   /** Prop variants: the variant's own name, e.g. "Blue" (`name` is the prop's). */
   variant?: string;
+  /** Props: particles copied onto the object when placed (design/particles.md). */
+  particles?: ObjParticles;
+  /** Effects: the recipe; `file` is the particle sprite. */
+  effect?: EffectRecipe;
 }
 
 /** Segment between grid vertices that blocks light and/or movement. */

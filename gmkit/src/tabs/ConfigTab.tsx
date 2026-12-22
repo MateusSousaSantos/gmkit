@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Dices, RotateCcw } from "lucide-react";
 import { api } from "../map/api";
 import type { MapMirror } from "../map/mirror";
-import type { MapSettings } from "../map/types";
+import type { MapSettings, Precip, Weather } from "../map/types";
+import { CheckButton } from "../CheckButton";
+import { WindDial } from "./WindDial";
 import { ShadowDial } from "./ShadowDial";
 import { TimeBar, isNight, skyAt } from "./TimeBar";
 
@@ -12,7 +14,8 @@ interface Props {
 }
 
 /**
- * Map-wide settings: name, seed, noise strength, time of day, sun and sky light (design/map-settings.md).
+ * Map-wide settings: name, seed, noise strength, time of day, sun and sky light (design/map-settings.md),
+ * weather (design/weather.md).
  * The sidebar's Config tab, so the map stays in view while settings change (design/editor-tools.md).
  */
 export function ConfigTab({ mirror, run }: Props) {
@@ -52,6 +55,25 @@ export function ConfigTab({ mirror, run }: Props) {
   const resetSky = () => commit({ ...settings, custom_sky: false, ...skyAt(settings.time) });
   const reroll = () => commit({ ...settings, seed: crypto.getRandomValues(new Uint32Array(1))[0] });
   const noise = Math.round(settings.variation * 100);
+  const w = settings.weather;
+  const withWeather = (patch: Partial<Weather>): MapSettings => ({ ...settings, weather: { ...w, ...patch } });
+  // A 0–100 % weather slider: previews while moving, one EditMap on release.
+  const weatherRow = (label: string, title: string, key: "amount" | "fog" | "wind") => (
+    <label className="field" title={title}>
+      <span className="prop">{label}</span>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={Math.round(w[key] * 100)}
+        onChange={(e) => preview(withWeather({ [key]: Number(e.target.value) / 100 }))}
+        onPointerUp={() => commit(mirror.settings)}
+        onKeyUp={() => commit(mirror.settings)}
+      />
+      <span className="value">{Math.round(w[key] * 100)}%</span>
+    </label>
+  );
   const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
   // Color + level row for the sun and the sky.
   const lightRow = (label: string, title: string, color: "sun" | "ambient", lvl: "sun_level" | "ambient_level") => (
@@ -163,6 +185,27 @@ export function ConfigTab({ mirror, run }: Props) {
             {lightRow("Sky", "Light in shadows and wherever the sun doesn't reach. White at 100% turns the light pass off", "ambient", "ambient_level")}
           </>
         )}
+      </section>
+
+      <section>
+        <h2>Weather</h2>
+        <div className="field">
+          <span className="prop">Sky</span>
+          <div className="segmented" role="radiogroup">
+            {(["None", "Rain", "Snow"] as Precip[]).map((p) => (
+              <button key={p} role="radio" aria-checked={w.precip === p} className={w.precip === p ? "on" : ""} onClick={() => commit(withWeather({ precip: p }))}>
+                {p === "None" ? "Clear" : p}
+              </button>
+            ))}
+          </div>
+          {w.precip === "Rain" && (
+            <CheckButton label="Storm" title="Lightning flashes now and then" checked={w.storm} onChange={(storm) => commit(withWeather({ storm }))} />
+          )}
+        </div>
+        {w.precip !== "None" && weatherRow("Amount", "Drizzle to downpour, flurries to blizzard", "amount")}
+        {weatherRow("Fog", "How much of the map drifting fog hides", "fog")}
+        {weatherRow("Wind", "Slants rain and snow, drifts fog, smoke and leaves", "wind")}
+        <WindDial dir={w.wind_dir} onPreview={(wind_dir) => preview(withWeather({ wind_dir }))} onCommit={(wind_dir) => commit(withWeather({ wind_dir }))} />
       </section>
     </div>
   );

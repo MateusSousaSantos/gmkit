@@ -166,6 +166,17 @@ export function AreaDialog({ mirror, id, run, onClose }: Props) {
                   onChange={(covered) => commit({ ...area, covered })}
                 />
               </div>
+              {area.covered && (
+                <div className="field">
+                  <span className="prop" />
+                  <CheckButton
+                    label="Weather inside"
+                    title="Rain, snow and fog still fall inside: a ruin, a broken roof"
+                    checked={area.weather_inside}
+                    onChange={(weather_inside) => commit({ ...area, weather_inside })}
+                  />
+                </div>
+              )}
             </section>
 
             <section>

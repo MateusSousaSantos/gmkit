@@ -100,6 +100,8 @@ A `normals/<file>_n.png` beside a prop's or variant's image is its normal map ([
 
 The shipped crate, barrel, table and brazier PNGs are placeholders to redraw.
 
+A prop may also give default `particles` ([particles.md](particles.md#effects-manifest)). Particle effect presets have their own manifest, `effects/effects.json`, described there.
+
 ## Atlas format
 
 A terrain atlas is a 128×128 PNG: the standard 4×4 dual grid sheet of 32×32 tiles. The cell layout is in [dual-grid.md](dual-grid.md#several-terrains). Import checks the size by reading the PNG header; it does not check the layout.

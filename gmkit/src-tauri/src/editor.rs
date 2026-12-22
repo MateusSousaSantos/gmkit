@@ -200,6 +200,14 @@ mod tests {
             Command::EditMap { old: old.clone(), new: s }
         };
         assert!(ed.apply(with(|s| s.name = " ".into())).is_err(), "empty name");
+        assert!(ed.apply(with(|s| s.weather.fog = f32::NAN)).is_err(), "bad weather");
+        ed.apply(with(|s| {
+            s.weather.amount = 3.0;
+            s.weather.wind_dir = -90.0;
+        }))
+        .unwrap();
+        assert_eq!((ed.map.settings.weather.amount, ed.map.settings.weather.wind_dir), (1.0, 270.0));
+        ed.undo();
         ed.apply(with(|s| {
             s.name = " Caves ".into();
             s.variation = 2.0;
@@ -334,6 +342,7 @@ mod tests {
             hidden: false,
             sprite: Some("builtin:props/torch".into()),
             light: Some(ObjLight { offset: (0.0, -0.3), bright: 9.0, dim: 8.0, color: 0xffb060, intensity: 1.0, anim: LightAnim::Flicker, shadows: true, on: true }),
+            particles: None,
             blocks_light: true,
         }
     }
@@ -353,7 +362,13 @@ mod tests {
         assert_eq!(ed.map.layers[0].objects, vec![moved.clone()]);
         assert!(ed.apply(edit(&o, Some(moved.clone()))).unwrap().is_none(), "no-op");
         let bare = MapObject { sprite: None, light: None, ..moved.clone() };
-        assert!(ed.apply(edit(&o, Some(bare))).is_err(), "an object needs a part");
+        assert!(ed.apply(edit(&o, Some(bare.clone()))).is_err(), "an object needs a part");
+        let fx = crate::map::ObjParticles { effect: "builtin:effects/embers".into(), offset: (0.0, 0.0), radius: 99.0, density: 2.0, tint: Some(0xff123456), on: true };
+        let smoke = MapObject { particles: Some(fx), ..bare };
+        let Some(Command::EditObject { new: Some(s), .. }) = ed.apply(edit(&moved, Some(smoke))).unwrap() else { panic!("particles alone are a part") };
+        let p = s.particles.as_ref().unwrap();
+        assert_eq!((p.radius, p.density, p.tint), (crate::map::MAX_PARTICLE_RADIUS, 1.0, Some(0x123456)), "clamped");
+        ed.undo();
 
         // A second object on top, then remove the bottom one: undo puts it back under, not on top.
         let second = ed.apply(add(MapObject { light: None, ..torch() })).unwrap();

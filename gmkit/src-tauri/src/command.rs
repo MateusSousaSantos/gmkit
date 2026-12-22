@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, Terrain, TerrainId, TileCoord};
+use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -210,6 +210,14 @@ impl Command {
                 new.north = new.north.rem_euclid(360.0);
                 new.sun &= 0xffffff;
                 new.sun_level = new.sun_level.clamp(0.0, 1.0);
+                let w = &mut new.weather;
+                if ![w.amount, w.fog, w.wind, w.wind_dir].iter().all(|v| v.is_finite()) {
+                    return Err("weather has a bad value".into());
+                }
+                w.amount = w.amount.clamp(0.0, 1.0);
+                w.fog = w.fog.clamp(0.0, 1.0);
+                w.wind = w.wind.clamp(0.0, 1.0);
+                w.wind_dir = w.wind_dir.rem_euclid(360.0);
                 if map.settings == new {
                     return Ok(None);
                 }
@@ -448,8 +456,8 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
     if !finite {
         return Err("object has a bad position, rotation or scale".into());
     }
-    if o.sprite.is_none() && o.light.is_none() {
-        return Err("an object needs a sprite or a light".into());
+    if o.sprite.is_none() && o.light.is_none() && o.particles.is_none() {
+        return Err("an object needs a sprite, a light or particles".into());
     }
     o.name = o.name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     o.rotation = o.rotation.rem_euclid(360.0);
@@ -462,6 +470,17 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
         l.bright = l.bright.clamp(0.0, l.dim);
         l.intensity = l.intensity.clamp(0.0, 1.0);
         l.color &= 0xffffff;
+    }
+    if let Some(p) = &mut o.particles {
+        if ![p.offset.0, p.offset.1, p.radius, p.density].iter().all(|v| v.is_finite()) {
+            return Err("particles have a bad offset, radius or density".into());
+        }
+        if p.effect.is_empty() {
+            return Err("particles need an effect".into());
+        }
+        p.radius = p.radius.clamp(0.0, MAX_PARTICLE_RADIUS);
+        p.density = p.density.clamp(0.0, 1.0);
+        p.tint = p.tint.map(|c| c & 0xffffff);
     }
     Ok(o)
 }

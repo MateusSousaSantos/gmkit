@@ -1,16 +1,37 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Armchair, Bug, Flame, Grid2x2, Grid3x3, House, LandPlot, LayoutGrid, Lightbulb, Save, Settings } from "lucide-react";
+import {
+  Armchair,
+  Bug,
+  Flame,
+  Grid2x2,
+  Grid3x3,
+  House,
+  LandPlot,
+  LayoutGrid,
+  Lightbulb,
+  Save,
+  Settings,
+  Sparkles,
+} from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import type { MapView } from "./canvas/MapView";
 import { TilesTab } from "./tabs/TilesTab";
 import { PropsTab } from "./tabs/PropsTab";
 import { LightsTab } from "./tabs/LightsTab";
+import { EffectsTab } from "./tabs/EffectsTab";
 import { AreasTab } from "./tabs/AreasTab";
 import { ConfigTab } from "./tabs/ConfigTab";
 import { LayersPanel } from "./layers/LayersPanel";
 import { AreaDialog } from "./AreaDialog";
 import { Toolbar } from "./editor/Toolbar";
-import { brushShape, initialState, paintingTarget, reduce } from "./editor/state";
+import {
+  brushShape,
+  initialState,
+  isObjectTarget,
+  objectTarget,
+  paintingTarget,
+  reduce,
+} from "./editor/state";
 import { useEditorKeys } from "./editor/useEditorKeys";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
@@ -22,6 +43,7 @@ const TABS = [
   ["tiles", Grid2x2, "Tiles", "Terrains and walls"],
   ["props", Armchair, "Props", "Props (P)"],
   ["lights", Flame, "Lights", "Lights (L)"],
+  ["effects", Sparkles, "Effects", "Particle effects (F)"],
   ["areas", LandPlot, "Areas", "Areas (A)"],
   ["config", Settings, "Config", "Map settings"],
 ] as const;
@@ -42,12 +64,19 @@ function App({ onHome }: Props) {
   const selectedObject = state.object;
   const selectedArea = state.area;
   // Stable for children that subscribe with it; a found object also selects its layer and opens Props
-  // (a prop) or Lights (a bare light).
+  // (a prop), Lights (a bare light) or Effects (a bare effect).
   const [onSelectObject] = useState(() => (id: ObjectId | null) => {
     const object = id === null ? undefined : mirror.object(id);
-    dispatch({ type: "object", id, layer: id === null ? undefined : mirror.objectLayer(id)?.id, target: object?.sprite ? "props" : "lights" });
+    dispatch({
+      type: "object",
+      id,
+      layer: id === null ? undefined : mirror.objectLayer(id)?.id,
+      target: object ? objectTarget(object) : undefined,
+    });
   });
-  const [onStartPlace] = useState(() => (draft: ObjectDraft) => dispatch({ type: "placeStart", draft }));
+  const [onStartPlace] = useState(
+    () => (draft: ObjectDraft) => dispatch({ type: "placeStart", draft }),
+  );
   const [areaDialog, setAreaDialog] = useState<AreaId | null>(null);
   const [status, setStatus] = useState("");
   const [mapName, setMapName] = useState("");
@@ -60,7 +89,11 @@ function App({ onHome }: Props) {
         const added = mirror.layers.find((l) => !known.has(l.id));
         known = new Set(mirror.layers.map((l) => l.id));
         setLayers([...mirror.layers]);
-        dispatch({ type: "layers", ids: mirror.layers.map((l) => l.id), added: added?.id });
+        dispatch({
+          type: "layers",
+          ids: mirror.layers.map((l) => l.id),
+          added: added?.id,
+        });
         setMapName(mirror.settings.name);
       },
       props: () => setLayers([...mirror.layers]),
@@ -68,7 +101,8 @@ function App({ onHome }: Props) {
       object: () => setLayers([...mirror.layers]),
       settings: () => setMapName(mirror.settings.name),
       // An area removed (e.g. by undo) can't stay selected.
-      area: () => dispatch({ type: "areasChanged", exists: (id) => !!mirror.area(id) }),
+      area: () =>
+        dispatch({ type: "areasChanged", exists: (id) => !!mirror.area(id) }),
     });
     const ready = connect(mirror);
     return () => {
@@ -77,7 +111,8 @@ function App({ onHome }: Props) {
     };
   }, [mirror]);
 
-  const run = (p: Promise<unknown>) => p.then(() => setStatus("")).catch((e) => setStatus(String(e)));
+  const run = (p: Promise<unknown>) =>
+    p.then(() => setStatus("")).catch((e) => setStatus(String(e)));
   useEditorKeys(state, dispatch, mirror, run);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -103,29 +138,30 @@ function App({ onHome }: Props) {
   return (
     <div className="app">
       <header className="topbar">
-        <button className="icon" onClick={() => run(save().then(onHome))} title="Save and go back to your maps">
+        <button
+          className="icon"
+          onClick={() => run(save().then(onHome))}
+          title="Save and go back to your maps"
+        >
           <LayoutGrid size={16} />
           <span>Home</span>
         </button>
         <span className="map-name">{mapName}</span>
-        <button className="icon" onClick={() => run(save())} title="Save map (Ctrl+S)">
+        <button
+          className="icon"
+          onClick={() => run(save())}
+          title="Save map (Ctrl+S)"
+        >
           <Save size={16} />
           <span>Save</span>
         </button>
         <span className="divider" />
-        <button className={`icon ${view.grid ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "grid" })} title="Show grid (Shift+G)">
-          <Grid3x3 size={16} />
-          <span>Grid</span>
-        </button>
-        <button className={`icon ${view.lighting ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "lighting" })} title="Preview lighting (Shift+L)">
-          <Lightbulb size={16} />
-          <span>Lighting</span>
-        </button>
-        <button className={`icon ${view.roofs ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "roofs" })} title="Show roofs (Shift+R)">
-          <House size={16} />
-          <span>Roofs</span>
-        </button>
-        <button className={`icon ${view.edges ? "on" : ""}`} onClick={() => dispatch({ type: "view", flag: "edges" })} title="Show blocking edges (debug)">
+
+        <button
+          className={`icon ${view.edges ? "on" : ""}`}
+          onClick={() => dispatch({ type: "view", flag: "edges" })}
+          title="Show blocking edges (debug)"
+        >
           <Bug size={16} />
           <span>Edges</span>
         </button>
@@ -157,6 +193,7 @@ function App({ onHome }: Props) {
         showEdges={view.edges}
         showGrid={view.grid}
         lighting={view.lighting}
+        effects={view.effects}
         selectedObject={selectedObject}
         onSelectObject={onSelectObject}
         placing={placing}
@@ -177,74 +214,146 @@ function App({ onHome }: Props) {
               : "Bucket inside a closed room to make an area, or select one to paint it"}
         </div>
       )}
-      {(target === "props" || target === "lights") && (selectedObject !== null || placing) && (
-        <div className="canvas-hint">{snap ? "Snap mode: press S to move freely" : "Press S to snap to the grid"}</div>
-      )}
+      {isObjectTarget(target) &&
+        (selectedObject !== null || placing) && (
+          <div className="canvas-hint">
+            {snap
+              ? "Snap mode: press S to move freely"
+              : "Press S to snap to the grid"}
+          </div>
+        )}
 
       <aside className="sidebar panels">
-          <LayersPanel
-            mirror={mirror}
-            layers={layers}
-            selected={layerId}
-            onSelect={(id) => dispatch({ type: "layer", id })}
-            selectedObject={selectedObject}
-            onSelectObject={onSelectObject}
-            run={run}
-          />
+        <div className="map-options">
+          <button
+            className={`icon ${view.grid ? "on" : ""}`}
+            onClick={() => dispatch({ type: "view", flag: "grid" })}
+            title="Show grid (Shift+G)"
+          >
+            <Grid3x3 size={26} />
+          </button>
+          <button
+            className={`icon ${view.lighting ? "on" : ""}`}
+            onClick={() => dispatch({ type: "view", flag: "lighting" })}
+            title="Preview lighting (Shift+L)"
+          >
+            <Lightbulb size={26} />
+          </button>
+          <button
+            className={`icon ${view.roofs ? "on" : ""}`}
+            onClick={() => dispatch({ type: "view", flag: "roofs" })}
+            title="Show roofs (Shift+R)"
+          >
+            <House size={26} />
+          </button>
+          <button
+            className={`icon ${view.effects ? "on" : ""}`}
+            onClick={() => dispatch({ type: "view", flag: "effects" })}
+            title="Animate particles and weather (Shift+F)"
+          >
+            <Sparkles size={26} />
+          </button>
+        </div>
+        <LayersPanel
+          mirror={mirror}
+          layers={layers}
+          selected={layerId}
+          onSelect={(id) => dispatch({ type: "layer", id })}
+          selectedObject={selectedObject}
+          onSelectObject={onSelectObject}
+          run={run}
+        />
 
         {/* The tabs scroll on their own, under the layers list's resizable box. */}
         <div className="sidebar-scroll">
-        <nav className="tabs" role="tablist">
-          {TABS.map(([t, Icon, label, title]) => (
-            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => dispatch({ type: "tab", tab: t })} title={title}>
-              <Icon size={16} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
+          <nav className="tabs" role="tablist">
+            {TABS.map(([t, Icon, label, title]) => (
+              <button
+                key={t}
+                role="tab"
+                aria-selected={tab === t}
+                className={tab === t ? "on" : ""}
+                onClick={() => dispatch({ type: "tab", tab: t })}
+                title={title}
+              >
+                <Icon size={16} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
 
-        {/* Tabs stay mounted when hidden, so scroll and open sections survive switching. */}
-        <div className="tab" hidden={tab !== "tiles"}>
-          <TilesTab
-            mirror={mirror}
-            layer={active}
-            terrain={terrain}
-            wallType={wallType}
-            painting={paintingTarget(state)}
-            onPickTerrain={(id) => dispatch({ type: "terrain", id })}
-            onPickWall={(id) => dispatch({ type: "wall", id })}
-            run={run}
-          />
-        </div>
+          {/* Tabs stay mounted when hidden, so scroll and open sections survive switching. */}
+          <div className="tab" hidden={tab !== "tiles"}>
+            <TilesTab
+              mirror={mirror}
+              layer={active}
+              terrain={terrain}
+              wallType={wallType}
+              painting={paintingTarget(state)}
+              onPickTerrain={(id) => dispatch({ type: "terrain", id })}
+              onPickWall={(id) => dispatch({ type: "wall", id })}
+              run={run}
+            />
+          </div>
 
-        <div className="tab" hidden={tab !== "props"}>
-          <PropsTab mirror={mirror} onStartPlace={onStartPlace} selected={tab === "props" ? selectedObject : null} onSelect={onSelectObject} run={run} />
-        </div>
+          <div className="tab" hidden={tab !== "props"}>
+            <PropsTab
+              mirror={mirror}
+              onStartPlace={onStartPlace}
+              selected={tab === "props" ? selectedObject : null}
+              onSelect={onSelectObject}
+              run={run}
+            />
+          </div>
 
-        <div className="tab" hidden={tab !== "lights"}>
-          <LightsTab mirror={mirror} onStartPlace={onStartPlace} selected={tab === "lights" ? selectedObject : null} onSelect={onSelectObject} run={run} />
-        </div>
+          <div className="tab" hidden={tab !== "lights"}>
+            <LightsTab
+              mirror={mirror}
+              onStartPlace={onStartPlace}
+              selected={tab === "lights" ? selectedObject : null}
+              onSelect={onSelectObject}
+              run={run}
+            />
+          </div>
 
-        <div className="tab" hidden={tab !== "areas"}>
-          <AreasTab
-            mirror={mirror}
-            selected={selectedArea}
-            onSelect={(id) => dispatch({ type: "area", id, from: "tab" })}
-            onOpen={setAreaDialog}
-            overlay={view.areas}
-            onToggleOverlay={() => dispatch({ type: "view", flag: "areas" })}
-            run={run}
-            onStatus={setStatus}
-          />
-        </div>
+          <div className="tab" hidden={tab !== "effects"}>
+            <EffectsTab
+              mirror={mirror}
+              onStartPlace={onStartPlace}
+              selected={tab === "effects" ? selectedObject : null}
+              onSelect={onSelectObject}
+              run={run}
+            />
+          </div>
 
-        <div className="tab" hidden={tab !== "config"}>
-          <ConfigTab mirror={mirror} run={run} />
-        </div>
+          <div className="tab" hidden={tab !== "areas"}>
+            <AreasTab
+              mirror={mirror}
+              selected={selectedArea}
+              onSelect={(id) => dispatch({ type: "area", id, from: "tab" })}
+              onOpen={setAreaDialog}
+              overlay={view.areas}
+              onToggleOverlay={() => dispatch({ type: "view", flag: "areas" })}
+              run={run}
+              onStatus={setStatus}
+            />
+          </div>
+
+          <div className="tab" hidden={tab !== "config"}>
+            <ConfigTab mirror={mirror} run={run} />
+          </div>
         </div>
       </aside>
 
-      {areaDialog !== null && <AreaDialog key={areaDialog} mirror={mirror} id={areaDialog} run={run} onClose={() => setAreaDialog(null)} />}
+      {areaDialog !== null && (
+        <AreaDialog
+          key={areaDialog}
+          mirror={mirror}
+          id={areaDialog}
+          run={run}
+          onClose={() => setAreaDialog(null)}
+        />
+      )}
     </div>
   );
 }

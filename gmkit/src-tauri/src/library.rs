@@ -3,9 +3,10 @@
 //! Two sources: built-in images shipped with the app (`src-tauri/library/`,
 //! read-only) and images the user imports into the app data folder (id =
 //! content hash). Built-in terrains are listed in `terrain/terrains.json`,
-//! built-in wall types in `wall/walls.json`, built-in props in `props/props.json`.
+//! built-in wall types in `wall/walls.json`, built-in props in `props/props.json`,
+//! particle effect presets in `effects/effects.json` (design/particles.md).
 
-use crate::map::{LibraryId, LightAnim, ObjLight, Terrain, WallType};
+use crate::map::{LibraryId, LightAnim, ObjLight, ObjParticles, Terrain, WallType, MAX_PARTICLE_RADIUS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ const INDEX_FILE: &str = "library.ron";
 const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
 const WALL_MANIFEST: &str = "wall/walls.json";
 const PROP_MANIFEST: &str = "props/props.json";
+const EFFECT_MANIFEST: &str = "effects/effects.json";
 /// A wall atlas is 4×4 sprites of 32, one per vertex mask (design/walls.md).
 const WALL_ATLAS_PX: (u32, u32) = (128, 128);
 /// A terrain atlas is a 4×4 sheet of 32×32 sprites.
@@ -30,6 +32,8 @@ pub enum AssetKind {
     Prop,
     /// A prop image's `_n.png` (design/normal-maps.md); not listed as a prop.
     NormalMap,
+    /// A particle effect preset; `file` is its particle sprite (design/particles.md).
+    Effect,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -72,6 +76,134 @@ pub struct LibraryEntry {
     /// Prop variants: the variant's own name, e.g. "Blue" (`name` is the prop's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
+    /// Props: particles copied onto the object when it is placed (design/particles.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub particles: Option<ObjParticles>,
+    /// Effects: the recipe the renderer runs (design/particles.md, Effects manifest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<EffectRecipe>,
+}
+
+/// How an effect's particles move besides their speed, gravity and wind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    Straight,
+    /// Turns at random: fireflies, magic motes.
+    Wander,
+    /// Swings side to side: leaves, ash.
+    Sway,
+}
+
+/// Everything about an effect the GM does not tune; read by the renderer (design/particles.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EffectRecipe {
+    /// Particles per second at full density: per tile of area for an emitter with a radius.
+    pub rate: f32,
+    /// Particles born together each spawn (sparks).
+    #[serde(default = "one")]
+    pub burst: u32,
+    /// Seconds, random in range.
+    pub life: (f32, f32),
+    /// Tiles per second at birth, random in range.
+    #[serde(default)]
+    pub speed: (f32, f32),
+    /// Start direction in degrees, screen space: -90 = up the map.
+    #[serde(default = "up")]
+    pub dir: f32,
+    /// Degrees of randomness around `dir`; 360 = any way.
+    #[serde(default)]
+    pub spread: f32,
+    /// Tiles per second², down the map (negative = rises).
+    #[serde(default)]
+    pub gravity: f32,
+    /// 0–1: how much map wind pushes the particles.
+    #[serde(default)]
+    pub wind: f32,
+    /// Per second, 0–1: speed lost to drag.
+    #[serde(default)]
+    pub drag: f32,
+    #[serde(default)]
+    pub motion: Motion,
+    /// Scale of the sprite at birth (1 = art size), random in range.
+    #[serde(default = "unit_range")]
+    pub size: (f32, f32),
+    /// Scale multiplier reached at the end of life.
+    #[serde(default = "unit")]
+    pub grow: f32,
+    /// Spins, degrees per second, random ±.
+    #[serde(default)]
+    pub spin: f32,
+    /// 0–1: random brightness flicker (fireflies blinking).
+    #[serde(default)]
+    pub flicker: f32,
+    /// `#rrggbb` or `#rrggbbaa` stops spread evenly over life.
+    pub colors: Vec<String>,
+    /// Drawn above the light pass, unlit, additive.
+    #[serde(default)]
+    pub glow: bool,
+    /// The GM may set a tint.
+    #[serde(default)]
+    pub tintable: bool,
+    /// Most live particles for one emitter.
+    #[serde(default = "default_cap")]
+    pub cap: u32,
+    /// Frames side by side in the sprite, picked at random per particle.
+    #[serde(default = "one")]
+    pub frames: u32,
+    /// Defaults for a new emitter: radius in tiles and density.
+    #[serde(default)]
+    pub radius: f32,
+    #[serde(default = "half")]
+    pub density: f32,
+}
+
+fn one() -> u32 {
+    1
+}
+fn up() -> f32 {
+    -90.0
+}
+fn unit() -> f32 {
+    1.0
+}
+fn half() -> f32 {
+    0.5
+}
+fn unit_range() -> (f32, f32) {
+    (1.0, 1.0)
+}
+fn default_cap() -> u32 {
+    200
+}
+
+/// One entry of `effects/effects.json`: id, name, tag, card color, sprite, then the recipe's fields.
+#[derive(Deserialize)]
+struct EffectDef {
+    /// Stable slug; the library id is `builtin:effects/<id>`.
+    id: String,
+    name: String,
+    #[serde(default)]
+    tag: String,
+    /// `#rrggbb` of the card.
+    color: Option<String>,
+    /// Particle sprite PNG next to the manifest.
+    sprite: String,
+    #[serde(flatten)]
+    recipe: EffectRecipe,
+}
+
+/// A prop's default particles.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PropParticlesDef {
+    /// Slug of an effect in the effects manifest.
+    effect: String,
+    #[serde(default)]
+    offset: (f32, f32),
+    radius: Option<f32>,
+    density: Option<f32>,
 }
 
 /// One entry of `terrain/terrains.json`.
@@ -135,6 +267,8 @@ struct PropDef {
     /// Looks of the prop, first = default (design/library.md, Prop manifest).
     #[serde(default)]
     variants: Vec<PropVariantDef>,
+    /// Default particle effect (design/particles.md).
+    particles: Option<PropParticlesDef>,
 }
 
 /// One look of a prop with variants; the library id is `builtin:props/<prop>/<id>`.
@@ -198,6 +332,7 @@ impl Library {
         let mut builtin = BTreeMap::new();
         let terrains = load_manifest(builtin_dir, &mut builtin)?;
         let walls = load_wall_manifest(builtin_dir, &mut builtin)?;
+        load_effect_manifest(builtin_dir, &mut builtin)?;
         load_prop_manifest(builtin_dir, &mut builtin)?;
         Ok(Self { dir, entries, builtin, terrains, walls })
     }
@@ -346,9 +481,21 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
                 return Err(bad("has a bad size (0 < w, h ≤ 64 tiles)"));
             }
         }
+        let particles = match d.particles {
+            Some(p) => {
+                let effect = format!("builtin:effects/{}", p.effect);
+                let Some(recipe) = out.get(&effect).and_then(|e| e.effect.as_ref()) else {
+                    return Err(bad(&format!("has particles with unknown effect \"{}\"", p.effect)));
+                };
+                let radius = p.radius.unwrap_or(recipe.radius).clamp(0.0, MAX_PARTICLE_RADIUS);
+                let density = p.density.unwrap_or(recipe.density).clamp(0.0, 1.0);
+                Some(ObjParticles { effect, offset: p.offset, radius, density, tint: None, on: true })
+            }
+            None => None,
+        };
         let dir = path.parent().unwrap();
         let file_of = |f: &str| dir.join(f).to_string_lossy().into_owned();
-        let base = LibraryEntry { name: d.name.clone(), kind: AssetKind::Prop, tag: d.tag.clone(), color: Some(color), light, blocks_light: d.blocks_light, size: d.size, ..LibraryEntry::default() };
+        let base = LibraryEntry { name: d.name.clone(), kind: AssetKind::Prop, tag: d.tag.clone(), color: Some(color), light, blocks_light: d.blocks_light, size: d.size, particles, ..LibraryEntry::default() };
         let entry = match (d.file, d.variants.is_empty()) {
             (Some(file), true) => LibraryEntry { normal: prop_normal(&id, &file_of(&file), out), file: file_of(&file), ..base },
             (None, false) => {
@@ -383,6 +530,46 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
             _ => return Err(bad("needs exactly one of \"file\" and \"variants\"")),
         };
         out.insert(id, entry);
+    }
+    Ok(())
+}
+
+/// Reads the effects manifest into library entries. A missing manifest means no built-in effects.
+fn load_effect_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<(), String> {
+    let path = builtin_dir.join(EFFECT_MANIFEST);
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(()) };
+    let defs: Vec<EffectDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    for d in defs {
+        let bad = |why: &str| format!("{}: effect \"{}\" {why}", path.display(), d.id);
+        let id = builtin_id("effects", &d.id, out).map_err(&bad)?;
+        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
+        check_recipe(&d.recipe).map_err(|e| bad(&e))?;
+        let file = path.parent().unwrap().join(&d.sprite).to_string_lossy().into_owned();
+        let entry = LibraryEntry { name: d.name, kind: AssetKind::Effect, file, tag: d.tag, color: Some(color), effect: Some(d.recipe), ..LibraryEntry::default() };
+        out.insert(id, entry);
+    }
+    Ok(())
+}
+
+fn check_recipe(r: &EffectRecipe) -> Result<(), String> {
+    let nums = [r.rate, r.life.0, r.life.1, r.speed.0, r.speed.1, r.dir, r.spread, r.gravity, r.wind, r.drag, r.size.0, r.size.1, r.grow, r.spin, r.flicker, r.radius, r.density];
+    if !nums.iter().all(|v| v.is_finite()) {
+        return Err("has a value that is not a number".into());
+    }
+    if !(r.rate > 0.0 && 0.0 < r.life.0 && r.life.0 <= r.life.1 && r.speed.0 <= r.speed.1 && 0.0 < r.size.0 && r.size.0 <= r.size.1) {
+        return Err("needs rate > 0 and ranges low ≤ high (life and size above 0)".into());
+    }
+    if r.burst == 0 || r.frames == 0 || r.cap == 0 {
+        return Err("needs burst, frames and cap of at least 1".into());
+    }
+    if r.colors.is_empty() {
+        return Err("needs at least one color".into());
+    }
+    for c in &r.colors {
+        let hex = c.trim_start_matches('#');
+        if !(c.starts_with('#') && (hex.len() == 6 || hex.len() == 8) && u32::from_str_radix(hex, 16).is_ok()) {
+            return Err(format!("has bad color \"{c}\" (#rrggbb or #rrggbbaa)"));
+        }
     }
     Ok(())
 }
@@ -467,6 +654,7 @@ mod tests {
         assert!(!lib.default_terrains().is_empty());
         assert!(!lib.default_walls().is_empty());
         assert!(lib.entries().values().any(|e| e.kind == AssetKind::Prop));
+        assert!(lib.entries().values().any(|e| e.kind == AssetKind::Effect));
     }
 
     #[test]
@@ -527,6 +715,39 @@ mod tests {
             r##"[{ "id": "bed", "name": "Bed", "file": "b.png", "size": [0, 2] }]"##,
         ] {
             fs::write(root.join("props/props.json"), bad).unwrap();
+            assert!(Library::open(root.join("lib"), &root).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn effects_load_and_props_reference_them() {
+        let root = std::env::temp_dir().join("gmkit-test-effects");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("props")).unwrap();
+        fs::create_dir_all(root.join("effects")).unwrap();
+        let effects = r##"[{ "id": "embers", "name": "Embers", "tag": "fire", "sprite": "spark.png", "glow": true,
+            "rate": 6, "life": [1, 2], "speed": [0.4, 1], "colors": ["#ffd070", "#ff602000"], "radius": 0.3 }]"##;
+        fs::write(root.join("effects/effects.json"), effects).unwrap();
+        let props = r##"[{ "id": "brazier", "name": "Brazier", "file": "b.png", "particles": { "effect": "embers", "offset": [0, -0.2] } }]"##;
+        fs::write(root.join("props/props.json"), props).unwrap();
+        let e = Library::open(root.join("lib"), &root).unwrap().entries();
+        let fx = &e["builtin:effects/embers"];
+        let r = fx.effect.as_ref().unwrap();
+        assert_eq!((fx.kind, r.glow, r.dir, r.cap, r.density), (AssetKind::Effect, true, -90.0, 200, 0.5), "defaults");
+        let p = e["builtin:props/brazier"].particles.as_ref().unwrap();
+        assert_eq!((p.effect.as_str(), p.offset, p.radius, p.density, p.on), ("builtin:effects/embers", (0.0, -0.2), 0.3, 0.5, true));
+
+        let unknown = r##"[{ "id": "brazier", "name": "Brazier", "file": "b.png", "particles": { "effect": "smoke" } }]"##;
+        fs::write(root.join("props/props.json"), unknown).unwrap();
+        assert!(Library::open(root.join("lib"), &root).is_err(), "unknown effect");
+        fs::write(root.join("props/props.json"), "[]").unwrap();
+        for bad in [
+            r##"[{ "id": "a", "name": "A", "sprite": "a.png", "rate": 0, "life": [1, 2], "colors": ["#ffffff"] }]"##,
+            r##"[{ "id": "a", "name": "A", "sprite": "a.png", "rate": 1, "life": [2, 1], "colors": ["#ffffff"] }]"##,
+            r##"[{ "id": "a", "name": "A", "sprite": "a.png", "rate": 1, "life": [1, 2], "colors": ["red"] }]"##,
+            r##"[{ "id": "a", "name": "A", "sprite": "a.png", "rate": 1, "life": [1, 2], "colors": [] }]"##,
+        ] {
+            fs::write(root.join("effects/effects.json"), bad).unwrap();
             assert!(Library::open(root.join("lib"), &root).is_err(), "{bad}");
         }
     }

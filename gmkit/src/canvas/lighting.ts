@@ -284,6 +284,14 @@ export class LightPass {
     return this.enabled;
   }
 
+  /** The light texture, when it is drawn this frame; null when the map is unlit. */
+  get output() {
+    return this.sprite.visible ? this.texture : null;
+  }
+
+  /** Storm flash, 0–1: the sky brightens toward white for a moment (design/weather.md). */
+  flash = 0;
+
   setEnabled(on: boolean) {
     this.enabled = on;
     if (!on) this.sprite.visible = false;
@@ -332,7 +340,8 @@ export class LightPass {
     this.syncMeshes(time, world);
     const renderer = this.app.renderer;
     renderer.render({ container: this.wallRoot, target: this.wallTexture, clear: true, clearColor: [0, 0, 0, 0] });
-    renderer.render({ container: this.root, target: this.texture, clear: true, clearColor: [...rgb, 1] });
+    const sky = rgb.map((c) => c + (1 - c) * this.flash * 0.7);
+    renderer.render({ container: this.root, target: this.texture, clear: true, clearColor: [...sky, 1] });
     // Each light after its own shadow mask; the mask texture is shared, so one at a time.
     for (const m of this.active) {
       if (m.shadows) renderer.render({ container: m.maskRoot, target: this.mask, clear: true, clearColor: [0, 0, 0, 0] });

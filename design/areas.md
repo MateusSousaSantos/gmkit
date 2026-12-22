@@ -13,6 +13,7 @@ struct Area {
   color: u32,                  // editor overlay color
   ambient: Ambient,            // base light inside; default Sky { 0.25 }
   covered: bool,               // the sun doesn't reach under it; default true
+  weather_inside: bool,        // rain, snow and fog still fall inside (weather.md); default false
   roof: Option<LibraryId>,     // a terrain atlas from the library
   open: bool,                  // roof not drawn for players
   parent: Option<AreaId>,      // Some = a room of that area

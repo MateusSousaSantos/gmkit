@@ -10,6 +10,7 @@ import {
   GripVertical,
   Lock,
   LockOpen,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { api } from "../map/api";
@@ -278,11 +279,17 @@ function ObjectRow({
           className="thumb"
           style={{ backgroundImage: url && `url(${url})` }}
         />
-      ) : (
+      ) : light ? (
         <span className="dot" />
+      ) : (
+        <Sparkles size={12} className="fx-icon" />
       )}
       <span className="name">
-        {objectName(o, o.sprite ? library[o.sprite]?.name : undefined)}
+        {objectName(
+          o,
+          o.sprite ? library[o.sprite]?.name : undefined,
+          o.particles ? library[o.particles.effect]?.name : undefined,
+        )}
       </span>
       {o.hidden && <EyeOff size={12} />}
       {light && (

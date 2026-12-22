@@ -249,6 +249,18 @@ button.icon:hover:not(:disabled) {
   visibility: hidden;
 }
 
+.map-options {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-around;
+}
+
+.map-options > button {
+  width: 30%;
+  margin: 0;
+  border-radius: 2;
+}
+
 .layer:hover .icon.toggle,
 .layer.on .icon.toggle,
 .icon.toggle.shown {
@@ -1330,3 +1342,67 @@ button.icon.labelled {
   font-variant-numeric: tabular-nums;
 }
 
+
+/* Effects tab (design/particles.md): a looping preview per card; glow effects on a night backdrop. */
+.prop-card .effect-preview {
+  image-rendering: pixelated;
+  background: #2a2e26;
+  border-radius: 4px;
+}
+
+.prop-card .effect-preview.glow {
+  background: #12141c;
+}
+
+.object-row .fx-icon {
+  flex: none;
+  color: #c8a0ff;
+}
+
+/* Weather (design/weather.md). */
+.segmented {
+  display: inline-flex;
+  border: 1px solid #33363d;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segmented button {
+  border: none;
+  border-radius: 0;
+  padding: 3px 10px;
+  background: #1f2227;
+}
+
+.segmented button + button {
+  border-left: 1px solid #33363d;
+}
+
+.segmented button.on {
+  background: #2d4a7a;
+  color: #fff;
+}
+
+.wind-dial {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.wind-dial svg {
+  cursor: pointer;
+  touch-action: none;
+}
+
+.wind-dial .disc {
+  fill: #1f2227;
+  stroke: #33363d;
+}
+
+.wind-dial .arrow {
+  fill: none;
+  stroke: #8ab4ff;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}

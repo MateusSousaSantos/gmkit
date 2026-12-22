@@ -4,9 +4,10 @@ import { api } from "../map/api";
 import { CheckButton } from "../CheckButton";
 import { objectName } from "../map/mirror";
 import type { MapMirror } from "../map/mirror";
-import type { LibraryEntry, LibraryId, LightAnim, MapObject, ObjLight, ObjectId } from "../map/types";
+import type { EffectRecipe, LibraryEntry, LibraryId, LightAnim, MapObject, ObjLight, ObjParticles, ObjectId } from "../map/types";
 import { DEFAULT_LIGHT, hex } from "./LightsTab";
 import { PropThumb, PropVariantsDialog } from "./PropsTab";
+import { effectEntries, particlesFor } from "./EffectsTab";
 
 interface Props {
   mirror: MapMirror;
@@ -25,8 +26,8 @@ export function useLibrary() {
 const round = (v: number, step = 100) => Math.round(v * step) / step;
 
 /**
- * The selected prop or light (design/hierarchy.md): name, transform, sprite and light parts.
- * Shown in both the Props and Lights tabs. Edits preview in the mirror and commit one undoable
+ * The selected object (design/hierarchy.md): name, transform, sprite, light and particle parts.
+ * Shown in the Props, Lights and Effects tabs. Edits preview in the mirror and commit one undoable
  * `EditObject`; a rejected edit puts the last accepted value back.
  */
 export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
@@ -54,6 +55,7 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
   const prop = object.sprite ? library[object.sprite] : undefined;
   /** Other looks of the same prop, including this one (design/hierarchy.md). */
   const siblings = (prop?.variant_of && library[prop.variant_of]?.prop_variants) || [];
+  const effects = effectEntries(library);
 
   const preview = (next: MapObject) => mirror.setObject(layer.id, id, next);
   const commit = (next: MapObject | null) => {
@@ -76,7 +78,7 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
           key={object.name ?? ""}
           className="rename"
           defaultValue={object.name ?? ""}
-          placeholder={objectName({ ...object, name: null }, prop?.name)}
+          placeholder={objectName({ ...object, name: null }, prop?.name, object.particles ? library[object.particles.effect]?.name : undefined)}
           title="Name in the layers list"
           disabled={locked}
           onBlur={(e) => e.target.value.trim() !== (object.name ?? "") && change({ name: e.target.value.trim() || null })}
@@ -164,6 +166,39 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
           prop={!!object.sprite}
           onPreview={(light) => preview({ ...object, light })}
           onCommit={(light) => commit({ ...object, light })}
+          disabled={locked}
+        />
+      )}
+
+      <div className="section-head">
+        <h3>Particles</h3>
+        {object.particles && (object.sprite || object.light) ? (
+          <button className="icon labelled" title="Remove the effect; the rest stays" disabled={locked} onClick={() => change({ particles: null })}>
+            <X size={14} /> Remove
+          </button>
+        ) : (
+          !object.particles && (
+            <button
+              className="icon labelled"
+              title="Give this object a particle effect"
+              disabled={locked || effects.length === 0}
+              onClick={() => {
+                const [fxId, fx] = effects.find(([e]) => e.endsWith("/smoke")) ?? effects[0];
+                change({ particles: particlesFor(fxId, fx.effect) });
+              }}
+            >
+              <Plus size={14} /> Add effect
+            </button>
+          )
+        )}
+      </div>
+      {object.particles && (
+        <ParticleFields
+          value={object.particles}
+          effects={effects}
+          offset={!!(object.sprite || object.light)}
+          onPreview={(particles) => preview({ ...object, particles })}
+          onCommit={(particles) => commit({ ...object, particles })}
           disabled={locked}
         />
       )}
@@ -265,6 +300,96 @@ function LightFields({ value: light, prop, onPreview, onCommit, disabled }: Fiel
       <div className="checks">
         <CheckButton label="Casts shadows" title="Off: a glow that ignores walls" checked={light.shadows} onChange={(shadows) => onCommit({ ...light, shadows })} />
         <CheckButton label="On" title="Switch off without deleting" checked={light.on} onChange={(on) => onCommit({ ...light, on })} />
+      </div>
+    </fieldset>
+  );
+}
+
+interface ParticleProps {
+  value: ObjParticles;
+  effects: [LibraryId, LibraryEntry & { effect: EffectRecipe }][];
+  /** The effect shares its object with a sprite or light: its offset can be edited. */
+  offset: boolean;
+  onPreview(next: ObjParticles): void;
+  onCommit(next: ObjParticles): void;
+  disabled?: boolean;
+}
+
+/** Effect, radius, density, tint (tintable presets only), offset and on (design/particles.md). */
+function ParticleFields({ value: fx, effects, offset, onPreview, onCommit, disabled }: ParticleProps) {
+  const latest = useRef(fx);
+  latest.current = fx;
+  const commitLatest = () => onCommit(latest.current);
+  const recipe = effects.find(([id]) => id === fx.effect)?.[1].effect;
+
+  const coord = (axis: 0 | 1, label: string) => (
+    <label className="field" title="From the object's center, in tiles (before its turn and scale)">
+      <span className="prop">{label}</span>
+      <input
+        type="number"
+        step={0.125}
+        value={round(fx.offset[axis], 1000)}
+        onChange={(e) => {
+          if (e.target.value === "" || !Number.isFinite(e.target.valueAsNumber)) return;
+          const o: [number, number] = [...fx.offset];
+          o[axis] = e.target.valueAsNumber;
+          onPreview({ ...fx, offset: o });
+        }}
+        onBlur={commitLatest}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      />
+    </label>
+  );
+
+  return (
+    <fieldset className="light-fields" disabled={disabled}>
+      <label className="field">
+        <span className="prop">Effect</span>
+        <select
+          value={fx.effect}
+          onChange={(e) => {
+            // A new effect keeps radius and density; a tint is kept only if the new one allows it.
+            const next = effects.find(([id]) => id === e.target.value)?.[1].effect;
+            onCommit({ ...fx, effect: e.target.value, tint: next?.tintable ? fx.tint : null });
+          }}
+        >
+          {!recipe && <option value={fx.effect}>{fx.effect}</option>}
+          {effects.map(([id, e]) => (
+            <option key={id} value={id}>
+              {e.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field" title="Where particles are born, in tiles; 0 = a point. Drag its ring on the map too.">
+        <span className="prop">Radius</span>
+        <input type="range" min={0} max={20} step={0.5} value={fx.radius} onChange={(e) => onPreview({ ...fx, radius: Number(e.target.value) })} onPointerUp={commitLatest} onKeyUp={commitLatest} />
+        <span className="value">{round(fx.radius, 10)}</span>
+      </label>
+      <label className="field" title="How many particles">
+        <span className="prop">Density</span>
+        <input type="range" min={0} max={100} step={5} value={Math.round(fx.density * 100)} onChange={(e) => onPreview({ ...fx, density: Number(e.target.value) / 100 })} onPointerUp={commitLatest} onKeyUp={commitLatest} />
+        <span className="value">{Math.round(fx.density * 100)}%</span>
+      </label>
+      {recipe?.tintable && (
+        <label className="field" title="Recolor the effect">
+          <span className="prop">Tint</span>
+          <input type="color" value={hex(fx.tint ?? 0xffffff)} onChange={(e) => onPreview({ ...fx, tint: parseInt(e.target.value.slice(1), 16) })} onBlur={commitLatest} />
+          {fx.tint !== null && (
+            <button className="icon labelled" title="Back to the effect's own colors" onClick={() => onCommit({ ...fx, tint: null })}>
+              <X size={14} /> Reset
+            </button>
+          )}
+        </label>
+      )}
+      {offset && (
+        <div className="row">
+          {coord(0, "Offset X")}
+          {coord(1, "Y")}
+        </div>
+      )}
+      <div className="checks">
+        <CheckButton label="On" title="Switch off without deleting" checked={fx.on} onChange={(on) => onCommit({ ...fx, on })} />
       </div>
     </fieldset>
   );

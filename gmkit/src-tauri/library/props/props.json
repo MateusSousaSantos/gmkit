@@ -2,7 +2,7 @@
   {"id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40", "blocks_light": true},
   {"id": "barrel", "name": "Barrel", "file": "barrel.png", "tag": "storage", "color": "#78522e", "blocks_light": true},
   {"id": "table", "name": "Table", "file": "table.png", "tag": "furniture", "color": "#966c3e"},
-  {"id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "color": "#3a3a40", "light": {"bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker"}},
+  {"id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "color": "#3a3a40", "light": {"bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker"}, "particles": {"effect": "embers", "offset": [0, -0.1]}},
   {"id": "bedframe", "name": "Bedframe", "file": "Bedframe.png", "tag": "bedroom", "color": "#7a5a3a", "size": [1, 2]},
   {"id": "edo-bed", "name": "Edo Bed", "tag": "bedroom", "color": "#7a5a3a", "size": [1, 2], "variants": [
     {"id": "black", "name": "Black", "file": "Edo Bed - Black.png", "color": "#2e2e33"},

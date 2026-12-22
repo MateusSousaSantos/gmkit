@@ -13,6 +13,8 @@ import type { WallTextures } from "./walls";
 import { LightPass } from "./lighting";
 import { drawAreaOverlay } from "./areas";
 import { PropLayer, PropTextures, placeSprite } from "./props";
+import { ParticlePass } from "./particles";
+import { WeatherPass } from "./weather";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -23,6 +25,8 @@ const ZOOM_MAX = 8;
 const ZOOM_START = 2;
 /** Light icon radius, screen px. */
 const LIGHT_ICON_PX = 7;
+/** Effect icon half-size, screen px (design/particles.md). */
+const EFFECT_ICON_PX = 6;
 /** Selected prop: half-size of its corner (scale) handles, and how far its rotate handle sits past the top edge, screen px. */
 const HANDLE_PX = 4;
 const ROTATE_PX = 22;
@@ -160,6 +164,8 @@ interface LayerView {
   walls: WallLayer;
   /** Prop sprites, above tiles and walls (design/hierarchy.md). */
   props: PropLayer;
+  /** Lit particle effects, above the props (design/particles.md). */
+  fx: Container;
   /** Wall type id → priority (index in the layer's wall types). */
   wallPriority: Map<number, number>;
   /** Per priority, the wall type's sprites. */
@@ -189,6 +195,8 @@ export class MapView {
   private edges = new Graphics();
   private hover = new Graphics();
   private lightPass: LightPass;
+  private particles: ParticlePass;
+  private weather: WeatherPass;
   /** Editor-only light icons, radius rings and the selected prop's outline (design/lighting.md). */
   private gizmos = new Graphics();
   private gizmosDirty = true;
@@ -237,7 +245,10 @@ export class MapView {
   ) {
     this.propTextures = new PropTextures(() => this.syncProps());
     this.lightPass = new LightPass(app, mirror, this.propTextures);
-    this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
+    this.particles = new ParticlePass(mirror, this.propTextures);
+    this.weather = new WeatherPass(app, mirror);
+    // Glow particles are unlit, under roofs; weather is over everything but the editor's overlays.
+    this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);
     this.world.position.set(app.screen.width / 2, app.screen.height / 2);
@@ -266,10 +277,12 @@ export class MapView {
       area: () => {
         this.roofsDirty = true;
         this.overlayDirty = true;
+        this.weather.areasVersion++;
       },
       areaCell: () => {
         this.roofsDirty = true;
         this.overlayDirty = true;
+        this.weather.areasVersion++;
       },
     });
     this.syncLayers();
@@ -308,7 +321,7 @@ export class MapView {
     const s = Math.min(width / bw, height / bh);
     const frame = new Rectangle(Math.floor((width - bw * s) / 2), Math.floor((height - bh * s) / 2), Math.ceil(bw * s), Math.ceil(bh * s));
     const camera = { x: this.world.x, y: this.world.y, scale: this.world.scale.x };
-    const overlays = [this.lightPass.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite];
+    const overlays = [this.lightPass.sprite, this.particles.glow, this.weather.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite];
     const shown = overlays.map((c) => c.visible);
     let canvas;
     try {
@@ -348,6 +361,8 @@ export class MapView {
     for (const chunk of this.roofChunks.values()) chunk.container.destroy({ children: true });
     for (const view of this.layers.values()) view.variation.destroy();
     this.lightPass.destroy();
+    this.particles.destroy();
+    this.weather.destroy();
     this.propTextures.destroy();
   }
 
@@ -447,6 +462,12 @@ export class MapView {
     this.lightPass.setEnabled(on);
   }
 
+  /** Effects toggle (top bar, Shift+F): particles and weather move, or are hidden (design/particles.md). */
+  setEffects(on: boolean) {
+    this.particles.setEnabled(on);
+    this.weather.setEnabled(on);
+  }
+
   /** Radius rings and the outline are shown for the selected object only. */
   setSelectedObject(selected: ObjectId | null) {
     this.selectedObject = selected;
@@ -467,6 +488,8 @@ export class MapView {
       for (const object of [...layer.objects].reverse()) {
         const l = lightOf(object);
         if (l && Math.hypot(l.pos[0] - wx, l.pos[1] - wy) * s <= LIGHT_ICON_PX + 3) return { layer, object, icon: true };
+        const fx = object.particles && objectPoint(object, object.particles.offset);
+        if (fx && Math.abs(fx[0] - wx) * s + Math.abs(fx[1] - wy) * s <= EFFECT_ICON_PX + 4) return { layer, object, icon: true };
       }
     for (const layer of top)
       for (const object of [...layer.objects].reverse()) {
@@ -485,6 +508,7 @@ export class MapView {
   setGhost(object: MapObject | null) {
     this.ghost = object;
     this.lightPass.ghost = object && lightOf({ ...object, id: -1 });
+    this.particles.ghost = object;
     this.ghostSprite.visible = !!object?.sprite;
     if (object?.sprite) placeSprite(this.ghostSprite, object, this.propTextures);
     this.gizmosDirty = true;
@@ -534,6 +558,16 @@ export class MapView {
     return { part: "scale", cursor: diag };
   }
 
+  /** Whether the selected effect's radius ring is under the screen point. */
+  effectRingAt(sx: number, sy: number, o: MapObject): boolean {
+    const p = o.particles;
+    if (!p || p.radius <= 0) return false;
+    const s = this.world.scale.x * TILE_SIZE;
+    const [wx, wy] = this.screenToWorld(sx, sy);
+    const [cx, cy] = objectPoint(o, p.offset);
+    return Math.abs(Math.hypot(cx - wx, cy - wy) - p.radius) * s <= 6;
+  }
+
   /** Which radius ring of `light` is under the screen point, if any. */
   ringAt(sx: number, sy: number, light: Light): "bright" | "dim" | null {
     const s = this.world.scale.x * TILE_SIZE;
@@ -567,6 +601,21 @@ export class MapView {
         const [x, y] = W(c);
         g.rect(x - k, y - k, 2 * k, 2 * k).fill({ color: 0xffffff }).stroke({ color: 0x000000, width: px });
       }
+    }
+    // Effect icons: a diamond in the effect's color at the emitter, its radius ring when selected.
+    const fxObjects = this.mirror.layers.filter((l) => l.visible).flatMap((l) => l.objects.filter((o) => o.particles));
+    if (this.ghost?.particles) fxObjects.push({ ...this.ghost, id: -1 });
+    for (const o of fxObjects) {
+      const p = o.particles!;
+      const [x, y] = objectPoint(o, p.offset).map((v) => v * TILE_SIZE);
+      const selected = o.id === this.selectedObject || o.id === -1;
+      const color = p.on ? (this.propTextures.entry(p.effect)?.color ?? 0xffffff) : 0x777777;
+      if (selected && p.radius > 0) g.circle(x, y, p.radius * TILE_SIZE).stroke({ color, alpha: 0.9, width: px });
+      const r = EFFECT_ICON_PX * px;
+      g.poly([x, y - r, x + r, y, x, y + r, x - r, y]);
+      if (!o.hidden) g.fill({ color });
+      g.stroke({ color: selected ? 0xffffff : 0x000000, width: (selected ? 3 : 2) * px });
+      if (o.hidden) g.poly([x, y - r, x + r, y, x, y + r, x - r, y]).stroke({ color, width: px, alignment: 1 });
     }
     for (const l of [...this.visibleLights(), ...(ghost ? [ghost] : [])]) {
       const x = l.pos[0] * TILE_SIZE;
@@ -755,9 +804,10 @@ export class MapView {
         const tiles = new Container();
         const walls = new WallLayer();
         const props = new PropLayer();
+        const fx = new Container();
         const container = new Container();
-        container.addChild(tiles, walls.container, props.container);
-        view = { container, tiles, walls, props, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
+        container.addChild(tiles, walls.container, props.container, fx);
+        view = { container, tiles, walls, props, fx, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
         this.layers.set(l.id, view);
       }
       // Rebuild chunks: terrains, atlases or contents may have changed.
@@ -953,7 +1003,14 @@ export class MapView {
       this.overlayDirty = false;
       drawAreaOverlay(this.areaOverlay, this.mirror, this.selectedArea, 1 / this.world.scale.x);
     }
-    this.lightPass.update(this.world, performance.now() / 1000);
+    const time = performance.now() / 1000;
+    const dt = this.app.ticker.deltaMS / 1000;
+    this.particles.update(dt, this.visibleCells(), (id) => {
+      const view = this.layers.get(id);
+      return view && this.mirror.layer(id)?.visible ? view.fx : null;
+    });
+    this.lightPass.update(this.world, time);
+    this.lightPass.flash = this.weather.update(this.world, dt, time, this.roofsOn, this.lightPass.output);
     if (this.gizmosDirty) this.drawGizmos();
     if (this.showEdges && this.edgesDirty && !this.edgesLoading) void this.drawEdges();
   };

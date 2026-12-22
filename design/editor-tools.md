@@ -20,7 +20,7 @@ The right sidebar is the layers list, then a row of tabs, then the open tab's co
 
 ```
 Layers ...                 (not in Config)
-[Tiles] [Props] [Lights] [Areas] [Config]
+[Tiles] [Props] [Lights] [Effects] [Areas] [Config]
 <tab content>
 ```
 
@@ -29,13 +29,14 @@ Layers ...                 (not in Config)
 | Tiles | Tileset (terrains, variants badges) and Walls | tiles, or walls once a wall is picked |
 | Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)) | props and lights |
 | Lights | Light card ([lighting.md](lighting.md)) and the object inspector | props and lights |
+| Effects | Particle effect cards ([particles.md](particles.md)) and the object inspector | any object |
 | Areas | Areas panel ([areas.md](areas.md)) | areas |
 | Config | Map settings ([map-settings.md](map-settings.md)) | unchanged |
 
 ```mermaid
 flowchart LR
   Tab[Click a tab] --> T[Tiles / Props / Lights / Areas: set the draw target]
-  Key[W, P, L, A, picking on the map] --> Target[Draw target changes] --> Sync[Its tab opens]
+  Key[W, P, L, F, A, picking on the map] --> Target[Draw target changes] --> Sync[Its tab opens]
   T --> Sync
 ```
 

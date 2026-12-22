@@ -11,10 +11,10 @@ export type Tool =
   | { kind: "none" } // no tool: left drag moves props and lights, Alt still picks
   | { kind: "draw"; shape: Shape }
   | { kind: "pick"; back: Shape | null }; // `back`: where the picker returns
-/** What the draw tools act on. Props and lights both select and move any object. */
-export type Target = "tiles" | "walls" | "props" | "lights" | "areas";
+/** What the draw tools act on. Props, lights and effects all select and move any object. */
+export type Target = "tiles" | "walls" | "props" | "lights" | "effects" | "areas";
 /** Right sidebar tabs (design/editor-tools.md, Sidebar tabs). */
-export type Tab = "tiles" | "props" | "lights" | "areas" | "config";
+export type Tab = "tiles" | "props" | "lights" | "effects" | "areas" | "config";
 
 export interface EditorState {
   tool: Tool;
@@ -34,7 +34,7 @@ export interface EditorState {
   placing: ObjectDraft | null;
   /** Props and lights snap to the grid (S). */
   snap: boolean;
-  view: { lighting: boolean; roofs: boolean; edges: boolean; areas: boolean; grid: boolean };
+  view: { lighting: boolean; roofs: boolean; edges: boolean; areas: boolean; grid: boolean; effects: boolean };
 }
 
 export type EditorEvent =
@@ -48,9 +48,9 @@ export type EditorEvent =
   | { type: "layers"; ids: LayerId[]; added?: LayerId } // the mirror's layer list changed
   | { type: "terrain"; id: TerrainId; layer?: LayerId } // from the Tiles tab, or picked on the map
   | { type: "wall"; id: WallTypeId; layer?: LayerId }
-  /** `layer` is the object's layer and `target` the tab it opens (Props for a sprite, else Lights);
-   * without them only the selection changes. */
-  | { type: "object"; id: ObjectId | null; layer?: LayerId; target?: "props" | "lights" }
+  /** `layer` is the object's layer and `target` the tab it opens (Props for a sprite, Lights for a
+   * light, else Effects); without them only the selection changes. */
+  | { type: "object"; id: ObjectId | null; layer?: LayerId; target?: ObjectTarget }
   /** From the Areas tab (enters Areas) or the map (stays in Areas). */
   | { type: "area"; id: AreaId | null; from: "tab" | "map" }
   | { type: "areasChanged"; exists: (id: AreaId) => boolean }
@@ -74,8 +74,15 @@ export const initialState: EditorState = {
   area: null,
   placing: null,
   snap: false,
-  view: { lighting: false, roofs: false, edges: false, areas: false, grid: true },
+  view: { lighting: false, roofs: false, edges: false, areas: false, grid: true, effects: true },
 };
+
+/** Targets that select, move and delete map objects; they share the object inspector. */
+export type ObjectTarget = "props" | "lights" | "effects";
+export const isObjectTarget = (t: Target): t is ObjectTarget => t === "props" || t === "lights" || t === "effects";
+
+/** The tab an object opens when selected from elsewhere: Props for a sprite, Lights for a light, else Effects. */
+export const objectTarget = (o: { sprite: unknown; light: unknown }): ObjectTarget => (o.sprite ? "props" : o.light ? "lights" : "effects");
 
 const draw = (shape: Shape): Tool => ({ kind: "draw", shape });
 const NONE: Tool = { kind: "none" };
@@ -120,7 +127,7 @@ export function reduce(s: EditorState, e: EditorEvent): EditorState {
     case "target":
       return paintWith(enter(s, e.target));
     case "tab":
-      if (e.tab === "props" || e.tab === "lights" || e.tab === "areas") return paintWith(enter(s, e.tab));
+      if (e.tab === "props" || e.tab === "lights" || e.tab === "effects" || e.tab === "areas") return paintWith(enter(s, e.tab));
       if (e.tab === "tiles" && s.target !== "walls") return paintWith(enter(s, "tiles"));
       return { ...s, tab: e.tab };
     case "layer":
@@ -135,8 +142,8 @@ export function reduce(s: EditorState, e: EditorEvent): EditorState {
       return paintWith(enter({ ...s, wallType: e.id, layer: e.layer ?? s.layer }, "walls"));
     case "object": {
       if (e.id === null || e.layer === undefined || !e.target) return { ...s, object: e.id };
-      // Props and Lights share the object inspector, so either one stays open.
-      const target = s.target === "props" || s.target === "lights" ? s.target : e.target;
+      // Props, Lights and Effects share the object inspector, so any of them stays open.
+      const target = isObjectTarget(s.target) ? s.target : e.target;
       const next = enter({ ...s, object: e.id, layer: e.layer }, target);
       // With no tool, selecting an object keeps no tool.
       return s.tool.kind === "none" ? next : paintWith(next);
@@ -146,11 +153,11 @@ export function reduce(s: EditorState, e: EditorEvent): EditorState {
     case "areasChanged":
       return s.area !== null && !e.exists(s.area) ? { ...s, area: null } : s;
     case "placeStart":
-      return { ...paintWith(enter(s, e.draft.sprite ? "props" : "lights")), object: null, placing: e.draft };
+      return { ...paintWith(enter(s, objectTarget(e.draft))), object: null, placing: e.draft };
     case "placeEnd":
       return { ...s, placing: null };
     case "snap":
-      return s.target === "props" || s.target === "lights" ? { ...s, snap: !s.snap } : s;
+      return isObjectTarget(s.target) ? { ...s, snap: !s.snap } : s;
     case "escape":
       return { ...s, object: null, area: s.target === "areas" ? null : s.area };
     case "deleted":
