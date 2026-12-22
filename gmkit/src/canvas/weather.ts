@@ -5,7 +5,7 @@
 import { Container, Geometry, Graphics, Mesh, MeshGeometry, Particle, ParticleContainer, Rectangle, RenderTexture, Shader, Texture, UniformGroup } from "pixi.js";
 import type { Application } from "pixi.js";
 import type { MapMirror } from "../map/mirror";
-import { areaRuns } from "./areas";
+import { areaShape } from "./areas";
 import { TILE_SIZE } from "./dualgrid";
 import { windVelocity } from "./particles";
 
@@ -149,8 +149,6 @@ export class WeatherPass {
   private enabled = true;
   private nextFlash = 0;
   private flashAt = -10;
-  /** Areas changed: the eraser is redrawn. */
-  areasVersion = 0;
 
   constructor(
     private app: Application,
@@ -330,16 +328,17 @@ export class WeatherPass {
   private drawEraser(roofsShown: boolean, view: { x0: number; y0: number; x1: number; y1: number }) {
     const t = TILE_SIZE;
     const [x0, y0, x1, y1] = [view.x0 / t - 1, view.y0 / t - 1, view.x1 / t + 1, view.y1 / t + 1].map(Math.floor);
-    const key = `${this.areasVersion},${roofsShown},${x0},${y0},${x1},${y1}`;
+    const key = `${this.mirror.shapeVersion},${roofsShown},${x0},${y0},${x1},${y1}`;
     if (key === this.eraserKey) return;
     this.eraserKey = key;
     const g = this.eraser.clear();
-    for (const [x, y, w, a] of areaRuns(this.mirror)) {
-      if (y < y0 || y > y1 || x + w < x0 || x > x1) continue;
+    const h = t / 2;
+    for (const [hx, hy, w, a] of areaShape(this.mirror).runs) {
+      if (hy < 2 * y0 || hy > 2 * y1 + 1 || hx + w < 2 * x0 || hx > 2 * x1 + 1) continue;
       const root = this.mirror.rootArea(a);
       if (!root?.covered || root.weather_inside) continue;
       if (roofsShown && root.roof && !this.mirror.isOpen(a)) continue;
-      g.rect(x * t, y * t, w * t, t);
+      g.rect(hx * h, hy * h, w * h, h);
     }
     g.fill({ color: 0xffffff });
   }

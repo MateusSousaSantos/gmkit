@@ -40,9 +40,10 @@ export interface EditorState {
 export type EditorEvent =
   | { type: "toolKey"; tool: ToolButton } // B, E, R, G: always select
   | { type: "toolButton"; tool: ToolButton } // clicking the selected one deselects it
+  | { type: "drawTool"; mode: Mode; shape: Shape } // the area panel's cell tools
   | { type: "picker" } // I or the picker button
   | { type: "alt"; down: boolean }
-  | { type: "target"; target: Target } // W, P, L, A
+  | { type: "target"; target: Target } // W, P, L, F, A
   | { type: "tab"; tab: Tab }
   | { type: "layer"; id: LayerId }
   | { type: "layers"; ids: LayerId[]; added?: LayerId } // the mirror's layer list changed
@@ -51,8 +52,9 @@ export type EditorEvent =
   /** `layer` is the object's layer and `target` the tab it opens (Props for a sprite, Lights for a
    * light, else Effects); without them only the selection changes. */
   | { type: "object"; id: ObjectId | null; layer?: LayerId; target?: ObjectTarget }
-  /** From the Areas tab (enters Areas) or the map (stays in Areas). */
-  | { type: "area"; id: AreaId | null; from: "tab" | "map" }
+  /** Selected in the Areas tab or picked on the map. */
+  | { type: "area"; id: AreaId; from: "tab" | "map" }
+  | { type: "areaDetected"; id: AreaId } // the bucket's room: selected, the tool stays
   | { type: "areasChanged"; exists: (id: AreaId) => boolean }
   | { type: "placeStart"; draft: ObjectDraft }
   | { type: "placeEnd" }
@@ -95,6 +97,7 @@ export function activeButton(s: EditorState): ToolButton | null {
 
 /** B / E: on Rectangle or Bucket switch the mode first; once it matches, go to the free brush. */
 function selectTool(s: EditorState, b: ToolButton): EditorState {
+  if (b === "fill" && s.target === "walls" && s.mode === "paint") return s; // walls have no bucket paint
   if (b === "rect" || b === "fill") return { ...s, tool: draw(b) };
   const shape = s.tool.kind === "draw" ? s.tool.shape : null;
   if ((shape === "rect" || shape === "fill") && s.mode !== b) return { ...s, mode: b };
@@ -114,11 +117,20 @@ function enter(s: EditorState, target: Target): EditorState {
 }
 
 export function reduce(s: EditorState, e: EditorEvent): EditorState {
+  const next = step(s, e);
+  // The bucket can't paint walls: whatever leads there gets the free brush.
+  const wallBucket = next.target === "walls" && next.mode === "paint" && next.tool.kind === "draw" && next.tool.shape === "fill";
+  return wallBucket ? { ...next, tool: draw("free") } : next;
+}
+
+function step(s: EditorState, e: EditorEvent): EditorState {
   switch (e.type) {
     case "toolKey":
       return selectTool(s, e.tool);
     case "toolButton":
       return activeButton(s) === e.tool ? { ...s, tool: NONE } : selectTool(s, e.tool);
+    case "drawTool":
+      return { ...s, mode: e.mode, tool: draw(e.shape) };
     case "picker":
       if (s.tool.kind === "pick") return { ...s, tool: s.tool.back ? draw(s.tool.back) : NONE };
       return { ...s, tool: { kind: "pick", back: s.tool.kind === "draw" ? s.tool.shape : null } };
@@ -127,9 +139,8 @@ export function reduce(s: EditorState, e: EditorEvent): EditorState {
     case "target":
       return paintWith(enter(s, e.target));
     case "tab":
-      if (e.tab === "props" || e.tab === "lights" || e.tab === "effects" || e.tab === "areas") return paintWith(enter(s, e.tab));
-      if (e.tab === "tiles" && s.target !== "walls") return paintWith(enter(s, "tiles"));
-      return { ...s, tab: e.tab };
+      if (e.tab === "config") return { ...s, tab: "config" };
+      return paintWith(enter(s, e.tab === "tiles" && s.target === "walls" ? "walls" : e.tab));
     case "layer":
       return { ...s, layer: e.id };
     case "layers": {
@@ -149,7 +160,10 @@ export function reduce(s: EditorState, e: EditorEvent): EditorState {
       return s.tool.kind === "none" ? next : paintWith(next);
     }
     case "area":
-      return e.from === "tab" ? paintWith(enter({ ...s, area: e.id }, "areas")) : paintWith({ ...s, area: e.id });
+      // From the map the target is Areas already: its tab opens, a hidden overlay stays hidden.
+      return paintWith(e.from === "tab" ? enter({ ...s, area: e.id }, "areas") : { ...s, area: e.id, tab: "areas" });
+    case "areaDetected":
+      return { ...s, area: e.id };
     case "areasChanged":
       return s.area !== null && !e.exists(s.area) ? { ...s, area: null } : s;
     case "placeStart":

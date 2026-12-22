@@ -1,9 +1,11 @@
 // One shadow model for every source (design/lighting.md, Shadows): each wall segment casts one
 // shadow with a hard core and a smooth penumbra that starts at the wall and widens with distance.
-// Drawn into a mask (red = how much is shaded) with max blending, so overlaps never darken twice.
+// Drawn into a mask with max blending, so overlaps never darken twice. Mask channels: red = the floor,
+// green = edge wall pixels, blue = pixels of blocking props (design/lighting.md, Shadows).
 
 import { Geometry, Mesh, Shader } from "pixi.js";
 import type { UniformGroup } from "pixi.js";
+import { TILE_SIZE } from "./dualgrid";
 
 /** A segment in world px: ax, ay, bx, by. */
 export type Segment = [number, number, number, number];
@@ -28,16 +30,13 @@ void main(void) {
 `;
 
 /**
- * Shared ending: `inA`/`inB` are the pixel's distances inside the shadow's two sides (px), `w` the
- * penumbra half-width there. A free side (vSoft) fades over ±w; a side another wall continues is hard
- * and reaches a pixel past its line, so joined walls cast one shadow without a seam.
+ * Shared ending: `inA`/`inB` are the pixel's distances inside the shadow's two sides (px), `wA`/`wB` the
+ * penumbra half-widths there. A free side (vSoft) fades over ±w; a side another wall continues is hard
+ * and reaches `seam` px past its line, so joined walls cast one shadow without a seam.
  */
-const finish = /* glsl */ `
-  float a = vSoft.x > 0.5 ? clamp((inA + w) / (2.0 * w), 0.0, 1.0) : step(-1.0, inA);
-  float b = vSoft.y > 0.5 ? clamp((inB + w) / (2.0 * w), 0.0, 1.0) : step(-1.0, inB);
-  float c = a * b * tip;
-  if (c <= 0.0) discard;
-  finalColor = vec4(uChannel * c, 1.0);
+const sides = /* glsl */ `
+  float a = vSoft.x > 0.5 ? clamp((inA + wA) / (2.0 * wA), 0.0, 1.0) : step(-seam, inA);
+  float b = vSoft.y > 0.5 ? clamp((inB + wB) / (2.0 * wB), 0.0, 1.0) : step(-seam, inB);
 `;
 
 const header = /* glsl */ `
@@ -48,7 +47,7 @@ out vec4 finalColor;
 uniform vec4 uFragToWorld;
 `;
 
-/** Directional source (the sun): the segment pushed by uD; penumbra `uSpread` per px behind the wall; tip fades over `uTip` of the length. */
+/** Directional source (the sun): the segment pushed by uD; penumbra `uSpread` per px behind the wall; tip fades over the last `uTip` of the length. */
 const directional = /* glsl */ `${header}
 uniform vec3 uChannel;
 uniform vec2 uD;
@@ -67,37 +66,68 @@ void main(void) {
   float e = dot(ab, n);
   float inA = e > 0.0 ? u : -u;
   float inB = e > 0.0 ? e - u : u - e;
-  float w = max(t * uSpread, 0.5);
+  float wA = max(t * uSpread, 0.5);
+  float wB = wA;
   // vSoft.z: a wall under a roof's edge ends hard, exactly where the roof's shadow starts.
-  float wt = vSoft.z > 0.5 ? 0.5 : max(len * uTip, 0.5);
-  float tip = vSoft.z > 0.5 ? step(t, len + 0.5) : clamp((len - t + wt) / (2.0 * wt), 0.0, 1.0);
-${finish}
+  float tip = vSoft.z > 0.5 ? step(t, len + 0.5) : clamp((len - t) / max(len * uTip, 1.0), 0.0, 1.0);
+  float seam = 1.0;
+${sides}
+  float c = a * b * tip;
+  if (c <= 0.0) discard;
+  finalColor = vec4(uChannel * c, 1.0);
 }
 `;
 
-/** Point source (a light) at uLight with radius uSource: the wedge behind the segment; penumbra grows as distance behind ÷ distance in front. */
+/**
+ * Point source (a light) at uLight with radius uSource: the wedge behind the segment. Each side's
+ * penumbra grows along the ray past its end: distance behind the end ÷ distance from the light to it.
+ * With uWallArt > 0 (wall pixels) a pixel is judged by the wall it belongs to, not by where it lies: by
+ * the point beside it on that wall's grid line, on the light's side. A wall then never shades itself or
+ * a wall it joins, and where two walls meet the lit one wins.
+ */
 const point = /* glsl */ `${header}
 uniform vec3 uChannel;
 uniform vec2 uLight;
 uniform float uSource;
-void main(void) {
-  vec2 vPos = gl_FragCoord.xy * uFragToWorld.xy + uFragToWorld.zw;
-  vec2 p = floor(vPos) + 0.5;
+uniform float uWallArt;
+
+float shade(vec2 p, float seam) {
   vec2 A = vLine.xy;
   vec2 B = A + vLine.zw;
   vec2 nw = normalize(vec2(-vLine.w, vLine.z));
   float sl = dot(uLight - A, nw);
   float sp = dot(p - A, nw);
-  if (sl * sp >= 0.0) discard;
-  float w = max(uSource * abs(sp) / max(abs(sl), 1.0), 0.5);
+  if (sl * sp >= 0.0) return 0.0;
   vec2 da = normalize(A - uLight);
   vec2 db = normalize(B - uLight);
   vec2 na = vec2(-da.y, da.x);
   vec2 nb = vec2(-db.y, db.x);
+  float wA = max(uSource * dot(p - A, da) / max(distance(A, uLight), 1.0), 0.5);
+  float wB = max(uSource * dot(p - B, db) / max(distance(B, uLight), 1.0), 0.5);
   float inA = dot(p - A, na) * sign(dot(B - A, na));
   float inB = dot(p - B, nb) * sign(dot(A - B, nb));
-  float tip = 1.0;
-${finish}
+  // A side reaches past its line only behind the wall's end, not in front of it.
+  if ((inA < 0.0 && dot(p - A, da) < -1.0) || (inB < 0.0 && dot(p - B, db) < -1.0)) return 0.0;
+${sides}
+  return a * b;
+}
+
+void main(void) {
+  vec2 p = floor(gl_FragCoord.xy * uFragToWorld.xy + uFragToWorld.zw) + 0.5;
+  float c;
+  if (uWallArt > 0.0) {
+    vec2 grid = floor(p / ${TILE_SIZE}.0 + 0.5) * ${TILE_SIZE}.0;
+    vec2 off = abs(p - grid);
+    vec2 on = grid + 0.5 * sign(uLight - grid);
+    c = 1.0;
+    if (off.x < uWallArt) c = min(c, shade(vec2(on.x, p.y), 0.01));
+    if (off.y < uWallArt) c = min(c, shade(vec2(p.x, on.y), 0.01));
+    if (min(off.x, off.y) >= uWallArt) c = shade(p, 0.01);
+  } else {
+    c = shade(p, 1.0);
+  }
+  if (c <= 0.0) discard;
+  finalColor = vec4(uChannel * c, 1.0);
 }
 `;
 
@@ -113,17 +143,17 @@ function endFinder(segs: Segment[]) {
     at(ax, ay, [bx, by]);
     at(bx, by, [ax, ay]);
   }
-  /** Free unless another segment at (x, y) reaches toward (ox, oy), out across the shadow's side. */
+  /** Free unless another segment at (x, y) reaches toward (ox, oy), out across the shadow's side, or runs along it. */
   return (x: number, y: number, self: [number, number], ox: number, oy: number) =>
-    !(ends.get(key(x, y)) ?? []).some(([qx, qy]) => !(qx === self[0] && qy === self[1]) && (qx - x) * ox + (qy - y) * oy > 1e-6);
+    !(ends.get(key(x, y)) ?? []).some(([qx, qy]) => !(qx === self[0] && qy === self[1]) && (qx - x) * ox + (qy - y) * oy > -1e-6);
 }
 
 /**
  * A mesh of segment shadows, all of one source; set its geometry with `setDirectional` or `setPoint`.
- * It writes red (the floor's mask) or, with `channel` "walls", green (what wall pixels read).
+ * It writes the floor's and the props' channels or, with `channel` "walls", the one wall pixels read.
  */
 export function shadowMesh(view: UniformGroup, kind: "directional" | "point", channel: "floor" | "walls" = "floor") {
-  const uChannel = { value: new Float32Array(channel === "floor" ? [1, 0, 0] : [0, 1, 0]), type: "vec3<f32>" };
+  const uChannel = { value: new Float32Array(channel === "floor" ? [1, 0, 1] : [0, 1, 0]), type: "vec3<f32>" };
   const geometry = new Geometry({
     attributes: {
       aPosition: { buffer: new Float32Array(8), format: "float32x2" },
@@ -144,6 +174,7 @@ export function shadowMesh(view: UniformGroup, kind: "directional" | "point", ch
           uChannel,
           uLight: { value: new Float32Array(2), type: "vec2<f32>" },
           uSource: { value: 0, type: "f32" },
+          uWallArt: { value: 0, type: "f32" },
         };
   const shader = Shader.from({
     gl: { vertex, fragment: kind === "directional" ? directional : point, name: `shadow-${kind}` },
@@ -164,15 +195,28 @@ function setGeometry(mesh: Mesh<Geometry, Shader>, positions: number[], lines: n
   mesh.geometry.indexBuffer.data = new Uint32Array(indices);
 }
 
-/** Pushes one quad and its per-vertex line + soft flags. */
-function pushQuad(out: { positions: number[]; lines: number[]; soft: number[]; indices: number[] }, corners: number[], line: number[], soft: [number, number, number]) {
+/** Pushes one convex polygon and its per-vertex line + soft flags. */
+function pushPolygon(out: { positions: number[]; lines: number[]; soft: number[]; indices: number[] }, corners: number[], line: number[], soft: [number, number, number]) {
   const n = out.positions.length / 2;
   out.positions.push(...corners);
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < corners.length / 2; k++) {
     out.lines.push(...line);
     out.soft.push(...soft);
+    if (k > 1) out.indices.push(n, n + k - 1, n + k);
   }
-  out.indices.push(n, n + 1, n + 2, n, n + 2, n + 3);
+}
+
+/** Clips a convex polygon (x, y, …) to the points p with (p − (x, y)) · (nx, ny) ≥ 0. */
+function clip(poly: number[], x: number, y: number, nx: number, ny: number) {
+  const out: number[] = [];
+  const side = (i: number) => (poly[i] - x) * nx + (poly[i + 1] - y) * ny;
+  for (let i = 0; i < poly.length; i += 2) {
+    const j = (i + 2) % poly.length;
+    const [a, b] = [side(i), side(j)];
+    if (a >= 0) out.push(poly[i], poly[i + 1]);
+    if (a >= 0 !== b >= 0) out.push(poly[i] + ((poly[j] - poly[i]) * a) / (a - b), poly[i + 1] + ((poly[j + 1] - poly[i + 1]) * a) / (a - b));
+  }
+  return out;
 }
 
 /**
@@ -198,12 +242,12 @@ export function setDirectional(mesh: Mesh<Geometry, Shader>, segs: Segment[], dx
       const e = Math.sign(-ex * vy + ey * vx) || 1;
       const [px, py] = [-vy * e, vx * e];
       const soft: [number, number, number] = [free(ax, ay, [bx, by], -px, -py) ? 1 : 0, free(bx, by, [ax, ay], px, py) ? 1 : 0, hardTip?.[i] ? 1 : 0];
-      // Widened across by the penumbra (sides stay parallel to the sun), past the tip by its fade.
+      // Widened across by the penumbra (sides stay parallel to the sun); the shader ends the tip.
       const m = spread * dl + 2;
       const [nx, ny] = [px * m, py * m];
-      const [tx, ty] = [vx * (tip * dl + 2), vy * (tip * dl + 2)];
+      const [tx, ty] = [vx * 2, vy * 2];
       const [bkx, bky] = [vx * 2, vy * 2];
-      pushQuad(
+      pushPolygon(
         out,
         [ax - nx - bkx, ay - ny - bky, bx + nx - bkx, by + ny - bky, bx + dx + nx + tx, by + dy + ny + ty, ax + dx - nx + tx, ay + dy - ny + ty],
         [ax, ay, ex, ey],
@@ -216,36 +260,27 @@ export function setDirectional(mesh: Mesh<Geometry, Shader>, segs: Segment[], dx
 
 /**
  * A light's shadows: the wedge behind each segment, out to `reach` px from the light; `source` = the light's radius, px.
- * `lift` px pushes each segment away from the light and lengthens it as much at both ends: the shadow
- * then starts past the wall's own art (what wall pixels read, design/lighting.md, Shadows).
+ * `wallArt`: for the mesh wall pixels read, how far wall art reaches from its grid line, px (design/lighting.md, Shadows).
  */
-export function setPoint(mesh: Mesh<Geometry, Shader>, segs: Segment[], lx: number, ly: number, source: number, reach: number, lift = 0) {
+export function setPoint(mesh: Mesh<Geometry, Shader>, segs: Segment[], lx: number, ly: number, source: number, reach: number, wallArt = 0) {
   const u = mesh.shader!.resources.shadow.uniforms;
   u.uLight[0] = lx;
   u.uLight[1] = ly;
   u.uSource = source;
+  u.uWallArt = wallArt;
+  // Extra room around each shadow for pixels judged by a point beside them.
+  const pad = wallArt + 2;
   const out = { positions: [] as number[], lines: [] as number[], soft: [] as number[], indices: [] as number[] };
   const free = endFinder(segs);
   for (const seg of segs) {
-    let [ax, ay, bx, by] = seg;
-    let [ex, ey] = [bx - ax, by - ay];
-    let el = Math.hypot(ex, ey);
+    const [ax, ay, bx, by] = seg;
+    const [ex, ey] = [bx - ax, by - ay];
+    const el = Math.hypot(ex, ey);
     if (el < 1e-3) continue;
     // Distance from the light to the wall's line; a wall through the light casts nothing.
     const side = (lx - ax) * -ey + (ly - ay) * ex;
-    let hl = Math.abs(side) / el;
+    const hl = Math.abs(side) / el;
     if (hl < 1) continue;
-    // Ends are judged on the original segments, where joined walls meet.
-    const [fa, fb] = [[ax, ay, bx, by], [bx, by, ax, ay]].map(([x, y, ox, oy]) => (sx: number, sy: number) => free(x, y, [ox, oy], sx, sy));
-    if (lift > 0) {
-      const [ux, uy] = [ex / el, ey / el];
-      // The normal (−uy, ux) points to the light's side when side > 0.
-      const s = side > 0 ? -lift : lift;
-      [ax, ay, bx, by] = [ax - uy * s - ux * lift, ay + ux * s - uy * lift, bx - uy * s + ux * lift, by + ux * s + uy * lift];
-      [ex, ey] = [bx - ax, by - ay];
-      el = Math.hypot(ex, ey);
-      hl += lift;
-    }
     const ray = (x: number, y: number): [number, number] => {
       const d = Math.hypot(x - lx, y - ly);
       return [(x - lx) / d, (y - ly) / d];
@@ -257,25 +292,27 @@ export function setPoint(mesh: Mesh<Geometry, Shader>, segs: Segment[], lx: numb
     const [oax, oay] = [day * sa, -dax * sa];
     const sb = Math.sign(-dby * -ex + dbx * -ey) || 1;
     const [obx, oby] = [dby * sb, -dbx * sb];
-    const soft: [number, number, number] = [fa(oax, oay) ? 1 : 0, fb(obx, oby) ? 1 : 0, 0];
-    // Far corners past the reach, widened by the penumbra there.
-    const far = reach * 1.5;
-    const m = (source * far) / hl + 2;
-    pushQuad(
-      out,
-      [
-        ax - dax * 2 + oax * 2,
-        ay - day * 2 + oay * 2,
-        bx - dbx * 2 + obx * 2,
-        by - dby * 2 + oby * 2,
-        bx + dbx * far + obx * m,
-        by + dby * far + oby * m,
-        ax + dax * far + oax * m,
-        ay + day * far + oay * m,
-      ],
-      [ax, ay, ex, ey],
-      soft,
-    );
+    const soft: [number, number, number] = [free(ax, ay, [bx, by], oax, oay) ? 1 : 0, free(bx, by, [ax, ay], obx, oby) ? 1 : 0, 0];
+    // What the reach holds behind the wall's line, then clipped to the wedge widened by each side's penumbra.
+    const [ux, uy] = [ex / el, ey / el];
+    const s = Math.sign((lx - ax) * -uy + (ly - ay) * ux);
+    const [nx, ny] = [uy * s, -ux * s]; // away from the light
+    if (hl >= reach) continue;
+    const [fx, fy] = [lx + nx * (hl - pad), ly + ny * (hl - pad)];
+    const [wx, wy, depth] = [ux * reach, uy * reach, reach - hl + pad];
+    let poly = [fx - wx, fy - wy, fx + wx, fy + wy, fx + wx + nx * depth, fy + wy + ny * depth, fx - wx + nx * depth, fy - wy + ny * depth];
+    for (const [x, y, dx, dy, ox, oy, free] of [
+      [ax, ay, dax, day, oax, oay, soft[0]],
+      [bx, by, dbx, dby, obx, oby, soft[1]],
+    ]) {
+      const k = free ? source / Math.max(Math.hypot(x - lx, y - ly), 1) : 0;
+      const [tx, ty] = [dx + ox * k, dy + oy * k];
+      // A penumbra wide enough to pass the wall's line covers everything behind it on this side.
+      if (tx * nx + ty * ny <= 1e-6) continue;
+      const [ix, iy] = [k * dx - ox, k * dy - oy]; // inward, square to the widened side
+      poly = clip(poly, x + ox * pad, y + oy * pad, ix, iy);
+    }
+    if (poly.length >= 6) pushPolygon(out, poly, [ax, ay, ex, ey], soft);
   }
   setGeometry(mesh, out.positions, out.lines, out.soft, out.indices);
 }
@@ -292,7 +329,7 @@ void main(void) {
   if (vSoft.x > 0.5) {
     float r = clamp(1.0 - length(q) / uW, 0.0, 1.0);
     if (r <= 0.0) discard;
-    finalColor = vec4(r, 0.0, 0.0, 1.0);
+    finalColor = vec4(r, 0.0, r, 1.0);
     return;
   }
   vec2 ab = vLine.zw;
@@ -302,7 +339,7 @@ void main(void) {
   if (s < 0.0 || s > 1.0 || d < 0.0) discard;
   float c = clamp(1.0 - d / uW, 0.0, 1.0);
   if (c <= 0.0) discard;
-  finalColor = vec4(c, 0.0, 0.0, 1.0);
+  finalColor = vec4(c, 0.0, c, 1.0);
 }
 `;
 
@@ -339,11 +376,11 @@ export function setBands(mesh: Mesh<Geometry, Shader>, segs: Segment[], corners:
     const l = Math.hypot(ex, ey);
     if (l < 1e-3) continue;
     const [nx, ny] = [(ey / l) * (w + 1), (-ex / l) * (w + 1)];
-    pushQuad(out, [ax, ay, bx, by, bx + nx, by + ny, ax + nx, ay + ny], [ax, ay, ex, ey], [0, 0, 0]);
+    pushPolygon(out, [ax, ay, bx, by, bx + nx, by + ny, ax + nx, ay + ny], [ax, ay, ex, ey], [0, 0, 0]);
   }
   for (const [cx, cy, sx, sy] of corners) {
     const [x, y, r] = [cx + dx, cy + dy, w + 1];
-    pushQuad(out, [x, y, x + sx * r, y, x + sx * r, y + sy * r, x, y + sy * r], [x, y, 0, 0], [1, 0, 0]);
+    pushPolygon(out, [x, y, x + sx * r, y, x + sx * r, y + sy * r, x, y + sy * r], [x, y, 0, 0], [1, 0, 0]);
   }
   setGeometry(mesh, out.positions, out.lines, out.soft, out.indices);
 }

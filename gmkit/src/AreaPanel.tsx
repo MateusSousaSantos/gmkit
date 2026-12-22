@@ -1,21 +1,38 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Eraser, PaintBucket, Paintbrush, SquareDashed, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { api } from "./map/api";
 import { CheckButton } from "./CheckButton";
 import { hex } from "./tabs/LightsTab";
 import { pieceCount } from "./canvas/areas";
 import type { MapMirror } from "./map/mirror";
 import type { Area, AreaId, LibraryId } from "./map/types";
+import type { EditorEvent, EditorState, Mode, Shape } from "./editor/state";
 
 interface Props {
   mirror: MapMirror;
   id: AreaId;
+  state: EditorState;
+  dispatch(e: EditorEvent): void;
   run(p: Promise<unknown>): void;
   onClose(): void;
 }
 
-/** One area's options (design/areas.md): name, color, base light, covered, roof, open, split. */
-export function AreaDialog({ mirror, id, run, onClose }: Props) {
+/** The cell tools: [mode, shape, icon, label, tooltip]. They set the left toolbar's tool. */
+const TOOLS: [Mode, Shape, LucideIcon, string, string][] = [
+  ["paint", "free", Paintbrush, "Brush", "Paint cells into this area"],
+  ["paint", "rect", SquareDashed, "Box", "Drag a box of cells into this area"],
+  ["paint", "fill", PaintBucket, "Room", "Click inside a room closed by walls to add all of it"],
+  ["erase", "free", Eraser, "Brush", "Erase cells from this area; other areas are left alone (or right drag)"],
+  ["erase", "rect", SquareDashed, "Box", "Drag a box to erase this area's cells inside it"],
+  ["erase", "fill", PaintBucket, "Piece", "Click a piece of this area to remove it whole"],
+];
+
+/**
+ * The selected area's panel, docked at the map's left edge so the map stays usable (design/areas.md,
+ * Editor): cell tools to add and remove its cells, then name, color, light, roof, open, split.
+ */
+export function AreaPanel({ mirror, id, state, dispatch, run, onClose }: Props) {
   const [area, setArea] = useState(() => mirror.area(id));
   // Last value Rust accepted; a rejected edit puts the preview back to it.
   const committed = useRef(area);
@@ -46,12 +63,6 @@ export function AreaDialog({ mirror, id, run, onClose }: Props) {
     });
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !(e.target instanceof HTMLInputElement) && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   if (!area) return null;
   const building = area.parent !== null ? mirror.area(area.parent) : undefined;
   const preview = (next: Area) => mirror.setArea(id, next);
@@ -72,17 +83,38 @@ export function AreaDialog({ mirror, id, run, onClose }: Props) {
   const withSky = (s: number): Area => ({ ...area, ambient: { Sky: { share: s } } });
   const pieces = building || mirror.roomsOf(id).length ? 1 : pieceCount(mirror, id);
 
+  const tool = state.tool.kind === "draw" && !state.alt ? state.tool : null;
+
   return (
-    <div className="backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-label="Area options">
+    <div className="area-panel dialog" role="dialog" aria-label="Area options">
         <header>
           <h1>
             {building ? "Room" : "Area"}: {area.name}
           </h1>
-          <button className="icon" title="Close (Esc)" onClick={onClose}>
+          <button className="icon" title="Close" onClick={onClose}>
             <X size={16} />
           </button>
         </header>
+
+        <section className="cell-tools">
+          {(["paint", "erase"] as const).map((mode) => (
+            <div className="field" key={mode}>
+              <span className="prop">{mode === "paint" ? "Add" : "Remove"}</span>
+              {TOOLS.filter(([m]) => m === mode).map(([m, shape, Icon, label, title]) => (
+                <button
+                  key={shape}
+                  className={`cell-tool ${mode} ${tool?.shape === shape && state.mode === m ? "on" : ""}`}
+                  title={title}
+                  onClick={() => dispatch({ type: "drawTool", mode: m, shape })}
+                >
+                  <Icon size={15} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          ))}
+          <p className="note">The outline shows where the area really ends: walls count up to where light stops.</p>
+        </section>
 
         <section>
           <label className="field">
@@ -211,7 +243,6 @@ export function AreaDialog({ mirror, id, run, onClose }: Props) {
             )}
           </>
         )}
-      </div>
     </div>
   );
 }

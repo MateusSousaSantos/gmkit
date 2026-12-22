@@ -11,7 +11,9 @@ interface Props {
   mirror: MapMirror;
   selected: AreaId | null;
   /** Selects an area and enters Areas mode, where the draw tools paint its cells. */
-  onSelect(id: AreaId | null): void;
+  onSelect(id: AreaId): void;
+  /** The selected area was deleted here; the tool stays, like the Delete key. */
+  onDeleted(): void;
   /** Opens the area's options. */
   onOpen(id: AreaId): void;
   overlay: boolean;
@@ -28,7 +30,7 @@ const DRAG_PX = 4;
  * overlay toggle and room detection. Dragging a row onto another nests it (pointer events,
  * not HTML5 drag and drop, which Tauri's file drop breaks on Windows).
  */
-export function AreasTab({ mirror, selected, onSelect, onOpen, overlay, onToggleOverlay, run, onStatus }: Props) {
+export function AreasTab({ mirror, selected, onSelect, onDeleted, onOpen, overlay, onToggleOverlay, run, onStatus }: Props) {
   const [areas, setAreas] = useState<Area[]>(() => [...mirror.areas]);
   useEffect(() => mirror.subscribe({ area: () => setAreas([...mirror.areas]) }), [mirror]);
   const [drag, setDrag] = useState<{ id: AreaId; over: AreaId | "top" | null } | null>(null);
@@ -42,7 +44,7 @@ export function AreasTab({ mirror, selected, onSelect, onOpen, overlay, onToggle
   const detect = () =>
     run(api.detectRooms().then((n) => onStatus(n ? `Detected ${n} room${n > 1 ? "s" : ""}` : "No new enclosed rooms")));
   const remove = (a: Area) => {
-    if (a.id === selected || (selected !== null && mirror.area(selected)?.parent === a.id)) onSelect(null);
+    if (a.id === selected || (selected !== null && mirror.area(selected)?.parent === a.id)) onDeleted();
     run(api.apply({ type: "EditArea", old: a, new: null }));
   };
   const edit = (a: Area, next: Partial<Area>) => run(api.apply({ type: "EditArea", old: a, new: { ...a, ...next } }));

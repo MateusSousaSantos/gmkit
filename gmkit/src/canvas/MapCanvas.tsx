@@ -6,6 +6,7 @@ import { api } from "../map/api";
 import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, TerrainId } from "../map/types";
+import { isTyping } from "../editor/useEditorKeys";
 import { cellPieces, connectedWalls, edgeKey, nearestEdge, rectOutline, samplePath, vertexPath, wallAt } from "./walls";
 
 export interface Brush {
@@ -56,8 +57,10 @@ interface Props {
   showAreas: boolean;
   /** Roofs toggle. */
   roofs: boolean;
-  /** An area was picked or detected, or `null` when the picker hit no area. */
-  onSelectArea(id: AreaId | null): void;
+  /** The picker (or Alt + click) hit an area. */
+  onPickArea(id: AreaId): void;
+  /** The bucket made or filled an area. */
+  onDetectArea(id: AreaId): void;
   /** A message for the status bar (e.g. a room that is not enclosed). */
   onStatus(message: string): void;
   /** Filled with the map view while mounted, e.g. to render the gallery thumbnail on save. */
@@ -143,7 +146,8 @@ export function MapCanvas(props: Props) {
           (l, w) => onPickWallRef.current(l, w),
           () => selectedRef.current,
           (id) => onSelectObjectRef.current(id),
-          (id) => areaCallbacks.current.onSelectArea(id),
+          (id) => areaCallbacks.current.onPickArea(id),
+          (id) => areaCallbacks.current.onDetectArea(id),
           (msg) => areaCallbacks.current.onStatus(msg),
         );
         v.setAreaOverlay(areaCallbacks.current.showAreas, areaCallbacks.current.brush.area);
@@ -226,7 +230,8 @@ function attachInput(
   onPickWall: (layer: LayerId, wall: EdgeWall) => void,
   getSelected: () => ObjectId | null,
   onSelectObject: (id: ObjectId | null) => void,
-  onSelectArea: (id: AreaId | null) => void,
+  onPickArea: (id: AreaId) => void,
+  onDetectArea: (id: AreaId) => void,
   onStatus: (message: string) => void,
 ) {
   let spaceHeld = false;
@@ -259,6 +264,8 @@ function attachInput(
   /** Painting or erasing area cells (design/areas.md); `value` is the area painted, `null` erases. */
   let areaStroke: {
     value: AreaId | null;
+    /** Erasing with an area selected: only its cells. */
+    only: AreaId | null;
     rect: boolean;
     cells: Map<string, AreaCell>;
     start: [number, number];
@@ -418,7 +425,10 @@ function attachInput(
     if (!layer) return;
     selectNextAdded = true;
     const pos = snapped(draft, view.screenToWorld(...p));
-    return api.apply({ type: "EditObject", layer: layer.id, index: layer.objects.length, old: null, new: { ...draft, id: 0, pos } });
+    return api.apply({ type: "EditObject", layer: layer.id, index: layer.objects.length, old: null, new: { ...draft, id: 0, pos } }).catch((err) => {
+      selectNextAdded = false; // nothing was added (e.g. a locked layer)
+      throw err;
+    });
   };
 
   const vertexAt = (e: PointerEvent): [number, number] => {
@@ -496,6 +506,8 @@ function attachInput(
   const paintArea = (x: number, y: number) => {
     const s = areaStroke!;
     const key = `${x},${y}`;
+    // With an area selected, erasing leaves other areas' cells alone.
+    if (s.value === null && s.only !== null && mirror.areaAt(x, y) !== s.only) return;
     const cell = s.cells.get(key);
     if (cell) cell.new = s.value;
     else s.cells.set(key, { pos: [x, y], old: mirror.areaAt(x, y), new: s.value });
@@ -518,11 +530,11 @@ function attachInput(
     const erase = e.button === 2 || brush.erase;
     if (brush.shape === "fill" && !erase) {
       // Detection runs in Rust, which knows the walls of every layer.
-      api.detectArea(tile, brush.area).then(onSelectArea, (err) => onStatus(String(err)));
+      api.detectArea(tile, brush.area).then(onDetectArea, (err) => onStatus(String(err)));
       return;
     }
     if (!erase && brush.area === null) return onStatus("Select an area to paint, or use the bucket to detect a room");
-    areaStroke = { value: erase ? null : brush.area, rect: brush.shape === "rect", cells: new Map(), start: tile, last: tile };
+    areaStroke = { value: erase ? null : brush.area, only: brush.area, rect: brush.shape === "rect", cells: new Map(), start: tile, last: tile };
     if (brush.shape === "fill") {
       for (const [x, y] of floodArea(mirror, tile, view.visibleCells())) paintArea(x, y);
       return commitAreas();
@@ -578,8 +590,10 @@ function attachInput(
     const tile = view.screenToTile(e.offsetX, e.offsetY);
     // Alt is checked on the event too, in case its keydown went elsewhere (another window).
     if (brush.shape === "pick" || e.altKey) {
-      if (e.button === 0 && brush.target === "areas") onSelectArea(mirror.areaAt(...tile));
-      else if (e.button === 0 && brush.target === "walls") pickWallAt(...view.screenToWorld(e.offsetX, e.offsetY));
+      if (e.button === 0 && brush.target === "areas") {
+        const area = mirror.areaAt(...tile);
+        if (area !== null) onPickArea(area);
+      } else if (e.button === 0 && brush.target === "walls") pickWallAt(...view.screenToWorld(e.offsetX, e.offsetY));
       else if (e.button === 0) pickAt(...tile);
       return;
     }
@@ -739,7 +753,7 @@ function attachInput(
   const onKey = (e: KeyboardEvent) => {
     // Alt alone would focus the window menu on Windows; here it holds the picker (see App).
     if (e.key === "Alt") e.preventDefault();
-    if (e.code === "Space" && !(e.target instanceof HTMLInputElement)) {
+    if (e.code === "Space" && !isTyping(e.target)) {
       spaceHeld = e.type === "keydown";
       updateCursor();
     }

@@ -8,8 +8,10 @@ import type { MapSettings, SunShadows } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { api } from "../map/api";
 import { TILE_SIZE } from "./dualgrid";
+import { propShaded } from "./props";
+import type { PropOccluder } from "./props";
 import { bandMesh, setBands, setDirectional, shadowMesh } from "./shadows";
-import { coveredAt, coveredShape } from "./areas";
+import { areaShape, blocksLightAt, coveredAt, coveredShape } from "./areas";
 import type { Segment } from "./shadows";
 
 /** Highest the source climbs, radians. */
@@ -68,11 +70,14 @@ const float STEP = 0.1;
 const float MAX_BOOST = 1.5;
 void main(void) {
   vec2 uv = gl_FragCoord.xy / uScreen;
-  vec2 rg = texture(uMask, uv).rg;
-  float lit = 1.0 - (texture(uWalls, uv).a > 0.5 ? rg.g : rg.r);
+  vec3 m = texture(uMask, uv).rgb;
+  // Which mask channel: blocking props (marked in the normal buffer), edge walls, or the floor.
+  bool prop = uShade > 0.5 && texture(uNormals, uv).b > 0.5;
+  float lit = 1.0 - (prop ? m.b : texture(uWalls, uv).a > 0.5 ? m.g : m.r);
   float k = 1.0;
   if (uShade > 0.5) {
-    vec3 n = texture(uNormals, uv).rgb * 2.0 - 1.0;
+    vec3 n = vec3(texture(uNormals, uv).rg * 2.0 - 1.0, 0.0);
+    n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
     if (length(n.xy) > 0.02) {
       k = clamp(dot(normalize(n), uToSun) / max(uToSun.z, 0.05), 0.0, MAX_BOOST);
       k = floor(k / STEP + 0.5) * STEP;
@@ -82,16 +87,21 @@ void main(void) {
 }
 `;
 
-/** A blocking prop's outline, tiles. */
-export interface SunOccluder {
-  points: [number, number][];
+/** A blocking prop and a key that changes with it. */
+export interface SunOccluder extends PropOccluder {
   key: string;
+}
+
+/** Clears a prop's outline (tiles) from the props' channel of a mask: `g` blends with "min". */
+export function clearProp(g: Graphics, points: [number, number][]) {
+  // A little wider than the outline, which rounds off corners; only prop pixels read this channel.
+  g.poly(points.flatMap(([x, y]) => [x * TILE_SIZE, y * TILE_SIZE])).fill(0xffff00).stroke({ color: 0xffff00, width: 1.5 });
 }
 
 type Box = { x0: number; y0: number; x1: number; y1: number };
 
 /**
- * Renders the shadow mask (red = how much is shaded) and owns `quad`, which adds the sun to the
+ * Renders the shadow mask (channels: canvas/shadows.ts) and owns `quad`, which adds the sun to the
  * light texture. `quad` goes into the light pass's camera container, below everything else.
  */
 export class SunPass {
@@ -100,6 +110,8 @@ export class SunPass {
   private root = new Container();
   private inner = new Container();
   private propShadows: Mesh<Geometry, Shader>;
+  /** Floor under blocking props: a short shadow doesn't reach across the prop from its near edge. */
+  private propFill = new Graphics();
   private propTops = new Graphics();
   private wallShadows: Mesh<Geometry, Shader>;
   private wallTops = new Graphics();
@@ -108,13 +120,19 @@ export class SunPass {
   private roofBands: Mesh<Geometry, Shader>;
   /** Covered cells, unpushed, in green: the roof is at wall height, so it shades only the walls under it. */
   private roofTops = new Graphics();
+  /** Thick walls under a roof, back in the roof's shadow after their tops were cut out of the mask. */
+  private roofWalls = new Graphics();
   private roofKey = "";
   /** Bumped when areas or their cells change. */
   private areasVersion = 0;
-  /** Casters per chunk key; a chunk without an entry has not been fetched. */
+  /** Casters per chunk key, kept while newer ones are fetched so shadows don't blink on every edit. */
   private chunks = new Map<string, SunShadows>();
-  /** Bumped when tiles or walls change. */
+  /** Chunks whose casters are up to date. */
+  private fresh = new Set<string>();
+  /** Bumped when tiles or walls change: a fetch that started before is thrown away. */
   private version = 0;
+  /** Bumped when fetched casters arrive: wall shadows are rebuilt. */
+  private fetched = 0;
   private fetching = false;
   private wallKey = "";
   private propKey = "";
@@ -130,11 +148,13 @@ export class SunPass {
     this.propShadows = shadowMesh(view, "directional");
     this.wallShadows = shadowMesh(view, "directional");
     this.roofBands = bandMesh(view);
-    // Tops are above their own shadow: erased from the mask. Props under a roof stay in its shadow.
-    this.propTops.blendMode = this.wallTops.blendMode = "erase";
+    // Tops are above their own shadow: walls are erased from the mask, props cleared from their own
+    // channel only, so the floor under them stays dark. Props under a roof stay in its shadow.
+    this.propTops.blendMode = "min";
+    this.wallTops.blendMode = "erase";
     this.root.addChild(this.inner);
     this.roofTops.blendMode = "max";
-    this.inner.addChild(this.propShadows, this.propTops, this.roofFill, this.roofBands, this.wallShadows, this.wallTops, this.roofTops);
+    this.inner.addChild(this.propShadows, this.propFill, this.propTops, this.roofFill, this.roofBands, this.wallShadows, this.wallTops, this.roofWalls, this.roofTops);
     const geometry = new Geometry({
       attributes: { aPosition: { buffer: new Float32Array(8), format: "float32x2" } },
       indexBuffer: new Uint32Array([0, 1, 2, 0, 2, 3]),
@@ -155,11 +175,11 @@ export class SunPass {
     this.quad = new Mesh({ geometry, shader });
     this.quad.blendMode = "add";
     const stale = () => {
-      this.chunks.clear();
+      this.fresh.clear();
       this.version++;
     };
     const areas = () => this.areasVersion++;
-    this.unsubscribe = mirror.subscribe({ applied: stale, structure: stale, area: areas, areaCell: areas });
+    this.unsubscribe = mirror.subscribe({ applied: stale, structure: stale, visible: stale, area: areas, areaCell: areas });
   }
 
   destroy() {
@@ -204,7 +224,7 @@ export class SunPass {
     if (missing) void this.fetch(missing);
 
     const wallD = shadowOffset(dir, elevation, WALL_HEIGHT);
-    const wallKey = `${this.version},${this.areasVersion},${dir},${elevation},${box.x0},${box.y0},${box.x1},${box.y1}`;
+    const wallKey = `${this.fetched},${this.areasVersion},${dir},${elevation},${box.x0},${box.y0},${box.x1},${box.y1}`;
     if (wallKey !== this.wallKey) {
       this.wallKey = wallKey;
       this.setWalls(box, wallD);
@@ -215,7 +235,7 @@ export class SunPass {
       this.propKey = propKey;
       this.setProps(occluders, propD);
     }
-    const roofKey = `${this.areasVersion},${wallD}`;
+    const roofKey = `${this.areasVersion},${this.mirror.shapeVersion},${wallD}`;
     if (roofKey !== this.roofKey) {
       this.roofKey = roofKey;
       this.setRoofs(wallD);
@@ -277,37 +297,49 @@ export class SunPass {
   private setRoofs(d: [number, number]) {
     const { runs, edges, corners } = coveredShape(this.mirror);
     const [dx, dy] = [d[0] * TILE_SIZE, d[1] * TILE_SIZE];
-    const [hx, hy] = [dx, dy];
     this.roofFill.clear();
     this.roofTops.clear();
+    this.roofWalls.clear();
     for (const [x, y, w] of runs) {
-      this.roofFill.rect(x * TILE_SIZE + hx, y * TILE_SIZE + hy, w * TILE_SIZE, TILE_SIZE).fill(0xff0000);
+      this.roofFill.rect(x * TILE_SIZE + dx, y * TILE_SIZE + dy, w * TILE_SIZE, TILE_SIZE).fill(0xff00ff);
       this.roofTops.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill(0x00ff00);
     }
+    // A roof reaches as far into a thick wall as its area does (design/areas.md, Outline).
+    const half = TILE_SIZE / 2;
+    for (const [hx, hy, w, a] of areaShape(this.mirror).runs) {
+      if (!this.mirror.rootArea(a)?.covered) continue;
+      for (let x = hx; x < hx + w; x++)
+        if (blocksLightAt(this.mirror, Math.floor(x / 2), Math.floor(hy / 2))) this.roofWalls.rect(x * half, hy * half, half, half).fill(0xff00ff);
+    }
     const segs: Segment[] = edges.map(([ax, ay, bx, by]) => [ax * TILE_SIZE, ay * TILE_SIZE, bx * TILE_SIZE, by * TILE_SIZE]);
-    setBands(this.roofBands, segs, corners.map(([x, y, sx, sy]) => [x * TILE_SIZE, y * TILE_SIZE, sx, sy]), hx, hy, Math.max(SPREAD * Math.hypot(dx, dy), 1));
+    setBands(this.roofBands, segs, corners.map(([x, y, sx, sy]) => [x * TILE_SIZE, y * TILE_SIZE, sx, sy]), dx, dy, Math.max(SPREAD * Math.hypot(dx, dy), 1));
   }
 
   private setProps(occluders: SunOccluder[], d: [number, number]) {
     const segs: Segment[] = [];
+    this.propFill.clear();
     this.propTops.clear();
-    for (const { points } of occluders) {
+    for (const o of occluders) {
+      const { points, pos } = o;
       points.forEach((p, i) => {
         const q = points[(i + 1) % points.length];
         segs.push([p[0] * TILE_SIZE, p[1] * TILE_SIZE, q[0] * TILE_SIZE, q[1] * TILE_SIZE]);
       });
-      const poly = points.flatMap(([x, y]) => [x * TILE_SIZE, y * TILE_SIZE]);
-      this.propTops.poly(poly).fill(0x000000);
+      // Drawn again a little along the shadow, which starts on a whole art pixel: no lit line between them.
+      for (const k of [0, 1.5 / Math.max(Math.hypot(...d), 1e-3)])
+        this.propFill.poly(points.flatMap(([x, y]) => [x * TILE_SIZE + d[0] * k, y * TILE_SIZE + d[1] * k])).fill(0xff00ff);
+      // Lit unless another prop's shadow reaches its center.
+      if (!propShaded(o, occluders, pos[0] - d[0], pos[1] - d[1])) clearProp(this.propTops, points);
     }
     setDirectional(this.propShadows, segs, d[0] * TILE_SIZE, d[1] * TILE_SIZE, SPREAD, TIP);
   }
 
-  /** One parallelogram per segment (tiles), pushed by `d` (tiles); a pixel wider all round, the shader trims it. */
+  /** Range of the box's chunks whose casters are missing or out of date, or null. */
   private missing(b: Box): Box | null {
     let box: Box | null = null;
     for (let cy = b.y0; cy <= b.y1; cy++)
       for (let cx = b.x0; cx <= b.x1; cx++) {
-        if (this.chunks.has(chunkKey(cx, cy))) continue;
+        if (this.fresh.has(chunkKey(cx, cy))) continue;
         box = box ? { x0: Math.min(box.x0, cx), y0: Math.min(box.y0, cy), x1: Math.max(box.x1, cx), y1: Math.max(box.y1, cy) } : { x0: cx, y0: cy, x1: cx, y1: cy };
       }
     return box;
@@ -321,9 +353,12 @@ export class SunPass {
       const chunks = await api.sunShadows([b.x0, b.y0], [b.x1, b.y1]);
       if (version !== this.version) return; // tiles changed meanwhile: fetch again next frame
       const empty: SunShadows = { segs: [], solid: [] };
-      for (let cy = b.y0; cy <= b.y1; cy++) for (let cx = b.x0; cx <= b.x1; cx++) this.chunks.set(chunkKey(cx, cy), empty);
+      for (let cy = b.y0; cy <= b.y1; cy++) for (let cx = b.x0; cx <= b.x1; cx++) {
+        this.chunks.set(chunkKey(cx, cy), empty);
+        this.fresh.add(chunkKey(cx, cy));
+      }
       for (const [[cx, cy], s] of chunks) this.chunks.set(chunkKey(cx, cy), s);
-      this.version++; // shadows drawn without these casters are rebuilt
+      this.fetched++;
     } catch (err) {
       console.warn("sun shadows unavailable:", err);
     } finally {

@@ -7,11 +7,13 @@ All of this is driven by one state machine: [editor-state.md](editor-state.md).
 | Decision | Why |
 |---|---|
 | Clicking the selected tool's button deselects it ("no tool") | A quick way to stop editing without picking another tool. Shortcut keys still only select. |
-| No tool: left click selects a prop or light and left drag moves it (any tab), right button does nothing, Alt + click still picks; pan with the middle button or Space + drag | Props are the thing most often nudged while looking around; selecting one keeps no tool, picking a terrain, wall, light or area selects Paint again. |
+| No tool: left click selects a prop or light and left drag moves it (any tab), right button does nothing, Alt + click still picks; pan with the middle button or Space + drag | Props are the thing most often nudged while looking around; selecting one keeps no tool, picking a terrain, wall or area selects Paint again. |
 | The picker button keeps toggling back to the previous tool (or to no tool) | Unchanged behaviour. |
 | The picker reads the selected layer first; where it has nothing, the topmost visible layer, and selects that layer | Picking what you see works across layers, and painting goes on where it came from. |
+| Opening a tab other than Config selects Paint | A new thing to work on starts by painting it, never by erasing it. |
 | The bucket fills (and the area bucket erases) only within the view | The map is infinite; the view is a bound the user can see. |
-| Right sidebar is a fixed 380 px, not resizable | Wide enough for swatches and layer cards; one less control. |
+| Right sidebar is a fixed 440 px, not resizable | All six tabs fit beside the scrollbar, so nothing scrolls sideways; one less control. |
+| Scrollbars are slim, dark and without arrows; the tabs always keep room for theirs | They match the panels, and content doesn't shift between short and long tabs. |
 | Tiles tab swatches (terrains and walls) sit 6 per row, square, stretched to fill the row | Even rows with no ragged gap at the right edge (Mateus chose). |
 
 ## Sidebar tabs

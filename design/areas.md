@@ -33,6 +33,16 @@ struct Map { ..., areas: Vec<Area>, area_cells: HashMap<ChunkCoord, AreaChunk>, 
 | Roof is a library terrain, not a layer terrain | Roofs belong to no layer. Dual-grid autotiling over the area's cells gives roof edges that follow its shape. Placeholder color when the atlas has no art. |
 | Areas are plain data after creation | Wall edits never change them, so hand edits survive. |
 
+### Outline
+
+An area's drawn shape is its cells plus the near half of each thick-wall cell beside them (and the corner quarter between two), on the half-tile grid: exactly where light stops in a thick wall ([lighting.md](lighting.md)). Edge walls already sit on cell sides. The overlay, the base light, a lamp's 30 % fill and the weather mask all use this shape (`canvas/areas.ts` `areaShape`); roofs and the roof's sun shadow still use the cells, but the wall halves inside the shape are in the roof's shadow too.
+
+| Decision | Why |
+|---|---|
+| The outline follows the light edge, not the cell edge (Mateus 2026-12-21) | What the editor shows is what the light does: the inner face of a thick wall is indoors, lit by the base light and lamps, not by the sky. |
+| The outline is solid where light stops (edge wall, thick wall) and dashed across openings: doorways, gaps between walls (Mateus 2026-12-21) | The outline reads like the world: you see at a glance where light and sun get in. |
+| Derived when drawn, never stored | Painting or erasing a wall moves the outline at once; the saved cells don't change. |
+
 ## Rooms
 
 A room is an area with a `parent`. A building's cells are its own cells (a hallway) plus its rooms' cells.
@@ -126,8 +136,10 @@ Hiding a roof when a token walks in waits for play mode and token vision ([play-
 ## Editor
 
 ```
-Areas  (A)                       [👁]     Area: Tavern                    [x]
- [Detect rooms]                           Name     [Tavern          ]
+Areas  (A)                       [👁]     Area: Tavern                    [x]   (docked at the map's left edge)
+ [Detect rooms]                           Add      [Brush] [Box] [Room]
+                                          Remove   [Brush] [Box] [Piece]
+                                          Name     [Tavern          ]
  ■ Tavern         [🚪] [⚙] [🗑]            Color    ■
    ■ Hall         [🚪] [⚙] [🗑]            Inside   (•) Sky  ▬○──── 25%
    ■ Kitchen      [🚪] [⚙] [🗑]                     ( ) Own  ■ ▬○──── 0%
@@ -141,20 +153,23 @@ Areas  (A)                       [👁]     Area: Tavern                    [x]
 |---|---|
 | Eye button in the Areas panel header | Shows or hides the area overlay: every area's cells in its color (35%), the selected one outlined. On by default while in Areas mode. |
 | Click an area row (or A) | Selects it and enters Areas mode: the draw tools now paint that area's cells. |
-| Gear on a row, or double-click a row | Opens the area's modal with its options. Esc or the backdrop closes it. A room's modal has only its name and Open, and says light and roof come from its building. |
+| Gear on a row, or double-click a row | Selects the area and opens its panel, docked at the map's top left so the map stays usable. It follows the selection (another row or the picker switches it) and hides when nothing is selected or another tab opens; X closes it, Esc deselects. A room's panel has the cell tools, its name and Open, and says light and roof come from its building. |
+| Panel: Add Brush / Box / Room | Paint, Rectangle or Bucket (detect a closed room) into this area; they set the left toolbar's tool, which still works too. |
+| Panel: Remove Brush / Box / Piece | Erase, Rectangle erase, or Bucket erase (one connected piece) on this area's cells only. |
 | Door on a row | Toggles Open: reveals that room (or the whole building). |
 | Drag a row onto another row | Makes it a room of that area (of that room's building, if dropped on a room). Dropped on the panel outside the rows: back to the top level. |
 | Paint / Rectangle | Adds cells to the selected area. Disabled with no area selected. |
 | Bucket | Detects the enclosed space under the cursor and adds it to the selected area, or makes a new area if none is selected. |
-| Erase / Rectangle erase / Bucket erase | Removes cells from whatever area holds them (bucket: the clicked area's connected cells). |
-| Picker | Selects the area under the cursor. |
+| Erase / Rectangle erase / Bucket erase | Removes cells from the selected area only; with none selected, from whatever area holds them (bucket: the clicked area's connected cells). |
+| Picker | Selects the area under the cursor; on empty ground nothing changes. |
 | Esc / Delete | Deselect / delete the selected area. |
-| Split (area modal) | Shown while the area is in more than one piece (cells touching by edge). Keeps the largest piece, makes each other piece a new area with the same settings and a numbered name, in one undo step. Areas with rooms can't be split (split the rooms instead). |
+| Split (area panel) | Shown while the area is in more than one piece (cells touching by edge). Keeps the largest piece, makes each other piece a new area with the same settings and a numbered name, in one undo step. Areas with rooms can't be split (split the rooms instead). |
 
 | Decision | Why |
 |---|---|
-| Each area gets a distinct color on creation (cycled from a fixed palette), editable in the modal | Areas next to each other are told apart at a glance. |
-| Options in a modal, the panel is only the list | Keeps the right panel short; same pattern as Map settings. |
+| Each area gets a distinct color on creation (cycled from a fixed palette), editable in the panel | Areas next to each other are told apart at a glance. |
+| Options and cell tools in a panel docked over the map's left edge, not a centered modal (Mateus 2026-12-21) | Cells are edited while the options stay in view; the tools for this area sit next to its settings instead of hiding in the toolbar. |
+| Erasing with an area selected leaves other areas alone | Trimming one room never eats into the room next to it. |
 | Painting needs a selected area | Every painted cell has an obvious owner; no hidden "current area". |
 
-The modal's sliders and name preview in the mirror and commit one `EditArea` on release, like map settings. Areas never render in the player view except through their ambient and roof.
+The panel's sliders and name preview in the mirror and commit one `EditArea` on release, like map settings. Areas never render in the player view except through their ambient and roof.

@@ -69,11 +69,11 @@ Day (6–18) the source is the sun, night the moon, on the same path 12 h later.
 | ----------- | ---------- | ----- | --------- | ----- |
 | 0 Midnight  | `#a8b8ff`  | 20 %  | `#3a4878` | 20 %  |
 | 5           | `#a8b8ff`  | 5 %   | `#4a5890` | 22 %  |
-| 6 Dawn      | `#ff9a60`  | 25 %  | `#6a70a8` | 35 %  |
+| 6 Dawn      | `#ff9a60`  | 0 %   | `#6a70a8` | 35 %  |
 | 8           | `#ffe2b8`  | 50 %  | `#a8b4d8` | 40 %  |
 | 12 Noon     | `#ffffff`  | 55 %  | `#c8d4f0` | 45 %  |
 | 16          | `#ffe2b8`  | 50 %  | `#a8b4d8` | 40 %  |
-| 18 Dusk     | `#ff9a60`  | 25 %  | `#7a6aa0` | 35 %  |
+| 18 Dusk     | `#ff9a60`  | 0 %   | `#7a6aa0` | 35 %  |
 | 19          | `#a8b8ff`  | 5 %   | `#4a5890` | 22 %  |
 | 24 Midnight | `#a8b8ff`  | 20 %  | `#3a4878` | 20 %  |
 
@@ -96,7 +96,7 @@ Collapsed by default. The header shows **Follows time** while `custom_sky` is of
 | Colors folded away, with Follows time / Custom (Mateus 2026-12-18)   | Most GMs only need the time; hand tuning stays one click away and is no longer overwritten without notice.    |
 | Replaces the Day / Dusk / Night / Pitch black buttons                | Same job, one control. Pitch black is both levels at 0.                                                       |
 | Sun + sky ≈ 100 % at noon                                            | Lit ground shows the art as drawn; shadows keep 45 %.                                                         |
-| Sources fade out near the horizon                                    | The longest shadows are the faintest, and the sun-to-moon swap has no jump.                                   |
+| Sources fade to 0 % at 6:00 and 18:00                                | Shadows flip sides when sun and moon swap; at 0 % there is none to see. A custom level keeps its flip.        |
 
 Variant chances stay per terrain, in the Tileset's Variants modal ([tile-variety.md](tile-variety.md), section C).
 

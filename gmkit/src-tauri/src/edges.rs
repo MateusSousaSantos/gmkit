@@ -14,20 +14,19 @@ pub struct Edge {
     pub blocks_move: bool,
 }
 
-/// (blocks_light, blocks_move) for a cell: blocking on any layer counts.
+/// (blocks_light, blocks_move) for a cell: blocking on any layer counts, but hidden layers don't stop light.
 fn blocking(map: &Map, pos: TileCoord) -> (bool, bool) {
     map.layers.iter().fold((false, false), |(light, mv), layer| {
         match layer.get(pos).and_then(|id| layer.terrain(id)) {
-            Some(t) => (light || t.blocks_light, mv || t.blocks_move),
+            Some(t) => (light || (layer.visible && t.blocks_light), mv || t.blocks_move),
             None => (light, mv),
         }
     })
 }
 
-/// (blocks_light, blocks_move) from edge walls on that edge: any layer counts.
+/// (blocks_light, blocks_move) from edge walls on that edge: any layer counts, but hidden layers don't stop light.
 fn wall_blocking(map: &Map, edge: EdgeCoord) -> (bool, bool) {
-    let wall = map.layers.iter().any(|l| l.wall(edge).is_some());
-    (wall, wall)
+    map.layers.iter().filter(|l| l.wall(edge).is_some()).fold((false, false), |(light, _), l| (light || l.visible, true))
 }
 
 /// Edges owned by chunks in `min..=max`, merged into straight runs.
@@ -321,6 +320,23 @@ mod tests {
         layer.set_wall(EdgeCoord::corner(8, 8), Some(EdgeWall { ty: 0 }));
         let segs: Vec<Seg> = light_edges(&map, ChunkCoord(0, 0), ChunkCoord(0, 0)).into_iter().flat_map(|c| c.1).collect();
         assert_eq!(segs, vec![Seg { a: (3.0, 3.0), b: (5.0, 3.0) }], "singles block nothing");
+    }
+
+    #[test]
+    fn hidden_layers_stop_movement_but_not_light() {
+        use crate::map::EdgeWall;
+        let mut map = Map::new(crate::map::test_terrains());
+        let layer = map.layer_mut(1).unwrap();
+        layer.wall_types = crate::map::test_wall_types();
+        layer.set(TileCoord(2, 3), Some(WALL));
+        layer.set_wall(EdgeCoord::top(8, 8), Some(EdgeWall { ty: 0 }));
+        layer.visible = false;
+        let (min, max) = (ChunkCoord(-1, -1), ChunkCoord(1, 1));
+        assert!(light_edges(&map, min, max).is_empty());
+        assert!(sun_shadows(&map, min, max).is_empty());
+        let edges = blocking_edges(&map, min, max);
+        assert_eq!(edges.len(), 5);
+        assert!(edges.iter().all(|e| e.blocks_move && !e.blocks_light));
     }
 
     #[test]

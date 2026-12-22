@@ -101,6 +101,7 @@ Built-in wall types live in `library/wall/walls.json` + PNGs, with the same mani
 | Paint | Drag along grid lines to draw walls (snaps to vertices, steps on the dominant axis). Click without dragging to place a single on the nearest corner. |
 | Erase (or right button) | Context-driven, in tiles or walls mode. Over a wall or single (within ¼ tile), the eraser outlines that piece and removes only it; the tile stays. Elsewhere it works on cells: each erased cell loses only its tile (and the props on it); walls and singles around it stay. Rectangle and bucket follow the same rule by where they start: a rectangle started on a wall removes only the walls on its cells, the bucket on a wall removes the whole connected wall (within the view). |
 | Rectangle (paint) | Drag between two vertices to outline a room. |
+| Bucket (paint) | Not available: walls are lines, there is nothing to fill. |
 | Picker (I / Alt) | Picks the wall type of the nearest edge, or of the single on the nearest corner. |
 
 `PaintEdges { layer, edges: Vec<EdgeChange { edge, old, new }> }` is one undo step per drag, like `PaintCells`.

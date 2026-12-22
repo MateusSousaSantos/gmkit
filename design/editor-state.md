@@ -21,24 +21,28 @@ stateDiagram-v2
     Free --> Rect: R
     Free --> Fill: G
     Rect --> Free: B / E, mode already matches
-    Fill --> Free: B / E, mode already matches
+    Fill --> Free: B / E, mode already matches, or walls to paint
   }
   Draw --> None: click selected tool
-  None --> Draw: B, E, R, G, or a tool button
+  None --> Draw: B, E, R, G, W, P, L, F, A, a tool button or a tab
   Draw --> Pick: I / picker button
   None --> Pick: I / picker button
-  Pick --> Draw: I again (back to last tool), or a pick
+  Pick --> Draw: I again (back to last tool), a pick, B / E (free brush), R, G
   Pick --> None: I again, if no tool before
-  None --> Draw: pick a terrain, wall, light, area
+  None --> Draw: pick a terrain, wall or area, or start dragging a card
 ```
 
 - B / E on Rectangle or Bucket switches the mode first; pressing again moves to the free brush.
-- Choosing a terrain, wall, light or area switches to paint mode: Rectangle and Bucket stay, anything else becomes the free brush.
-- Holding Alt picks without leaving the current state.
+- Choosing a terrain, wall or area, dragging a prop, light or effect card (even if cancelled), W, P, L, F, A and every tab but Config switch to paint mode: Rectangle and Bucket stay, anything else becomes the free brush. Selecting an object does too, unless there is no tool.
+- Walls have no bucket paint: G does nothing there, and arriving with the Bucket gives the free brush. The bucket still erases walls.
+- Holding Alt shows the picker without leaving the current tool; what it picks follows the rule above.
+- A pick that hits nothing changes nothing.
+- A detected room is selected and the tool stays. Deleting an area or object also keeps the tool.
+- The area panel's cell tools set mode and shape in one step (`drawTool`), e.g. Remove Box = erase + Rectangle ([areas.md](areas.md#editor)).
 
 ## Target and tab
 
-Target (tiles, walls, props, lights, effects, areas) is an orthogonal region: W, P, L, F, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props, Lights and Effects act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light, Effects for a bare effect ([hierarchy.md](hierarchy.md)), and inside any of the three the tab stays. Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay.
+Target (tiles, walls, props, lights, effects, areas) is an orthogonal region: W, P, L, F, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props, Lights and Effects act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light, Effects for a bare effect ([hierarchy.md](hierarchy.md)), and inside any of the three the tab stays. Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay. Picking an area while in Config opens Areas.
 
 ```mermaid
 stateDiagram-v2
@@ -61,3 +65,9 @@ stateDiagram-v2
 | S | Snap toggle, only while the target is Props, Lights or Effects |
 | Shift+L, Shift+R, Shift+G, Shift+F | Lighting preview, roofs, grid, effects (particles and weather) |
 | Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Undo, redo |
+
+| Decision | Why |
+|---|---|
+| Holding a tool, target or view key counts once | A repeat would flip toggles, or drop Rectangle for the free brush. |
+| Shortcuts are off in text and number fields and dropdowns, on after using a slider or color | Letters belong to the field only where it takes them. |
+| A button clicked with the mouse, or a dropdown after a choice, gives focus back | Space pans instead of pressing the button again. The layer grip keeps focus: Space lifts the layer. |

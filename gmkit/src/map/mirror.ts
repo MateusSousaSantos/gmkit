@@ -34,6 +34,8 @@ export interface MirrorListener {
   areaCell?(x: number, y: number): void;
   /** An area was added, changed or removed (`null` = all, e.g. on load). */
   area?(id: AreaId | null): void;
+  /** A layer was shown or hidden: hidden layers cast no shadows. */
+  visible?(): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
   applied?(): void;
 }
@@ -51,6 +53,8 @@ export class MapMirror {
   areas: Area[] = [];
   /** Per chunk: the area of each cell (design/areas.md). */
   areaChunks = new Map<string, (AreaId | null)[]>();
+  /** Bumped by anything that can move an area's outline: its cells, areas, tiles, terrains or a layer's visibility (canvas/areas.ts areaShape). */
+  shapeVersion = 0;
   private listeners = new Set<MirrorListener>();
 
   subscribe(l: MirrorListener) {
@@ -90,6 +94,7 @@ export class MapMirror {
     }
     if (chunk[index] === terrain) return;
     chunk[index] = terrain;
+    this.shapeVersion++;
     if (terrain === null && chunk.every((t) => t === null)) l.chunks.delete(key);
     this.listeners.forEach((s) => s.cell?.(layer, x, y));
   }
@@ -111,6 +116,7 @@ export class MapMirror {
       l.wallChunks.set(key, chunk);
     }
     chunk[index] = wall;
+    this.shapeVersion++;
     if (wall === null && chunk.every((w) => w === null)) l.wallChunks.delete(key);
     this.listeners.forEach((s) => s.edge?.(layer, edge));
   }
@@ -204,6 +210,7 @@ export class MapMirror {
     }
     if (chunk[index] === area) return;
     chunk[index] = area;
+    this.shapeVersion++;
     if (area === null && chunk.every((a) => a === null)) this.areaChunks.delete(key);
     this.listeners.forEach((s) => s.areaCell?.(x, y));
   }
@@ -215,6 +222,7 @@ export class MapMirror {
     else if (area) this.areas.push(area);
     else if (i >= 0) this.areas.splice(i, 1);
     else return;
+    this.shapeVersion++;
     this.listeners.forEach((s) => s.area?.(id));
   }
 
@@ -232,8 +240,11 @@ export class MapMirror {
   private setProps(id: LayerId, props: Partial<LayerMirror>) {
     const l = this.layer(id);
     if (!l) return;
+    const toggled = props.visible !== undefined && props.visible !== l.visible;
     Object.assign(l, props);
+    if (toggled) this.shapeVersion++;
     this.listeners.forEach((s) => s.props?.(id));
+    if (toggled) this.listeners.forEach((s) => s.visible?.());
   }
 
   apply(cmd: Command) {
@@ -299,6 +310,7 @@ export class MapMirror {
   }
 
   private notify(event: "structure" | "applied") {
+    if (event === "structure") this.shapeVersion++;
     this.listeners.forEach((s) => s[event]?.());
   }
 }

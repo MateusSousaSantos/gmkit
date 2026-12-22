@@ -5,11 +5,11 @@ import { Moon, Sun } from "lucide-react";
 const SKY: [number, number, number, number, number][] = [
   [0, 0xa8b8ff, 0.2, 0x3a4878, 0.2],
   [5, 0xa8b8ff, 0.05, 0x4a5890, 0.22],
-  [6, 0xff9a60, 0.25, 0x6a70a8, 0.35],
+  [6, 0xff9a60, 0, 0x6a70a8, 0.35],
   [8, 0xffe2b8, 0.5, 0xa8b4d8, 0.4],
   [12, 0xffffff, 0.55, 0xc8d4f0, 0.45],
   [16, 0xffe2b8, 0.5, 0xa8b4d8, 0.4],
-  [18, 0xff9a60, 0.25, 0x7a6aa0, 0.35],
+  [18, 0xff9a60, 0, 0x7a6aa0, 0.35],
   [19, 0xa8b8ff, 0.05, 0x4a5890, 0.22],
   [24, 0xa8b8ff, 0.2, 0x3a4878, 0.2],
 ];

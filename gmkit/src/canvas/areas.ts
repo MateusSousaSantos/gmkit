@@ -41,29 +41,132 @@ export function areaColors(mirror: MapMirror) {
   return colors;
 }
 
-/** Fills every area in its color and outlines its border; the selected area's border is thicker. */
+/** Whether a light-blocking terrain (thick wall) fills cell (x, y) on any visible layer. */
+export function blocksLightAt(mirror: MapMirror, x: number, y: number) {
+  return mirror.layers.some((l) => {
+    const t = l.visible ? mirror.get(l, x, y) : null;
+    return t !== null && !!l.terrains.find((tr) => tr.id === t)?.blocks_light;
+  });
+}
+
+/**
+ * Where each area really ends, on the half-tile grid (design/areas.md, Outline): its cells, plus the
+ * near half of every thick-wall cell beside them (and the corner quarter between two), up to the line
+ * where light stops (design/lighting.md). Edge walls already sit on cell sides.
+ */
+export interface AreaShape {
+  /** Half-tile row runs: [hx, hy, width, area]. Half-tile hx covers x = hx / 2 .. (hx + 1) / 2 tiles. */
+  runs: [number, number, number, AreaId][];
+  /** The area of half-tile (hx, hy), or null. */
+  at(hx: number, hy: number): AreaId | null;
+}
+
+let shapeCache: { mirror: MapMirror; version: number; shape: AreaShape } | null = null;
+
+export function areaShape(mirror: MapMirror): AreaShape {
+  if (shapeCache?.mirror === mirror && shapeCache.version === mirror.shapeVersion) return shapeCache.shape;
+  const halves = new Map<string, AreaId>();
+  const put = (hx: number, hy: number, a: AreaId) => {
+    const k = `${hx},${hy}`;
+    if (!halves.has(k)) halves.set(k, a);
+  };
+  const wall = new Map<string, boolean>();
+  // A thick-wall cell no area claims: the areas beside it reach into it.
+  const freeWall = (x: number, y: number) => {
+    const k = `${x},${y}`;
+    let w = wall.get(k);
+    if (w === undefined) wall.set(k, (w = mirror.areaAt(x, y) === null && blocksLightAt(mirror, x, y)));
+    return w;
+  };
+  for (const [x, y, w, a] of areaRuns(mirror)) {
+    for (let cx = x; cx < x + w; cx++) {
+      const [hx, hy] = [2 * cx, 2 * y];
+      put(hx, hy, a), put(hx + 1, hy, a), put(hx, hy + 1, a), put(hx + 1, hy + 1, a);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!freeWall(cx + dx, y + dy)) continue;
+        // The two half-tiles of the wall cell that touch this cell.
+        const nx = 2 * (cx + dx) + (dx === 1 ? 0 : dx === -1 ? 1 : 0);
+        const ny = 2 * (y + dy) + (dy === 1 ? 0 : dy === -1 ? 1 : 0);
+        if (dx) put(nx, ny, a), put(nx, ny + 1, a);
+        else put(nx, ny, a), put(nx + 1, ny, a);
+      }
+      for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        if (freeWall(cx + dx, y + dy) && freeWall(cx + dx, y) && freeWall(cx, y + dy)) put(2 * (cx + dx) + (dx > 0 ? 0 : 1), 2 * (y + dy) + (dy > 0 ? 0 : 1), a);
+      }
+    }
+  }
+  const rows = new Map<number, [number, AreaId][]>();
+  for (const [k, a] of halves) {
+    const [hx, hy] = k.split(",").map(Number);
+    let row = rows.get(hy);
+    if (!row) rows.set(hy, (row = []));
+    row.push([hx, a]);
+  }
+  const runs: AreaShape["runs"] = [];
+  for (const [hy, row] of rows) {
+    row.sort((p, q) => p[0] - q[0]);
+    let [start, a] = row[0];
+    let last = start;
+    for (let i = 1; i <= row.length; i++) {
+      if (i < row.length && row[i][0] === last + 1 && row[i][1] === a) {
+        last++;
+        continue;
+      }
+      runs.push([start, hy, last - start + 1, a]);
+      if (i < row.length) [start, a] = row[i], (last = start);
+    }
+  }
+  const shape = { runs, at: (hx: number, hy: number) => halves.get(`${hx},${hy}`) ?? null };
+  shapeCache = { mirror, version: mirror.shapeVersion, shape };
+  return shape;
+}
+
+const HALF = TILE_SIZE / 2;
+
+/**
+ * Whether light stops along the border piece of half-tile row/column `line` at half-tile `step`:
+ * an edge wall on that grid line, a thick wall on either side, or a line inside a thick wall
+ * (where an area's shape ends in one, which is where light stops).
+ */
+function borderBlocks(mirror: MapMirror, horizontal: boolean, line: number, step: number) {
+  if (line % 2 !== 0) return true;
+  const [l, s] = [line / 2, Math.floor(step / 2)];
+  const [x, y] = horizontal ? [s, l] : [l, s];
+  const [bx, by] = horizontal ? [s, l - 1] : [l - 1, s];
+  if (blocksLightAt(mirror, x, y) || blocksLightAt(mirror, bx, by)) return true;
+  const edge = { cell: [x, y] as [number, number], side: horizontal ? ("Top" as const) : ("Left" as const) };
+  return mirror.layers.some((layer) => layer.visible && mirror.getWall(layer, edge) !== null);
+}
+
+const DASH = 5;
+const GAP = HALF / 2 - DASH;
+
+/**
+ * Fills every area in its color and outlines where it ends (walls included): solid where light stops,
+ * dashed across openings (doorways, gaps between walls). The selected area's border is thicker and white.
+ */
 export function drawAreaOverlay(g: Graphics, mirror: MapMirror, selected: AreaId | null, px: number) {
   g.clear();
   const colors = areaColors(mirror);
-  for (const [x, y, w, a] of areaRuns(mirror)) {
-    g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color: colors.get(a) ?? 0xffffff, alpha: 0.35 });
-  }
-  // Border: cell sides whose neighbour is in another area (or none), stroked once per area.
+  const { runs, at } = areaShape(mirror);
   const borders = new Map<AreaId, number[]>();
-  for (const [key, chunk] of mirror.areaChunks) {
-    const [cx, cy] = parseKey(key);
-    chunk.forEach((a, i) => {
-      if (a === null) return;
-      const x = cx * CHUNK_SIZE + (i % CHUNK_SIZE);
-      const y = cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE);
-      const [x0, y0, x1, y1] = [x * TILE_SIZE, y * TILE_SIZE, (x + 1) * TILE_SIZE, (y + 1) * TILE_SIZE];
-      let lines = borders.get(a);
-      if (!lines) borders.set(a, (lines = []));
-      if (mirror.areaAt(x, y - 1) !== a) lines.push(x0, y0, x1, y0);
-      if (mirror.areaAt(x, y + 1) !== a) lines.push(x0, y1, x1, y1);
-      if (mirror.areaAt(x - 1, y) !== a) lines.push(x0, y0, x0, y1);
-      if (mirror.areaAt(x + 1, y) !== a) lines.push(x1, y0, x1, y1);
-    });
+  // Border pieces in px; an open one is drawn as two dashes.
+  const piece = (lines: number[], horizontal: boolean, line: number, step: number) => {
+    const [ax, ay] = horizontal ? [step * HALF, line * HALF] : [line * HALF, step * HALF];
+    const [dx, dy] = horizontal ? [1, 0] : [0, 1];
+    if (borderBlocks(mirror, horizontal, line, step)) return lines.push(ax, ay, ax + dx * HALF, ay + dy * HALF);
+    for (const o of [GAP / 2, GAP / 2 + DASH + GAP]) lines.push(ax + dx * o, ay + dy * o, ax + dx * (o + DASH), ay + dy * (o + DASH));
+  };
+  for (const [hx, hy, w, a] of runs) {
+    g.rect(hx * HALF, hy * HALF, w * HALF, HALF).fill({ color: colors.get(a) ?? 0xffffff, alpha: 0.35 });
+    let lines = borders.get(a);
+    if (!lines) borders.set(a, (lines = []));
+    if (at(hx - 1, hy) !== a) piece(lines, false, hx, hy);
+    if (at(hx + w, hy) !== a) piece(lines, false, hx + w, hy);
+    for (let x = hx; x < hx + w; x++) {
+      if (at(x, hy - 1) !== a) piece(lines, true, hy, x);
+      if (at(x, hy + 1) !== a) piece(lines, true, hy + 1, x);
+    }
   }
   for (const [a, lines] of borders) {
     for (let i = 0; i < lines.length; i += 4) g.moveTo(lines[i], lines[i + 1]).lineTo(lines[i + 2], lines[i + 3]);
@@ -81,14 +184,14 @@ export function baseLight(mirror: MapMirror, id: AreaId, sky: number): number | 
   return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
 }
 
-/** Fills every area's cells with its base light, replacing the sky in the light pass. `sky` = sky color × level. */
+/** Fills every area's shape with its base light, replacing the sky in the light pass. `sky` = sky color × level. */
 export function drawAreaAmbient(g: Graphics, mirror: MapMirror, sky: number) {
   g.clear();
   const base = new Map<AreaId, number | null>();
-  for (const [x, y, w, a] of areaRuns(mirror)) {
+  for (const [hx, hy, w, a] of areaShape(mirror).runs) {
     if (!base.has(a)) base.set(a, baseLight(mirror, a, sky));
     const color = base.get(a);
-    if (color != null) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color });
+    if (color != null) g.rect(hx * HALF, hy * HALF, w * HALF, HALF).fill({ color });
   }
 }
 
@@ -124,11 +227,11 @@ export function coveredShape(mirror: MapMirror) {
   return { runs, edges, corners };
 }
 
-/** Fills `g` with the cells of area `id` alone (a room, or a building's cells outside its rooms). */
+/** Fills `g` with the shape of area `id` alone (a room, or a building's cells outside its rooms). */
 export function drawCellsMask(g: Graphics, mirror: MapMirror, id: AreaId) {
   g.clear();
-  for (const [x, y, w, a] of areaRuns(mirror)) {
-    if (a === id) g.rect(x * TILE_SIZE, y * TILE_SIZE, w * TILE_SIZE, TILE_SIZE).fill({ color: 0xffffff });
+  for (const [hx, hy, w, a] of areaShape(mirror).runs) {
+    if (a === id) g.rect(hx * HALF, hy * HALF, w * HALF, HALF).fill({ color: 0xffffff });
   }
 }
 

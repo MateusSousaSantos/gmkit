@@ -42,21 +42,21 @@ Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (
 
 ### Shadows
 
-**Rule: every shadow behaves the same**, whatever casts it (placed light or sun, and any source added later): each wall segment casts **one** shadow with a hard core and a smooth penumbra. The penumbra starts at zero on the wall and widens with distance behind it, as from a small round source. A side that another wall continues stays hard, so joined walls cast one shadow with no seam.
+**Rule: every shadow behaves the same**, whatever casts it (placed light or sun, and any source added later): each wall segment casts **one** shadow with a hard core and a smooth penumbra. The penumbra starts at zero at each end of the wall and widens with distance behind that end, as from a small round source. A side that another wall continues or runs along stays hard, so joined walls cast one shadow with no seam.
 
 ```
- penumbra half-width = source size × distance behind the wall ÷ distance from the source to the wall
+ penumbra half-width = source size × distance behind the wall's end ÷ distance from the source to that end
    light: source = 0.35 tile disc     sun: 0.08 per tile behind the wall, tip fades over the last 25 %
 ```
 
-Each source draws its segments' shadows into a mask (max blending, so overlaps never darken twice), then the light is drawn through it. Props with `blocks_light` cast too, and their own outline is erased from the mask, so a prop is lit over its own shadow but stays dark in a wall's. Inside an area with its own ambient, a light's shadows keep 30 % of it (still banded), masked to the area cells the light stands in.
+Each source draws its segments' shadows into a mask (max blending, so overlaps never darken twice), then the light is drawn through it. Props with `blocks_light` cast too ([hierarchy.md](hierarchy.md#prop-shadows)). Inside any area, a light's shadows keep 30 % of it (still banded), masked to the area the light stands in, up to where light stops in a thick wall ([areas.md](areas.md#outline)). Walls and props on hidden layers cast nothing.
 
-**Walls are above the shadows** (Mateus 2026-12-18): a wall's sprite is never darkened by its own shadow, which starts on the floor past the drawn wall. Wall pixels read a second mask channel instead of the floor's:
+**Walls are above the shadows** (Mateus 2026-12-18): a wall's sprite is never darkened by its own shadow, which starts on the floor past the drawn wall. The mask has a channel each for the floor, wall pixels and blocking props' pixels, so each can be shaded by its own rule. For wall pixels:
 
 | Source | What shades a wall pixel |
 |---|---|
-| Placed light | Other walls only: their shadows cast from a line pushed ¼ tile away from the light (past any wall art), so a wall behind another wall stays dark. Props are lower than walls and never shade them. |
-| Sun | Only a roof over the wall's own cell. Walls are the tallest casters, so nothing else reaches a wall's top. |
+| Placed light | Other walls only. A pixel is judged by the wall it belongs to: by the point beside it on that wall's grid line, on the light's side. So a wall behind another stays dark, joined walls don't shade each other's face toward the light, and where they meet the lit one wins. A light on a wall's own line isn't blocked by it. Props are lower than walls and never shade them. |
+| Sun | Only a roof over it; a thick wall is roofed as far in as its area reaches. Walls are the tallest casters, so nothing else reaches a wall's top. |
 
 | Decision | Why |
 |---|---|
@@ -64,7 +64,9 @@ Each source draws its segments' shadows into a mask (max blending, so overlaps n
 | Computed per art pixel | Edges stay on the pixel grid like the art. |
 | Max blending into one mask per source | Overlapping shadows from several walls never darken twice. |
 | Fill = 30 % of the light in its shadow, only in the light's own area (room, or building cells outside rooms) | Pure black indoors reads fake; the fill stands for light bouncing off walls, which stays in the room. Outdoors has no walls to bounce off. |
-| Wall pixels pick their own mask channel, found from a copy of the wall sprites (Mateus 2026-12-18) | Shading only the floor keeps every wall whole; using the sprites themselves fits any wall art width, while the ¼ tile push is wider than any wall art. |
+| Hidden layers cast no shadows, but still block movement | What the GM can't see must not leave unexplained shadows; hiding a layer to work under it must not change where tokens can go. |
+| Wall pixels pick their own mask channel, found from a copy of the wall sprites (Mateus 2026-12-18) | Shading only the floor keeps every wall whole; using the sprites themselves fits any wall art up to ½ tile thick. |
+| Wall pixels judged at the wall's line, not where they lie (2026-12-22) | Judged where they lie, walls joined at a corner cut dark wedges into each other. |
 | Fixed source size and fill strength | One look for every light; settings later are one uniform each. |
 
 ## Sun
@@ -91,11 +93,11 @@ Walls and blocking props stand up from the ground, so their shadow is the outlin
 | Same shadows as lights ([Shadows](#shadows)), plus a fading tip | One shadow look for the whole map (Mateus 2026-12-17); a long dawn shadow doesn't end in a hard block. |
 | Fixed heights per kind, no per-wall height | Enough for believable shadows; a height setting later is one field. |
 | Shadow length capped at 6 tiles | Near the horizon shadows would cross the map; the source is faint there anyway. |
-| Thick wall tops and the sun-facing props stay lit | From above, a wall's top is in the sun; the shadow starts at its edge. Same for a prop over its own shadow ([hierarchy.md](hierarchy.md#prop-shadows)). |
+| Thick wall tops and props stay lit over their own shadow | From above, a wall's top is in the sun; the shadow starts at its edge. |
 | Shadows use Rust's full blocking outline, not the half-tile-eroded light edges | The sun is above the wall, so the shadow starts at the wall's edge; the erosion is for lights on the ground. |
 | Edge walls cast from their grid line, but their sprites stay lit ([Shadows](#shadows), walls above the shadows) | The shadow starts on the floor at the wall; the wall itself reads as its lit top. |
 | Props with a normal map are shaded by the sun's direction and elevation | Same relief as with placed lights. |
-| White sky at 100 % still skips the light pass | Sky alone already lights everything fully, so shadows can't show. |
+| White sky at 100 % still skips the light pass, when the map has no areas | Sky alone already lights everything fully, so shadows can't show. |
 
 ## Pipeline
 
@@ -117,11 +119,12 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | Shadow geometry in TS from Rust's edges, one mask texture reused light by light | Grid-free shadows, rebuilt only when a light or nearby wall changes; memory stays one screen-sized texture however many lights. |
-| Edge walls block on their grid line | Only the half of a wall sprite facing the light is lit: from above, the lit inner face of a room. |
+| Edge walls block on their grid line | That is where the wall stands; its sprite stays whole ([Shadows](#shadows)). |
 | Thick walls block half a tile inside the blocking cells (Rust erodes the blocking area by ½ tile) | The edge of rock and cliffs shows lit instead of a black cutout. |
 | A blocking strip too thin to keep a core after erosion (one cell wide) blocks along its center line | It still stops light instead of vanishing. |
+| Old shadow shapes stay on screen until the new ones arrive from Rust | Shadows don't blink on every edit. |
 | Singles block nothing | Same rule as [walls.md](walls.md). |
-| Props with `blocks_light` add their outline's edges and are erased from the mask over their own pixels ([hierarchy.md](hierarchy.md#prop-shadows)) | Props move often, so their edges stay in TS and only shadows near a changed prop are rebuilt. |
+| Props with `blocks_light` add their outline's edges, and their own pixels read their own mask channel ([hierarchy.md](hierarchy.md#prop-shadows)) | Props move often, so their edges stay in TS and only shadows near a changed prop are rebuilt. |
 
 ## Editor
 

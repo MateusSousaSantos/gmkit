@@ -26,6 +26,12 @@ const SHIFT_KEYS: Record<string, EditorEvent> = {
   f: { type: "view", flag: "effects" },
 };
 
+/** True while keys belong to the focused field. Sliders and color inputs don't count: they take no letters. */
+export function isTyping(target: EventTarget | null) {
+  if (target instanceof HTMLInputElement) return target.type !== "range" && target.type !== "color";
+  return target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
+}
+
 export function useEditorKeys(
   state: EditorState,
   dispatch: (e: EditorEvent) => void,
@@ -51,14 +57,16 @@ export function useEditorKeys(
     };
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (isTyping(e.target)) return;
       const { state, dispatch, run } = ref.current;
       const key = e.key.toLowerCase();
       if (e.ctrlKey && key === "z") run(e.shiftKey ? api.redo() : api.undo());
       else if (e.ctrlKey && key === "y") run(api.redo());
       else if (e.ctrlKey) return;
-      else if (e.shiftKey && SHIFT_KEYS[key]) dispatch(SHIFT_KEYS[key]);
-      else if (!e.shiftKey && KEYS[key]) dispatch(KEYS[key]);
+      else if ((e.shiftKey ? SHIFT_KEYS : KEYS)[key]) {
+        // Holding a key is one press: a repeat would toggle, or drop Rectangle for the free brush.
+        if (!e.repeat) dispatch((e.shiftKey ? SHIFT_KEYS : KEYS)[key]);
+      }
       else if (key === "escape") dispatch({ type: "escape" });
       else if (
         (key === "delete" || key === "backspace") &&
@@ -67,7 +75,16 @@ export function useEditorKeys(
         dispatch({ type: "deleted" });
       else return;
       e.preventDefault();
+      // A slider commits on key up; the shortcut's key up must not reach it.
+      if (e.target instanceof HTMLInputElement) e.target.blur();
     };
+    // A mouse-clicked button or a picked option gives focus back, so Space (pan) doesn't press the
+    // button again and letters don't change the select. The layer grip keeps it: Space lifts the layer.
+    const onClick = (e: MouseEvent) => {
+      const button = e.detail > 0 && e.target instanceof Element ? e.target.closest("button") : null;
+      if (button && !button.classList.contains("grip")) button.blur();
+    };
+    const onChange = (e: Event) => e.target instanceof HTMLSelectElement && e.target.blur();
     const onAlt = (e: KeyboardEvent) => {
       if (e.key !== "Alt") return;
       e.preventDefault();
@@ -78,11 +95,15 @@ export function useEditorKeys(
     window.addEventListener("keydown", onAlt);
     window.addEventListener("keyup", onAlt);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("change", onChange);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keydown", onAlt);
       window.removeEventListener("keyup", onAlt);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("change", onChange);
     };
   }, [mirror]);
 }

@@ -5,6 +5,7 @@
 | `Vec<Layer>` order is render order (index 0 = bottom) | No separate z field to keep in sync. |
 | Reorder, add, remove, rename are commands | Structural changes should be undoable. |
 | `visible` and `locked` are view state (saved, not undoable); `name` and `opacity` change through `EditLayer` | Toggling visibility while editing is noise in the undo history; opacity changes what players see. Panel UI in [layers-ui.md](layers-ui.md). |
+| A hidden layer casts no shadows but still blocks movement | See [lighting.md](lighting.md#shadows). |
 | `gm_only` flag per layer | Secret doors, notes, traps; filtered out of every player view. |
 | Each layer holds tiles, walls and objects (props, lights; [hierarchy.md](hierarchy.md)) | One mental model: a layer is a sheet. Objects draw above that layer's tiles. |
 

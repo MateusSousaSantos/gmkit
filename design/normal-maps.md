@@ -29,7 +29,8 @@ flowchart LR
 | A prop without a map draws its silhouette as flat | A plain crate on top of a rug with a normal map hides the rug's normals, like it hides its colors. |
 | The normal's x/y are turned by the object's rotation | A turned barrel stays lit on the side facing the light. |
 | Only built while lighting preview is on, and only when some visible prop has a map or blocks light | Costs nothing otherwise. |
-| Alpha marks prop pixels (0 = floor) | Light-blocking props are relit on their own pixels only ([hierarchy.md](hierarchy.md#prop-shadows)). |
+| Blue marks the pixels of blocking props and what stands on them; z is worked out from x and y | They read their own shadow channel, the floor beside them the floor's ([hierarchy.md](hierarchy.md#prop-shadows)). |
+| The silhouette is the prop image's alpha, on whole screen pixels like the sprite | The marked pixels are exactly the drawn ones, whatever the normal map's alpha holds. |
 | Higher layers' tiles don't cover lower props in the buffer | Props sit on top of their layer and rarely under another layer's tiles; covering them needs the tiles drawn twice. |
 
 ## Shading

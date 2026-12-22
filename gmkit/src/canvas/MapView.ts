@@ -190,6 +190,8 @@ interface Range {
 /** Pixi scene for the map: camera, dual grid chunks, grid, hover, edge overlay. See design/rendering.md. */
 export class MapView {
   private world = new Container();
+  /** Exact camera position; `world` sits on the nearest whole screen pixel (`moveCamera`). */
+  private camera: [number, number] = [0, 0];
   private layerRoot = new Container();
   private grid = new Graphics();
   private edges = new Graphics();
@@ -220,6 +222,7 @@ export class MapView {
   private showAreas = false;
   private selectedArea: AreaId | null = null;
   private overlayDirty = true;
+  private overlayVersion = -1;
   /** Visible chunk range and zoom at the last redraw. */
   private lastView = "";
   private layers = new Map<LayerId, LayerView>();
@@ -251,7 +254,7 @@ export class MapView {
     this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);
-    this.world.position.set(app.screen.width / 2, app.screen.height / 2);
+    this.moveCamera(app.screen.width / 2, app.screen.height / 2);
     this.hover.visible = false;
 
     this.unsubscribe = mirror.subscribe({
@@ -267,6 +270,7 @@ export class MapView {
         const view = this.layers.get(id);
         if (l && view) this.applyProps(l, view);
       },
+      visible: () => (this.edgesDirty = true),
       settings: (prev) => {
         // The seed changes which sprites are picked; noise strength is just a uniform.
         if (mirror.settings.seed !== prev.seed) this.syncLayers();
@@ -277,12 +281,10 @@ export class MapView {
       area: () => {
         this.roofsDirty = true;
         this.overlayDirty = true;
-        this.weather.areasVersion++;
       },
       areaCell: () => {
         this.roofsDirty = true;
         this.overlayDirty = true;
-        this.weather.areasVersion++;
       },
     });
     this.syncLayers();
@@ -382,8 +384,18 @@ export class MapView {
     return [(sx - this.world.x) / s / TILE_SIZE, (sy - this.world.y) / s / TILE_SIZE];
   }
 
+  /**
+   * Whole screen pixels only: sprites are rounded to them, so the light's masks must land on the same
+   * ones or bright lines show along walls and props.
+   */
+  private moveCamera(x: number, y: number) {
+    this.camera = [x, y];
+    const r = this.app.renderer.resolution;
+    this.world.position.set(Math.round(x * r) / r, Math.round(y * r) / r);
+  }
+
   panBy(dx: number, dy: number) {
-    this.world.position.set(this.world.x + dx, this.world.y + dy);
+    this.moveCamera(this.camera[0] + dx, this.camera[1] + dy);
     this.dirty = true;
   }
 
@@ -391,10 +403,10 @@ export class MapView {
   zoomAt(sx: number, sy: number, factor: number) {
     const s = this.world.scale.x;
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, s * factor));
-    const wx = (sx - this.world.x) / s;
-    const wy = (sy - this.world.y) / s;
+    const wx = (sx - this.camera[0]) / s;
+    const wy = (sy - this.camera[1]) / s;
     this.world.scale.set(next);
-    this.world.position.set(sx - wx * next, sy - wy * next);
+    this.moveCamera(sx - wx * next, sy - wy * next);
     this.dirty = true;
   }
 
@@ -999,8 +1011,10 @@ export class MapView {
     }
     if (this.roofsDirty) this.drawRoofs();
     this.tintRoofs();
-    if (this.showAreas && this.overlayDirty) {
+    // Painting thick walls moves area outlines too.
+    if (this.showAreas && (this.overlayDirty || this.overlayVersion !== this.mirror.shapeVersion)) {
       this.overlayDirty = false;
+      this.overlayVersion = this.mirror.shapeVersion;
       drawAreaOverlay(this.areaOverlay, this.mirror, this.selectedArea, 1 / this.world.scale.x);
     }
     const time = performance.now() / 1000;

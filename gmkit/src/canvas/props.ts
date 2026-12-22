@@ -179,6 +179,43 @@ export function propOutline(o: MapObject, textures: PropTextures): [number, numb
   return textures.outline(o.sprite!).map(([u, v]) => objectPoint(o, [u * w, v * h]));
 }
 
+/** A prop that blocks light (design/hierarchy.md, Prop shadows): its center and convex outline, tiles. */
+export interface PropOccluder {
+  pos: [number, number];
+  points: [number, number][];
+}
+
+/** Whether (x, y) is inside a convex outline. */
+export function inside(points: [number, number][], x: number, y: number) {
+  let sign = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = points[i];
+    const [bx, by] = points[(i + 1) % points.length];
+    const c = Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
+    if (c === 0) continue;
+    if (sign !== 0 && c !== sign) return false;
+    sign = c;
+  }
+  return true;
+}
+
+/**
+ * Whether another prop stands on the line from `o`'s center to (x, y), so `o` is in its shadow as a
+ * whole. Props standing on one another (a center inside the other's outline) don't shade each other.
+ */
+export function propShaded(o: PropOccluder, others: PropOccluder[], x: number, y: number) {
+  const [px, py] = o.pos;
+  const side = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  return others.some((c) => {
+    if (c === o || inside(c.points, px, py) || inside(o.points, ...c.pos)) return false;
+    return c.points.some(([ax, ay], i) => {
+      const [bx, by] = c.points[(i + 1) % c.points.length];
+      // `>` on both corners, so a line right through a corner still crosses one of its two edges.
+      return side(px, py, x, y, ax, ay) > 0 !== side(px, py, x, y, bx, by) > 0 && side(ax, ay, bx, by, px, py) * side(ax, ay, bx, by, x, y) < 0;
+    });
+  });
+}
+
 /** Places a sprite for an object: centered on its position, rotated and scaled. */
 export function placeSprite(s: Sprite, o: MapObject, textures: PropTextures) {
   const t = (s.texture = textures.get(o.sprite!));

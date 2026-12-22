@@ -22,7 +22,7 @@ import { EffectsTab } from "./tabs/EffectsTab";
 import { AreasTab } from "./tabs/AreasTab";
 import { ConfigTab } from "./tabs/ConfigTab";
 import { LayersPanel } from "./layers/LayersPanel";
-import { AreaDialog } from "./AreaDialog";
+import { AreaPanel } from "./AreaPanel";
 import { Toolbar } from "./editor/Toolbar";
 import {
   brushShape,
@@ -36,7 +36,7 @@ import { useEditorKeys } from "./editor/useEditorKeys";
 import { api, connect } from "./map/api";
 import { MapMirror } from "./map/mirror";
 import type { LayerMirror } from "./map/mirror";
-import type { AreaId, ObjectDraft, ObjectId } from "./map/types";
+import type { ObjectDraft, ObjectId } from "./map/types";
 import "./App.css";
 
 const TABS = [
@@ -77,7 +77,8 @@ function App({ onHome }: Props) {
   const [onStartPlace] = useState(
     () => (draft: ObjectDraft) => dispatch({ type: "placeStart", draft }),
   );
-  const [areaDialog, setAreaDialog] = useState<AreaId | null>(null);
+  // The selected area's panel at the map's left edge; it follows the selection (design/areas.md, Editor).
+  const [areaPanel, setAreaPanel] = useState(false);
   const [status, setStatus] = useState("");
   const [mapName, setMapName] = useState("");
 
@@ -184,9 +185,13 @@ function App({ onHome }: Props) {
         }}
         showAreas={view.areas}
         roofs={view.roofs}
-        onSelectArea={(id) => {
+        onPickArea={(id) => {
           dispatch({ type: "area", id, from: "map" });
-          if (id !== null) setStatus("");
+          setStatus("");
+        }}
+        onDetectArea={(id) => {
+          dispatch({ type: "areaDetected", id });
+          setStatus("");
         }}
         onStatus={setStatus}
         viewRef={viewRef}
@@ -331,7 +336,11 @@ function App({ onHome }: Props) {
               mirror={mirror}
               selected={selectedArea}
               onSelect={(id) => dispatch({ type: "area", id, from: "tab" })}
-              onOpen={setAreaDialog}
+              onDeleted={() => dispatch({ type: "deleted" })}
+              onOpen={(id) => {
+                dispatch({ type: "area", id, from: "tab" });
+                setAreaPanel(true);
+              }}
               overlay={view.areas}
               onToggleOverlay={() => dispatch({ type: "view", flag: "areas" })}
               run={run}
@@ -345,13 +354,15 @@ function App({ onHome }: Props) {
         </div>
       </aside>
 
-      {areaDialog !== null && (
-        <AreaDialog
-          key={areaDialog}
+      {areaPanel && selectedArea !== null && tab === "areas" && (
+        <AreaPanel
+          key={selectedArea}
           mirror={mirror}
-          id={areaDialog}
+          id={selectedArea}
+          state={state}
+          dispatch={dispatch}
           run={run}
-          onClose={() => setAreaDialog(null)}
+          onClose={() => setAreaPanel(false)}
         />
       )}
     </div>
