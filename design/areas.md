@@ -154,8 +154,7 @@ Areas  (A)                       [👁]     Area: Tavern                    [x] 
 | Eye button in the Areas panel header | Shows or hides the area overlay: every area's cells in its color (35%), the selected one outlined. On by default while in Areas mode. |
 | Click an area row (or A) | Selects it and enters Areas mode: the draw tools now paint that area's cells. |
 | Gear on a row, or double-click a row | Selects the area and opens its panel, docked at the map's top left so the map stays usable. It follows the selection (another row or the picker switches it) and hides when nothing is selected or another tab opens; X closes it, Esc deselects. A room's panel has the cell tools, its name and Open, and says light and roof come from its building. |
-| Panel: Add Brush / Box / Room | Paint, Rectangle or Bucket (detect a closed room) into this area; they set the left toolbar's tool, which still works too. |
-| Panel: Remove Brush / Box / Piece | Erase, Rectangle erase, or Bucket erase (one connected piece) on this area's cells only. |
+| Panel: Brush / Eraser | Paints cells into this area, or erases this area's cells only, one cell at a time; they set the left toolbar's free brush. Rectangle and Bucket stay on the left toolbar. |
 | Door on a row | Toggles Open: reveals that room (or the whole building). |
 | Drag a row onto another row | Makes it a room of that area (of that room's building, if dropped on a room). Dropped on the panel outside the rows: back to the top level. |
 | Paint / Rectangle | Adds cells to the selected area. Disabled with no area selected. |

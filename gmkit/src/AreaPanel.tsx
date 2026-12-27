@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Eraser, PaintBucket, Paintbrush, SquareDashed, X } from "lucide-react";
+import { Eraser, Paintbrush, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api } from "./map/api";
 import { CheckButton } from "./CheckButton";
@@ -7,7 +7,7 @@ import { hex } from "./tabs/LightsTab";
 import { pieceCount } from "./canvas/areas";
 import type { MapMirror } from "./map/mirror";
 import type { Area, AreaId, LibraryId } from "./map/types";
-import type { EditorEvent, EditorState, Mode, Shape } from "./editor/state";
+import type { EditorEvent, EditorState, Mode } from "./editor/state";
 
 interface Props {
   mirror: MapMirror;
@@ -18,14 +18,10 @@ interface Props {
   onClose(): void;
 }
 
-/** The cell tools: [mode, shape, icon, label, tooltip]. They set the left toolbar's tool. */
-const TOOLS: [Mode, Shape, LucideIcon, string, string][] = [
-  ["paint", "free", Paintbrush, "Brush", "Paint cells into this area"],
-  ["paint", "rect", SquareDashed, "Box", "Drag a box of cells into this area"],
-  ["paint", "fill", PaintBucket, "Room", "Click inside a room closed by walls to add all of it"],
-  ["erase", "free", Eraser, "Brush", "Erase cells from this area; other areas are left alone (or right drag)"],
-  ["erase", "rect", SquareDashed, "Box", "Drag a box to erase this area's cells inside it"],
-  ["erase", "fill", PaintBucket, "Piece", "Click a piece of this area to remove it whole"],
+/** The cell tools: [mode, icon, label, tooltip]. They set the left toolbar's free brush. */
+const TOOLS: [Mode, LucideIcon, string, string][] = [
+  ["paint", Paintbrush, "Brush", "Paint cells into this area"],
+  ["erase", Eraser, "Eraser", "Erase cells from this area; other areas are left alone (or right drag)"],
 ];
 
 /**
@@ -97,22 +93,20 @@ export function AreaPanel({ mirror, id, state, dispatch, run, onClose }: Props) 
         </header>
 
         <section className="cell-tools">
-          {(["paint", "erase"] as const).map((mode) => (
-            <div className="field" key={mode}>
-              <span className="prop">{mode === "paint" ? "Add" : "Remove"}</span>
-              {TOOLS.filter(([m]) => m === mode).map(([m, shape, Icon, label, title]) => (
-                <button
-                  key={shape}
-                  className={`cell-tool ${mode} ${tool?.shape === shape && state.mode === m ? "on" : ""}`}
-                  title={title}
-                  onClick={() => dispatch({ type: "drawTool", mode: m, shape })}
-                >
-                  <Icon size={15} />
-                  {label}
-                </button>
-              ))}
-            </div>
-          ))}
+          <div className="field">
+            <span className="prop">Cells</span>
+            {TOOLS.map(([mode, Icon, label, title]) => (
+              <button
+                key={mode}
+                className={`cell-tool ${mode} ${tool?.shape === "free" && state.mode === mode ? "on" : ""}`}
+                title={title}
+                onClick={() => dispatch({ type: "drawTool", mode, shape: "free" })}
+              >
+                <Icon size={15} />
+                {label}
+              </button>
+            ))}
+          </div>
           <p className="note">The outline shows where the area really ends: walls count up to where light stops.</p>
         </section>
 
