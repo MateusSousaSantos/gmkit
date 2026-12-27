@@ -262,7 +262,7 @@ pub fn run() {
             if terrains.is_empty() {
                 return Err("no terrains: add entries to src-tauri/library/terrain/terrains.json".into());
             }
-            app.manage(Mutex::new(Editor::new(terrains).with_walls(library.default_walls())));
+            app.manage(Mutex::new(Editor::new(terrains).with_walls(library.default_walls()).with_grass(library.default_grass())));
             app.manage(Mutex::new(library));
             let config_dir = app.path().app_config_dir()?;
             let settings = Settings::load(&config_dir);

@@ -4,9 +4,10 @@
 //! read-only) and images the user imports into the app data folder (id =
 //! content hash). Built-in terrains are listed in `terrain/terrains.json`,
 //! built-in wall types in `wall/walls.json`, built-in props in `props/props.json`,
-//! particle effect presets in `effects/effects.json` (design/particles.md).
+//! particle effect presets in `effects/effects.json` (design/particles.md),
+//! grass types in `grass/grass.json` (design/grass.md).
 
-use crate::map::{LibraryId, LightAnim, ObjLight, ObjParticles, Terrain, WallType, MAX_PARTICLE_RADIUS};
+use crate::map::{GrassType, LibraryId, LightAnim, ObjLight, ObjParticles, Terrain, WallType, MAX_GRASS_TYPES, MAX_PARTICLE_RADIUS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -17,6 +18,9 @@ const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
 const WALL_MANIFEST: &str = "wall/walls.json";
 const PROP_MANIFEST: &str = "props/props.json";
 const EFFECT_MANIFEST: &str = "effects/effects.json";
+const GRASS_MANIFEST: &str = "grass/grass.json";
+/// A grass sheet is a strip of 32×32 tuft drawings.
+const TUFT_PX: u32 = 32;
 /// A wall atlas is 4×4 sprites of 32, one per vertex mask (design/walls.md).
 const WALL_ATLAS_PX: (u32, u32) = (128, 128);
 /// A terrain atlas is a 4×4 sheet of 32×32 sprites.
@@ -34,6 +38,8 @@ pub enum AssetKind {
     NormalMap,
     /// A particle effect preset; `file` is its particle sprite (design/particles.md).
     Effect,
+    /// A strip of still tuft drawings (design/grass.md).
+    Grass,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -229,6 +235,19 @@ struct TerrainDef {
     flip: bool,
 }
 
+/// One entry of `grass/grass.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrassDef {
+    /// Stable slug; the library id is `builtin:grass/<id>`.
+    id: String,
+    name: String,
+    /// PNG next to the manifest: 32×32 drawings side by side, the tuft's base at each one's bottom center.
+    file: String,
+    /// `#rrggbb`, shown while the sheet is missing.
+    color: Option<String>,
+}
+
 /// One entry of `wall/walls.json`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -319,6 +338,8 @@ pub struct Library {
     terrains: Vec<Terrain>,
     /// Manifest wall types in order (bottom to top): the wall types for new layers.
     walls: Vec<WallType>,
+    /// Manifest grass types in order: the grass types for new layers.
+    grass: Vec<GrassType>,
 }
 
 impl Library {
@@ -332,9 +353,10 @@ impl Library {
         let mut builtin = BTreeMap::new();
         let terrains = load_manifest(builtin_dir, &mut builtin)?;
         let walls = load_wall_manifest(builtin_dir, &mut builtin)?;
+        let grass = load_grass_manifest(builtin_dir, &mut builtin)?;
         load_effect_manifest(builtin_dir, &mut builtin)?;
         load_prop_manifest(builtin_dir, &mut builtin)?;
-        Ok(Self { dir, entries, builtin, terrains, walls })
+        Ok(Self { dir, entries, builtin, terrains, walls, grass })
     }
 
     pub fn default_terrains(&self) -> Vec<Terrain> {
@@ -343,6 +365,10 @@ impl Library {
 
     pub fn default_walls(&self) -> Vec<WallType> {
         self.walls.clone()
+    }
+
+    pub fn default_grass(&self) -> Vec<GrassType> {
+        self.grass.clone()
     }
 
     pub fn entries(&self) -> BTreeMap<LibraryId, LibraryEntry> {
@@ -452,6 +478,34 @@ fn load_wall_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
         walls.push(WallType { id: index as u16, name: d.name, atlas: Some(id), color, tag: d.tag });
     }
     Ok(walls)
+}
+
+/// Reads the grass manifest into library entries and the default grass types.
+/// A missing manifest means no built-in grass.
+fn load_grass_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<Vec<GrassType>, String> {
+    let path = builtin_dir.join(GRASS_MANIFEST);
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(Vec::new()) };
+    let defs: Vec<GrassDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if defs.len() > MAX_GRASS_TYPES {
+        return Err(format!("{}: at most {MAX_GRASS_TYPES} grass types", path.display()));
+    }
+    let mut grass = Vec::with_capacity(defs.len());
+    for (index, d) in defs.into_iter().enumerate() {
+        let bad = |why: &str| format!("{}: grass \"{}\" {why}", path.display(), d.id);
+        let id = builtin_id("grass", &d.id, out).map_err(&bad)?;
+        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
+        let file = path.parent().unwrap().join(&d.file);
+        // A missing sheet falls back to the color, like other art in progress.
+        if let Ok(bytes) = fs::read(&file) {
+            if !matches!(png_size(&bytes), Some((w, TUFT_PX)) if w > 0 && w % TUFT_PX == 0) {
+                return Err(bad("needs a PNG strip of 32×32 drawings (32 px high)"));
+            }
+        }
+        let entry = LibraryEntry { name: d.name.clone(), kind: AssetKind::Grass, file: file.to_string_lossy().into_owned(), color: Some(color), ..LibraryEntry::default() };
+        out.insert(id.clone(), entry);
+        grass.push(GrassType { id: index as u8 + 1, name: d.name, atlas: Some(id), color });
+    }
+    Ok(grass)
 }
 
 /// Reads the prop manifest into library entries. A missing manifest means no built-in props.
@@ -653,6 +707,7 @@ mod tests {
         let lib = Library::open(std::env::temp_dir().join("gmkit-test-lib-shipped"), Path::new("library")).unwrap();
         assert!(!lib.default_terrains().is_empty());
         assert!(!lib.default_walls().is_empty());
+        assert!(!lib.default_grass().is_empty());
         assert!(lib.entries().values().any(|e| e.kind == AssetKind::Prop));
         assert!(lib.entries().values().any(|e| e.kind == AssetKind::Effect));
     }
@@ -750,6 +805,22 @@ mod tests {
             fs::write(root.join("effects/effects.json"), bad).unwrap();
             assert!(Library::open(root.join("lib"), &root).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn grass_sheets_are_checked() {
+        let root = std::env::temp_dir().join("gmkit-test-grass-manifest");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("grass")).unwrap();
+        let manifest = r##"[{ "id": "short", "name": "Short", "file": "short.png", "color": "#5f6414" }, { "id": "tall", "name": "Tall", "file": "missing.png" }]"##;
+        fs::write(root.join("grass/grass.json"), manifest).unwrap();
+        fs::write(root.join("grass/short.png"), png_header(128, 32)).unwrap();
+        let lib = Library::open(root.join("lib"), &root).unwrap();
+        let ids: Vec<_> = lib.default_grass().into_iter().map(|g| (g.id, g.atlas.unwrap(), g.color)).collect();
+        assert_eq!(ids, [(1, "builtin:grass/short".into(), 0x5f6414), (2, "builtin:grass/tall".into(), 0x808080)]);
+        assert_eq!(lib.entries()["builtin:grass/short"].kind, AssetKind::Grass);
+        fs::write(root.join("grass/short.png"), png_header(100, 32)).unwrap();
+        assert!(Library::open(root.join("lib"), &root).is_err(), "not whole drawings");
     }
 
     #[test]

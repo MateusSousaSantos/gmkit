@@ -13,6 +13,7 @@ const KEYS: Record<string, EditorEvent> = {
   g: { type: "toolKey", tool: "fill" },
   i: { type: "picker" },
   w: { type: "target", target: "walls" },
+  t: { type: "target", target: "grass" },
   p: { type: "target", target: "props" },
   l: { type: "target", target: "lights" },
   f: { type: "target", target: "effects" },

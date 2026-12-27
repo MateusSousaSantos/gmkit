@@ -507,6 +507,13 @@ button.on {
   background-repeat: no-repeat;
 }
 
+/* Grass (design/grass.md): the type's first drawing. */
+.grass-swatch {
+  background-size: auto 100%;
+  background-position: 0 0;
+  background-color: #2a2d33;
+}
+
 .map-name {
   margin-right: 2px;
   font-weight: 600;

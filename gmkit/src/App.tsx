@@ -40,7 +40,7 @@ import type { ObjectDraft, ObjectId } from "./map/types";
 import "./App.css";
 
 const TABS = [
-  ["tiles", Grid2x2, "Tiles", "Terrains and walls"],
+  ["tiles", Grid2x2, "Tiles", "Terrains, grass and walls"],
   ["props", Armchair, "Props", "Props (P)"],
   ["lights", Flame, "Lights", "Lights (L)"],
   ["effects", Sparkles, "Effects", "Particle effects (F)"],
@@ -59,7 +59,7 @@ function App({ onHome }: Props) {
   const [layers, setLayers] = useState<LayerMirror[]>([]);
   // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
   const [state, dispatch] = useReducer(reduce, initialState);
-  const { mode, target, tab, terrain, wallType, snap, placing, view } = state;
+  const { mode, target, tab, terrain, wallType, grassType, grassBrush, snap, placing, view } = state;
   const layerId = state.layer;
   const selectedObject = state.object;
   const selectedArea = state.area;
@@ -179,6 +179,7 @@ function App({ onHome }: Props) {
           shape: brushShape(state),
           target,
           wall: mode === "paint" ? { ty: wallType } : null,
+          grass: { type: grassType, ...grassBrush },
           snap,
           area: selectedArea,
           erase: mode === "erase",
@@ -208,6 +209,7 @@ function App({ onHome }: Props) {
         }}
         onPick={(layer, t) => dispatch({ type: "terrain", id: t, layer })}
         onPickWall={(layer, w) => dispatch({ type: "wall", id: w.ty, layer })}
+        onPickGrass={(layer, id) => dispatch({ type: "grass", id, layer })}
       />
 
       {target === "areas" && state.tool.kind !== "none" && (
@@ -297,6 +299,10 @@ function App({ onHome }: Props) {
               painting={paintingTarget(state)}
               onPickTerrain={(id) => dispatch({ type: "terrain", id })}
               onPickWall={(id) => dispatch({ type: "wall", id })}
+              grassType={grassType}
+              grassBrush={grassBrush}
+              onPickGrass={(id) => dispatch({ type: "grass", id })}
+              onGrassBrush={(brush) => dispatch({ type: "grassBrush", brush })}
               run={run}
             />
           </div>

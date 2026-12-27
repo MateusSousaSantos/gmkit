@@ -24,7 +24,7 @@ stateDiagram-v2
     Fill --> Free: B / E, mode already matches, or walls to paint
   }
   Draw --> None: click selected tool
-  None --> Draw: B, E, R, G, W, P, L, F, A, a tool button or a tab
+  None --> Draw: B, E, R, G, W, T, P, L, F, A, a tool button or a tab
   Draw --> Pick: I / picker button
   None --> Pick: I / picker button
   Pick --> Draw: I again (back to last tool), a pick, B / E (free brush), R, G
@@ -33,8 +33,9 @@ stateDiagram-v2
 ```
 
 - B / E on Rectangle or Bucket switches the mode first; pressing again moves to the free brush.
-- Choosing a terrain, wall or area, dragging a prop, light or effect card (even if cancelled), W, P, L, F, A and every tab but Config switch to paint mode: Rectangle and Bucket stay, anything else becomes the free brush. Selecting an object does too, unless there is no tool.
+- Choosing a terrain, wall, grass or area, dragging a prop, light or effect card (even if cancelled), W, T, P, L, F, A and every tab but Config switch to paint mode: Rectangle and Bucket stay, anything else becomes the free brush. Selecting an object does too, unless there is no tool.
 - Walls have no bucket paint: G does nothing there, and arriving with the Bucket gives the free brush. The bucket still erases walls.
+- Grass has only the free brush: R and G do nothing there, and arriving with either gives the free brush.
 - Holding Alt shows the picker without leaving the current tool; what it picks follows the rule above.
 - A pick that hits nothing changes nothing.
 - A detected room is selected and the tool stays. Deleting an area or object also keeps the tool.
@@ -42,7 +43,7 @@ stateDiagram-v2
 
 ## Target and tab
 
-Target (tiles, walls, props, lights, effects, areas) is an orthogonal region: W, P, L, F, A, picking, selecting and the tabs set it. The tab is derived on each change (walls open Tiles). Config only changes the tab. Props, Lights and Effects act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light, Effects for a bare effect ([hierarchy.md](hierarchy.md)), and inside any of the three the tab stays. Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay. Picking an area while in Config opens Areas.
+Target (tiles, walls, grass, props, lights, effects, areas) is an orthogonal region: W, T, P, L, F, A, picking, selecting and the tabs set it. The tab is derived on each change (walls and grass open Tiles). Config only changes the tab. Props, Lights and Effects act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light, Effects for a bare effect ([hierarchy.md](hierarchy.md)), and inside any of the three the tab stays. Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay. Picking an area while in Config opens Areas.
 
 ```mermaid
 stateDiagram-v2

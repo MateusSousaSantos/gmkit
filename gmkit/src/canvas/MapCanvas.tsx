@@ -5,7 +5,8 @@ import { MapView } from "./MapView";
 import { api } from "../map/api";
 import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, TerrainId } from "../map/types";
+import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, GrassTypeId, LayerId, MapObject, ObjectDraft, ObjectId, SlotChange, SlotCoord, TerrainId } from "../map/types";
+import { SLOTS_PER_TILE, brushSlots, dabs, tileSlots } from "../map/grass";
 import { isTyping } from "../editor/useEditorKeys";
 import { cellPieces, connectedWalls, edgeKey, nearestEdge, rectOutline, samplePath, vertexPath, wallAt } from "./walls";
 
@@ -16,18 +17,20 @@ export interface Brush {
   /** Freehand strokes, a dragged rectangle, a flood fill bounded by the view, the terrain picker,
    * or no tool (the left button only moves props and lights). */
   shape: "free" | "rect" | "fill" | "pick" | "none";
-  /** Paint cells, draw edge walls along grid lines (design/walls.md), or select and edit props and lights
+  /** Paint cells, draw edge walls along grid lines (design/walls.md), brush grass (design/grass.md), or select and edit props and lights
    * (design/hierarchy.md); both of those act on any object. */
-  target: "tiles" | "walls" | "props" | "lights" | "effects" | "areas";
+  target: "tiles" | "walls" | "grass" | "props" | "lights" | "effects" | "areas";
   /** Wall placed by the left button in walls mode (a click places a single on a corner, a drag places walls);
    * `null` erases. Erasing works on cells in both modes and removes only their tiles (and the props on them);
    * an erase (freehand, rectangle or bucket) that starts on a wall or single removes only wall pieces. */
   wall: EdgeWall | null;
+  /** Grass mode: the type painted, the brush radius in tiles and the share of slots it fills. */
+  grass: { type: GrassTypeId; size: number; density: number };
   /** Objects snap to the grid and radii to whole tiles; otherwise they move freely. */
   snap: boolean;
   /** Areas mode (design/areas.md): the selected area, which Paint and Rectangle add cells to. */
   area: AreaId | null;
-  /** Areas mode: Erase removes cells from their area; the bucket then clears one area's connected cells. */
+  /** Erase mode. In areas it removes cells from their area; the bucket then clears one area's connected cells. */
   erase: boolean;
 }
 
@@ -53,6 +56,8 @@ interface Props {
   onPick(layer: LayerId, terrain: TerrainId): void;
   /** The picker hit a wall piece on `layer` while drawing walls. */
   onPickWall(layer: LayerId, wall: EdgeWall): void;
+  /** The picker hit a tuft on `layer` while painting grass. */
+  onPickGrass(layer: LayerId, type: GrassTypeId): void;
   /** Area overlay toggle (design/areas.md). */
   showAreas: boolean;
   /** Roofs toggle. */
@@ -144,6 +149,7 @@ export function MapCanvas(props: Props) {
           () => brushRef.current,
           (l, t) => onPickRef.current(l, t),
           (l, w) => onPickWallRef.current(l, w),
+          (l, t) => areaCallbacks.current.onPickGrass(l, t),
           () => selectedRef.current,
           (id) => onSelectObjectRef.current(id),
           (id) => areaCallbacks.current.onPickArea(id),
@@ -228,6 +234,7 @@ function attachInput(
   getBrush: () => Brush,
   onPick: (layer: LayerId, terrain: TerrainId) => void,
   onPickWall: (layer: LayerId, wall: EdgeWall) => void,
+  onPickGrass: (layer: LayerId, type: GrassTypeId) => void,
   getSelected: () => ObjectId | null,
   onSelectObject: (id: ObjectId | null) => void,
   onPickArea: (id: AreaId) => void,
@@ -243,6 +250,8 @@ function attachInput(
     cells: Map<string, Cell>;
     /** Objects removed by erasing the cells under them, with their index for rollback. */
     objects: Map<ObjectId, { object: MapObject; index: number }>;
+    /** Grass removed with the cells under it. */
+    grass: Map<string, SlotChange>;
     start: [number, number];
     last: [number, number];
   } | null = null;
@@ -261,6 +270,8 @@ function attachInput(
   /** An erase that started on a wall: removes only wall pieces. Freehand takes those it passes over;
    * a rectangle (`rect` = start cell) takes those on the cells it covers. */
   let wallErase: { layer: LayerId; edges: Map<string, EdgeChange>; last: [number, number]; rect?: [number, number] } | null = null;
+  /** Brushing grass; type 0 erases every type (design/grass.md). */
+  let grassStroke: { layer: LayerId; type: GrassTypeId; slots: Map<string, SlotChange>; last: [number, number] } | null = null;
   /** Painting or erasing area cells (design/areas.md); `value` is the area painted, `null` erases. */
   let areaStroke: {
     value: AreaId | null;
@@ -468,6 +479,49 @@ function attachInput(
     }
   };
 
+  /** The active layer's tuft nearest the point (within half a tile) if there is one, else the topmost visible layer's. */
+  const pickGrassAt = (px: number, py: number) => {
+    const [i, j] = [Math.floor(px * SLOTS_PER_TILE), Math.floor(py * SLOTS_PER_TILE)];
+    const near: SlotCoord[] = [];
+    for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) near.push([i + x, j + y]);
+    near.sort((a, b) => Math.hypot(a[0] - i, a[1] - j) - Math.hypot(b[0] - i, b[1] - j));
+    const active = mirror.layer(getBrush().layer);
+    for (const l of [active, ...[...mirror.layers].reverse().filter((l) => l.visible)]) {
+      const slot = l && near.find((s) => mirror.getGrass(l, s));
+      if (slot) return onPickGrass(l!.id, mirror.getGrass(l!, slot));
+    }
+  };
+
+  // Optimistic, like `paint`.
+  const setSlot = (s: { layer: LayerId }, slots: Map<string, SlotChange>, pos: SlotCoord, type: GrassTypeId) => {
+    const old = mirror.getGrass(s.layer, pos);
+    if (old === type) return;
+    const key = `${pos[0]},${pos[1]}`;
+    const change = slots.get(key);
+    if (change) change.new = type;
+    else slots.set(key, { pos, old, new: type });
+    mirror.setGrass(s.layer, pos, type);
+  };
+
+  const dabGrass = (at: [number, number]) => {
+    const s = grassStroke!;
+    const { size, density } = getBrush().grass;
+    for (const p of at === s.last ? [at] : dabs(s.last, at, size))
+      for (const slot of brushSlots(p, size, s.type ? density : null)) setSlot(s, s.slots, slot, s.type);
+    s.last = at;
+  };
+
+  const commitGrass = () => {
+    const s = grassStroke;
+    grassStroke = null;
+    if (!s?.slots.size) return;
+    const slots = [...s.slots.values()];
+    api.apply({ type: "PaintGrass", layer: s.layer, slots }).catch((err) => {
+      onStatus(String(err));
+      for (const c of slots) mirror.setGrass(s.layer, c.pos, c.old);
+    });
+  };
+
   // Optimistic, like `paint`.
   const paintEdge = (edge: EdgeCoord, wall: EdgeWall | null, s: { layer: LayerId; edges: Map<string, EdgeChange> } = wallStroke!) => {
     const key = edgeKey(edge);
@@ -550,8 +604,9 @@ function attachInput(
     if (cell) cell.new = s.terrain;
     else s.cells.set(key, { pos: [x, y], old: mirror.get(s.layer, x, y), new: s.terrain });
     mirror.set(s.layer, x, y, s.terrain);
-    // Erasing a cell also removes the props and lights on it; walls and singles stay.
+    // Erasing a cell also removes the grass, props and lights on it; walls and singles stay.
     if (s.terrain === null) {
+      for (const slot of tileSlots(x, y)) setSlot(s, s.grass, slot, 0);
       const objects = mirror.layer(s.layer)?.objects ?? [];
       for (const o of objects.filter((o) => Math.floor(o.pos[0]) === x && Math.floor(o.pos[1]) === y)) {
         s.objects.set(o.id, { object: o, index: objects.indexOf(o) });
@@ -563,17 +618,20 @@ function attachInput(
 
   const commit = () => {
     if (!stroke) return;
-    const { layer, cells, objects } = stroke;
+    const { layer, cells, objects, grass } = stroke;
     stroke = null;
     const list = [...cells.values()];
     const parts: Command[] = [];
     if (list.length) parts.push({ type: "PaintCells", layer, cells: list });
+    const slots = [...grass.values()];
+    if (slots.length) parts.push({ type: "PaintGrass", layer, slots });
     for (const { object } of objects.values()) parts.push({ type: "EditObject", layer, index: 0, old: object, new: null });
     if (!parts.length) return;
-    // Tiles and props erased together are one undo step.
+    // Tiles, grass and props erased together are one undo step.
     api.apply(parts.length === 1 ? parts[0] : { type: "Batch", commands: parts }).catch((err) => {
       console.error("paint rejected:", err);
       for (const c of list) mirror.set(layer, c.pos[0], c.pos[1], c.old);
+      for (const c of slots) mirror.setGrass(layer, c.pos, c.old);
       // Back in their old places: later removals had lower indices shifted, so restore in reverse.
       for (const { object, index } of [...objects.values()].reverse()) mirror.setObject(layer, object.id, object, index);
     });
@@ -594,6 +652,7 @@ function attachInput(
         const area = mirror.areaAt(...tile);
         if (area !== null) onPickArea(area);
       } else if (e.button === 0 && brush.target === "walls") pickWallAt(...view.screenToWorld(e.offsetX, e.offsetY));
+      else if (e.button === 0 && brush.target === "grass") pickGrassAt(...view.screenToWorld(e.offsetX, e.offsetY));
       else if (e.button === 0) pickAt(...tile);
       return;
     }
@@ -605,6 +664,11 @@ function attachInput(
     if (brush.target === "areas") return areaDown(e, tile);
     const layer = mirror.layer(brush.layer);
     if (!layer || layer.locked) return;
+    if (brush.target === "grass") {
+      const at = view.screenToWorld(e.offsetX, e.offsetY);
+      grassStroke = { layer: layer.id, type: e.button === 2 || brush.erase ? 0 : brush.grass.type, slots: new Map(), last: at };
+      return dabGrass(at);
+    }
     if (brush.target === "walls" && e.button === 0 && brush.wall) {
       const v = vertexAt(e);
       const wall = brush.wall;
@@ -631,7 +695,7 @@ function attachInput(
         return;
       }
     }
-    stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), objects: new Map(), start: tile, last: tile };
+    stroke = { layer: layer.id, terrain, shape: brush.shape, cells: new Map(), objects: new Map(), grass: new Map(), start: tile, last: tile };
     if (brush.shape === "free") paint(...tile);
     if (brush.shape === "fill") {
       for (const [x, y] of flood(mirror, layer, tile, view.visibleCells())) paint(x, y);
@@ -652,6 +716,14 @@ function attachInput(
     if ((b.target === "props" || b.target === "lights" || b.target === "effects") && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
       view.setHover(null);
       return objectMove(e);
+    }
+    if (grassStroke || (b.target === "grass" && !stroke && b.shape !== "pick" && !e.altKey)) {
+      updateCursor();
+      if (panning) return view.panBy(e.movementX, e.movementY);
+      const at = view.screenToWorld(e.offsetX, e.offsetY);
+      view.setHoverBrush(at, b.grass.size);
+      if (grassStroke) dabGrass(at);
+      return;
     }
     if (getBrush().target === "walls" && getBrush().wall && getBrush().shape !== "pick" && !e.altKey && !stroke && !wallErase) {
       updateCursor();
@@ -720,6 +792,7 @@ function attachInput(
       return commitWalls();
     }
     if (objectDrag) return objectUp();
+    if (grassStroke) return commitGrass();
     if (areaStroke) {
       const { start: a, last: b, rect } = areaStroke;
       if (rect) {

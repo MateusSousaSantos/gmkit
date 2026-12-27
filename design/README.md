@@ -58,6 +58,7 @@ flowchart LR
 | [normal-maps.md](normal-maps.md) | Prop normal maps: art convention, normal buffer, shading |
 | [particles.md](particles.md) | Placed particle effects (embers, smoke, fireflies…): presets, emitter part, rendering |
 | [weather.md](weather.md) | Map-wide rain, snow, fog and wind |
+| [grass.md](grass.md) | Animated grass brush |
 | [areas.md](areas.md) | Areas: indoor ambient, roofs, room detection |
 | [tile-variety.md](tile-variety.md) | Breaking up repeated tiles: noise tint, tile variants |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |

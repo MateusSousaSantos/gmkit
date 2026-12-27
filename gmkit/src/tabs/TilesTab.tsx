@@ -1,7 +1,9 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../map/api";
 import type { MapMirror, LayerMirror } from "../map/mirror";
-import type { Terrain, TerrainId, WallTypeId } from "../map/types";
+import type { GrassTypeId, Terrain, TerrainId, WallTypeId } from "../map/types";
+import type { EditorState } from "../editor/state";
+import { GrassSwatch } from "./GrassSwatch";
 import { TerrainSwatch } from "./TerrainSwatch";
 import { WallSwatch } from "./WallSwatch";
 import { VariantsButton } from "./VariantWeights";
@@ -13,14 +15,19 @@ interface Props {
   terrain: TerrainId;
   wallType: WallTypeId;
   /** What Paint currently paints, to highlight its swatch; null with no tool, while erasing or in another tab's mode. */
-  painting: "tiles" | "walls" | null;
+  painting: "tiles" | "walls" | "grass" | null;
+  grassType: GrassTypeId;
+  grassBrush: EditorState["grassBrush"];
   onPickTerrain(id: TerrainId): void;
   onPickWall(id: WallTypeId): void;
+  onPickGrass(id: GrassTypeId): void;
+  onGrassBrush(brush: Partial<EditorState["grassBrush"]>): void;
   run(p: Promise<unknown>): void;
 }
 
-/** Tiles tab: the selected layer's tileset (terrains with variants get a variants badge) and walls (design/editor-tools.md, Sidebar tabs). */
-export function TilesTab({ mirror, layer, terrain, wallType, painting, onPickTerrain, onPickWall, run }: Props) {
+/** Tiles tab: the selected layer's tileset (terrains with variants get a variants badge), grass and walls (design/editor-tools.md, Sidebar tabs). */
+export function TilesTab(props: Props) {
+  const { mirror, layer, terrain, wallType, painting, grassType, grassBrush, onPickTerrain, onPickWall, onPickGrass, onGrassBrush, run } = props;
   /** Asks for a 128×128 PNG, adds it to the shared library and assigns it to the terrain. */
   const importAtlas = async (t: Terrain) => {
     const path = await open({ filters: [{ name: "Terrain atlas (4×4 tiles of 32px)", extensions: ["png"] }] });
@@ -50,6 +57,32 @@ export function TilesTab({ mirror, layer, terrain, wallType, painting, onPickTer
             </div>
           </div>
         ))}
+      </section>
+
+      <section className="grass">
+        <h2>Grass</h2>
+        <div className="swatches">
+          {layer?.grass_types.map((g) => (
+            <GrassSwatch key={g.id} grass={g} selected={painting === "grass" && grassType === g.id} onSelect={() => onPickGrass(g.id)} />
+          ))}
+        </div>
+        <label className="field" title="Brush radius, in tiles">
+          <span className="prop">Size</span>
+          <input type="range" min={0.5} max={5} step={0.25} value={grassBrush.size} onChange={(e) => onGrassBrush({ size: Number(e.target.value) })} />
+          <span className="value">{grassBrush.size}</span>
+        </label>
+        <label className="field" title="How much of the ground the brush covers; painting again with more adds tufts">
+          <span className="prop">Density</span>
+          <input
+            type="range"
+            min={5}
+            max={100}
+            step={5}
+            value={Math.round(grassBrush.density * 100)}
+            onChange={(e) => onGrassBrush({ density: Number(e.target.value) / 100 })}
+          />
+          <span className="value">{Math.round(grassBrush.density * 100)}%</span>
+        </label>
       </section>
 
       <section className="walls">

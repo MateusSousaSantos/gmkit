@@ -23,7 +23,7 @@ struct Weather {
 |---|---|
 | In `MapSettings`, no new command | Map-wide like the time of day; undo, save and sync for free. |
 | Rain or snow, plus fog on its own axis | Foggy drizzle and a misty snowfall are common; two sliders cover every mix. |
-| Wind is shared by rain, snow, fog and particles marked `wind` | One drag makes the whole map lean the same way: slanted rain, drifting smoke, leaves blown along. |
+| Wind is shared by rain, snow, fog, grass and particles marked `wind` | One drag makes the whole map lean the same way: slanted rain, drifting smoke, leaves blown along. |
 | No automatic dimming of the sun (Mateus 2026-12-21) | The GM already sets light by the time of day and Sun & sky colors; weather changing it behind their back would fight a hand-tuned look. |
 | No snow cover or puddles on the ground | Ground is the GM's tiles; painting a snow terrain is clearer than a fake overlay. |
 

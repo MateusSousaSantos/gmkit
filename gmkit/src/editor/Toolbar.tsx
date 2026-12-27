@@ -1,9 +1,9 @@
 // Left toolbar (design/editor-tools.md): Paint, Erase, Rectangle, Bucket, picker.
 import { Eraser, PaintBucket, Paintbrush, Pipette, SquareDashed } from "lucide-react";
-import { activeButton, isPicking, type EditorEvent, type EditorState } from "./state";
+import { activeButton, isPicking, shapeAllowed, type EditorEvent, type EditorState } from "./state";
 
 export function Toolbar({ state, dispatch }: { state: EditorState; dispatch: (e: EditorEvent) => void }) {
-  const { mode, target } = state;
+  const { mode } = state;
   const active = activeButton(state);
   return (
     <aside className={`sidebar tools ${mode}`}>
@@ -22,7 +22,7 @@ export function Toolbar({ state, dispatch }: { state: EditorState; dispatch: (e:
         <button
           key={t}
           className={active === t ? "on" : ""}
-          disabled={t === "fill" && target === "walls" && mode === "paint"}
+          disabled={!shapeAllowed(state, t)}
           onClick={() => dispatch({ type: "toolButton", tool: t })}
           title={`${title}: ${mode === "paint" ? "paints" : "erases"}; Paint/Erase switch it`}
         >

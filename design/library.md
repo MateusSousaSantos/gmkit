@@ -10,6 +10,8 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
   terrain/<file>.png           #   id builtin:terrain/<manifest id>
   wall/walls.json              #   wall type manifest, see below
   wall/<file>.png              #   id builtin:wall/<manifest id>
+  grass/grass.json             #   grass manifest, see below
+  grass/<file>.png             #   id builtin:grass/<manifest id>
   props/props.json             #   prop manifest, see below
   props/<file>.png             #   id builtin:props/<manifest id>
 <app data>/library/            # user imports (Windows: %APPDATA%\com.msantos.gmkit\library)
@@ -21,7 +23,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 |---|---|
 | Built-in art is versioned with the code and bundled as Tauri resources | Default terrains look right on every install, and the art is saved and reviewed with the code. |
 | Built-in ids are names, not hashes | Redrawing `grass.png` updates every map that uses it. |
-| Terrains, walls and props each need a manifest entry | An entry carries data an image can't (name, tag, color, a prop's light). |
+| Terrains, walls, grass and props each need a manifest entry | An entry carries data an image can't (name, tag, color, a prop's light). |
 | User import ids are the content hash | Importing the same PNG twice is a no-op, and the id is the same on every machine. |
 | `library.ron` is written to a temp file, then renamed | Same crash safety as map saves. |
 
@@ -56,6 +58,10 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 ## Wall manifest
 
 `wall/walls.json` lists the built-in wall types with the fields `id`, `name`, `file`, `tag`, `color`, under the same rules as the terrain manifest. New layers get every wall type, and saved maps gain missing ones on load. A wall atlas is 128×128 (layout in [walls.md](walls.md#atlas-16-sprites-per-wall-type)).
+
+## Grass manifest
+
+`grass/grass.json` lists the grass types with the fields `id`, `name`, `file`, `color`, under the same rules as the terrain manifest. New layers get every type, and saved maps gain missing ones on load. A sheet is one row of 32×32 cells, one drawing per cell ([grass.md](grass.md#look)).
 
 ## Prop manifest
 

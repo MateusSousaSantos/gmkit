@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, Terrain, TerrainId, TileCoord};
+use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, GrassTypeId, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, SlotCoord, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -16,6 +16,14 @@ pub struct EdgeChange {
     pub edge: EdgeCoord,
     pub old: Option<EdgeWall>,
     pub new: Option<EdgeWall>,
+}
+
+/// One grass slot; type 0 = empty (design/grass.md).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SlotChange {
+    pub pos: SlotCoord,
+    pub old: GrassTypeId,
+    pub new: GrassTypeId,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,6 +46,8 @@ pub enum Command {
     PaintCells { layer: LayerId, cells: Vec<Cell> },
     /// Places, changes or erases edge walls and singles (design/walls.md).
     PaintEdges { layer: LayerId, edges: Vec<EdgeChange> },
+    /// Paints or erases grass (design/grass.md).
+    PaintGrass { layer: LayerId, slots: Vec<SlotChange> },
     AddLayer { index: usize, layer: Layer },
     RemoveLayer { index: usize, layer: Layer },
     ReorderLayer { from: usize, to: usize },
@@ -145,6 +155,31 @@ impl Command {
                     return Ok(None);
                 }
                 Self::PaintEdges { layer, edges: merged }
+            }
+            Self::PaintGrass { layer, slots } => {
+                let target = map.layer(layer).ok_or("unknown layer")?;
+                if target.locked {
+                    return Err("layer is locked".into());
+                }
+                let mut index: HashMap<SlotCoord, usize> = HashMap::new();
+                let mut merged: Vec<SlotChange> = Vec::with_capacity(slots.len());
+                for SlotChange { pos, new, .. } in slots {
+                    if new != 0 && !target.grass_types.iter().any(|t| t.id == new) {
+                        return Err("unknown grass type".into());
+                    }
+                    match index.get(&pos) {
+                        Some(&i) => merged[i].new = new,
+                        None => {
+                            index.insert(pos, merged.len());
+                            merged.push(SlotChange { pos, old: target.grass_at(pos), new });
+                        }
+                    }
+                }
+                merged.retain(|s| s.old != s.new);
+                if merged.is_empty() {
+                    return Ok(None);
+                }
+                Self::PaintGrass { layer, slots: merged }
             }
             Self::AddLayer { index, mut layer } => {
                 if index > count {
@@ -372,6 +407,12 @@ impl Command {
                     layer.set_wall(e.edge, e.new);
                 }
             }
+            Self::PaintGrass { layer, slots } => {
+                let layer = map.layer_mut(*layer).expect("prepared command");
+                for s in slots {
+                    layer.set_grass(s.pos, s.new);
+                }
+            }
             Self::AddLayer { index, layer } => map.layers.insert(*index, layer.clone()),
             Self::RemoveLayer { index, .. } => {
                 map.layers.remove(*index);
@@ -433,6 +474,10 @@ impl Command {
             Self::PaintEdges { layer, edges } => Self::PaintEdges {
                 layer,
                 edges: edges.into_iter().map(|e| EdgeChange { edge: e.edge, old: e.new, new: e.old }).collect(),
+            },
+            Self::PaintGrass { layer, slots } => Self::PaintGrass {
+                layer,
+                slots: slots.into_iter().map(|s| SlotChange { pos: s.pos, old: s.new, new: s.old }).collect(),
             },
             Self::AddLayer { index, layer } => Self::RemoveLayer { index, layer },
             Self::RemoveLayer { index, layer } => Self::AddLayer { index, layer },

@@ -1,7 +1,7 @@
 //! Owns the map and its undo/redo history.
 
 use crate::command::Command;
-use crate::map::{Map, Terrain, WallType};
+use crate::map::{GrassType, MAX_GRASS_TYPES, Map, Terrain, WallType};
 use crate::maps;
 use std::path::{Path, PathBuf};
 
@@ -13,13 +13,15 @@ pub struct Editor {
     defaults: Vec<Terrain>,
     /// Wall types for new layers, from the built-in wall manifest.
     wall_defaults: Vec<WallType>,
+    /// Grass types for new layers, from the built-in grass manifest.
+    grass_defaults: Vec<GrassType>,
     undo: Vec<Command>,
     redo: Vec<Command>,
 }
 
 impl Editor {
     pub fn new(defaults: Vec<Terrain>) -> Self {
-        Self { map: Map::new(defaults.clone()), dir: None, defaults, wall_defaults: Vec::new(), undo: Vec::new(), redo: Vec::new() }
+        Self { map: Map::new(defaults.clone()), dir: None, defaults, wall_defaults: Vec::new(), grass_defaults: Vec::new(), undo: Vec::new(), redo: Vec::new() }
     }
 
     /// Sets the wall types for new layers and gives them to the starting map.
@@ -33,6 +35,17 @@ impl Editor {
         self
     }
 
+    /// Sets the grass types for new layers and gives them to the starting map.
+    pub fn with_grass(mut self, grass: Vec<GrassType>) -> Self {
+        for layer in &mut self.map.layers {
+            if layer.grass_types.is_empty() {
+                layer.grass_types = grass.clone();
+            }
+        }
+        self.grass_defaults = grass;
+        self
+    }
+
     /// Applies a command and returns what views should apply (`None` if it was a no-op).
     pub fn apply(&mut self, mut cmd: Command) -> Result<Option<Command>, String> {
         if let Command::AddLayer { layer, .. } = &mut cmd {
@@ -41,6 +54,9 @@ impl Editor {
             }
             if layer.wall_types.is_empty() {
                 layer.wall_types = self.wall_defaults.clone();
+            }
+            if layer.grass_types.is_empty() {
+                layer.grass_types = self.grass_defaults.clone();
             }
         }
         let Some(cmd) = cmd.prepare(&mut self.map)? else { return Ok(None) };
@@ -86,7 +102,7 @@ impl Editor {
         if name.is_empty() {
             return Err("name can't be empty".into());
         }
-        let mut fresh = Editor::new(std::mem::take(&mut self.defaults)).with_walls(std::mem::take(&mut self.wall_defaults));
+        let mut fresh = Editor::new(std::mem::take(&mut self.defaults)).with_walls(std::mem::take(&mut self.wall_defaults)).with_grass(std::mem::take(&mut self.grass_defaults));
         fresh.map.settings.name = name.into();
         let dir = maps::free_dir(root, name, None);
         fresh.dir = Some(dir.clone());
@@ -96,7 +112,7 @@ impl Editor {
     }
 
     /// Replaces the map with `<dir>/map.ron` and clears history. Terrains added to
-    /// the manifest since the map was saved are appended to each layer's stack; same for wall types.
+    /// the manifest since the map was saved are appended to each layer's stack; same for wall and grass types.
     pub fn load(&mut self, dir: &Path) -> Result<(), String> {
         let mut map = maps::read(dir)?;
         for layer in &mut map.layers {
@@ -114,12 +130,23 @@ impl Editor {
                 let id = layer.wall_types.iter().map(|have| have.id + 1).max().unwrap_or(0);
                 layer.wall_types.push(WallType { id, ..w.clone() });
             }
+            for g in &self.grass_defaults {
+                if g.atlas.is_none() || layer.grass_types.iter().any(|have| have.atlas == g.atlas) {
+                    continue;
+                }
+                let id = layer.grass_types.iter().map(|have| have.id + 1).max().unwrap_or(1);
+                if id as usize > MAX_GRASS_TYPES {
+                    break; // no letter left to save it with
+                }
+                layer.grass_types.push(GrassType { id, ..g.clone() });
+            }
         }
         *self = Self {
             map,
             dir: Some(dir.to_path_buf()),
             defaults: std::mem::take(&mut self.defaults),
             wall_defaults: std::mem::take(&mut self.wall_defaults),
+            grass_defaults: std::mem::take(&mut self.grass_defaults),
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -329,6 +356,40 @@ mod tests {
         assert_eq!(state(&ed), before, "and leaves the map untouched");
         ed.redo();
         assert_eq!(state(&ed), (None, None), "the failed batch left redo history alone");
+    }
+
+    #[test]
+    fn grass_paints_undoes_and_saves() {
+        use crate::command::SlotChange;
+        use crate::map::{GrassType, SlotCoord};
+        let grass = |id, atlas: &str| GrassType { id, name: atlas.into(), atlas: Some(atlas.into()), color: 0 };
+        let mut ed = Editor::new(crate::map::test_terrains()).with_grass(vec![grass(1, "short"), grass(2, "tall")]);
+        let set = |x, y, new| SlotChange { pos: SlotCoord(x, y), old: 0, new };
+        let stroke = |slots| Command::PaintGrass { layer: 1, slots };
+        let at = |ed: &Editor, x, y| ed.map.layers[0].grass_at(SlotCoord(x, y));
+        let applied = ed.apply(stroke(vec![set(-1, 0, 1), set(-1, 0, 2), set(200, 3, 1)])).unwrap();
+        let Some(Command::PaintGrass { slots, .. }) = applied else { panic!("expected PaintGrass") };
+        assert_eq!(slots.len(), 2, "repeated slots in one stroke are merged");
+        assert_eq!((at(&ed, -1, 0), at(&ed, 200, 3), at(&ed, 0, 0)), (2, 1, 0));
+        assert!(ed.apply(stroke(vec![set(-1, 0, 2)])).unwrap().is_none(), "same grass is a no-op");
+        assert!(ed.apply(stroke(vec![set(0, 0, 9)])).is_err(), "unknown type");
+
+        let dir = std::env::temp_dir().join("gmkit-test-grass");
+        ed.save(&dir).unwrap();
+        let mut loaded = Editor::new(crate::map::test_terrains()).with_grass(vec![grass(1, "short"), grass(2, "tall"), grass(3, "dry")]);
+        loaded.load(&dir).unwrap();
+        assert_eq!(loaded.map.layers[0].grass, ed.map.layers[0].grass);
+        assert_eq!(loaded.map.layers[0].grass_types.len(), 3, "types new in the manifest reach saved maps");
+        let json = serde_json::to_string(&loaded.map).unwrap();
+        assert_eq!(serde_json::from_str::<Map>(&json).unwrap().layers[0].grass, ed.map.layers[0].grass);
+
+        ed.map.layers[0].locked = true;
+        assert!(ed.apply(stroke(vec![set(0, 0, 1)])).is_err(), "locked layer");
+        ed.map.layers[0].locked = false;
+        ed.undo();
+        assert!(ed.map.layers[0].grass.is_empty(), "undo empties and drops the chunks");
+        ed.redo();
+        assert_eq!(at(&ed, -1, 0), 2);
     }
 
     fn torch() -> crate::map::MapObject {

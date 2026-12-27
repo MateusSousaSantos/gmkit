@@ -5,6 +5,7 @@ import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
 import type { LibraryId } from "../map/types";
+import { SLOTS_PER_TILE, SLOT_SIDE } from "../map/grass";
 import { CORNERS, TILE_SIZE, withWeights, findVariantCells, pickTile, placeholderAtlas, sliceAtlas, tileParts, tilesTouching } from "./dualgrid";
 import type { TerrainTextures } from "./dualgrid";
 import { VariationFilter } from "./variation";
@@ -15,6 +16,7 @@ import { drawAreaOverlay } from "./areas";
 import { PropLayer, PropTextures, placeSprite } from "./props";
 import { ParticlePass } from "./particles";
 import { WeatherPass } from "./weather";
+import { GrassPass } from "./grass";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -159,8 +161,10 @@ class WallLayer {
 
 interface LayerView {
   container: Container;
-  /** Terrain chunks; the noise tint applies here only. */
+  /** The ground: terrain chunks, then grass (design/grass.md); the noise tint applies here only. */
   tiles: Container;
+  /** Terrain chunks, inside `tiles`. */
+  terrain: Container;
   walls: WallLayer;
   /** Prop sprites, above tiles and walls (design/hierarchy.md). */
   props: PropLayer;
@@ -199,6 +203,8 @@ export class MapView {
   private lightPass: LightPass;
   private particles: ParticlePass;
   private weather: WeatherPass;
+  private grass: GrassPass;
+  private grassDirty = true;
   /** Editor-only light icons, radius rings and the selected prop's outline (design/lighting.md). */
   private gizmos = new Graphics();
   private gizmosDirty = true;
@@ -250,6 +256,7 @@ export class MapView {
     this.lightPass = new LightPass(app, mirror, this.propTextures);
     this.particles = new ParticlePass(mirror, this.propTextures);
     this.weather = new WeatherPass(app, mirror);
+    this.grass = new GrassPass(app, mirror, () => (this.grassDirty = true));
     // Glow particles are unlit, under roofs; weather is over everything but the editor's overlays.
     this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
     app.stage.addChild(this.world);
@@ -260,6 +267,10 @@ export class MapView {
     this.unsubscribe = mirror.subscribe({
       cell: (layer, x, y) => this.onCell(layer, x, y),
       edge: (layer, edge) => this.onEdge(layer, edge),
+      grass: (layer, key) => {
+        this.grass.touch(layer, key);
+        this.grassDirty = true;
+      },
       structure: () => {
         this.syncLayers();
         this.gizmosDirty = true;
@@ -291,7 +302,7 @@ export class MapView {
     app.ticker.add(this.tick);
   }
 
-  /** Painted bounds in tiles (cells of every layer, plus objects), or null for an empty map. */
+  /** Painted bounds in tiles (cells of every layer, plus grass and objects), or null for an empty map. */
   private contentBounds() {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const add = (x: number, y: number) => {
@@ -305,6 +316,10 @@ export class MapView {
       for (const [key, cells] of layer.chunks) {
         const [cx, cy] = parseKey(key);
         cells.forEach((t, i) => t !== null && add(cx * CHUNK_SIZE + (i % CHUNK_SIZE), cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE)));
+      }
+      for (const [key, slots] of layer.grassChunks) {
+        const [cx, cy] = parseKey(key);
+        slots.forEach((t, i) => t && add(cx * CHUNK_SIZE + Math.floor((i % SLOT_SIDE) / SLOTS_PER_TILE), cy * CHUNK_SIZE + Math.floor(i / SLOT_SIDE / SLOTS_PER_TILE)));
       }
       for (const o of layer.objects) if (o.sprite) add(Math.floor(o.pos[0]), Math.floor(o.pos[1]));
     }
@@ -331,6 +346,7 @@ export class MapView {
       this.world.scale.set(s);
       this.world.position.set(frame.x - (b.x0 - pad) * TILE_SIZE * s, frame.y - (b.y0 - pad) * TILE_SIZE * s);
       this.cull();
+      this.syncGrass();
       for (const view of this.layers.values()) view.variation.setCamera(this.world);
       canvas = this.app.renderer.extract.canvas({ target: this.app.stage, frame }) as HTMLCanvasElement;
     } finally {
@@ -365,6 +381,7 @@ export class MapView {
     this.lightPass.destroy();
     this.particles.destroy();
     this.weather.destroy();
+    this.grass.destroy();
     this.propTextures.destroy();
   }
 
@@ -422,6 +439,15 @@ export class MapView {
       .stroke({ color: 0xffffff, alpha: 0.8, pixelLine: true });
   }
 
+  /** Outlines the grass brush: a circle of `radius` around `center`, in tiles. */
+  setHoverBrush(center: [number, number], radius: number) {
+    this.hover.visible = true;
+    this.hover
+      .clear()
+      .circle(center[0] * TILE_SIZE, center[1] * TILE_SIZE, radius * TILE_SIZE)
+      .stroke({ color: 0xffffff, alpha: 0.8, pixelLine: true });
+  }
+
   /** Highlights grid edges and corners (the wall tool's target or rectangle). */
   setHoverEdges(edges: EdgeCoord[]) {
     this.hover.visible = edges.length > 0;
@@ -474,10 +500,12 @@ export class MapView {
     this.lightPass.setEnabled(on);
   }
 
-  /** Effects toggle (top bar, Shift+F): particles and weather move, or are hidden (design/particles.md). */
+  /** Effects toggle (top bar, Shift+F): particles and weather move, or are hidden (design/particles.md); grass
+   * sways or stands still. */
   setEffects(on: boolean) {
     this.particles.setEnabled(on);
     this.weather.setEnabled(on);
+    this.grass.setMoving(on);
   }
 
   /** Radius rings and the outline are shown for the selected object only. */
@@ -806,6 +834,7 @@ export class MapView {
       view.chunks.forEach((c) => this.release(c));
       view.container.destroy();
       view.walls.destroy();
+      this.grass.removeLayer(id);
       view.variation.destroy();
       this.layers.delete(id);
     }
@@ -814,12 +843,14 @@ export class MapView {
       if (!view) {
         const variation = new VariationFilter(this.mirror.settings.seed);
         const tiles = new Container();
+        const terrain = tiles.addChild(new Container());
+        tiles.addChild(this.grass.container(l.id));
         const walls = new WallLayer();
         const props = new PropLayer();
         const fx = new Container();
         const container = new Container();
         container.addChild(tiles, walls.container, props.container, fx);
-        view = { container, tiles, walls, props, fx, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
+        view = { container, tiles, terrain, walls, props, fx, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
         this.layers.set(l.id, view);
       }
       // Rebuild chunks: terrains, atlases or contents may have changed.
@@ -830,6 +861,7 @@ export class MapView {
       view.wallPriority = new Map(l.wall_types.map((w, p) => [w.id, p]));
       view.wallTextures = l.wall_types.map((w) => this.wallTexturesFor(w));
       this.drawWalls(l, view);
+      this.grass.touchAll(l.id);
       view.props.sync(l.objects, this.propTextures);
       view.variation.seed = this.mirror.settings.seed;
       view.variation.setCamera(this.world);
@@ -840,6 +872,7 @@ export class MapView {
     this.dirty = true;
     this.edgesDirty = true;
     this.roofsDirty = true;
+    this.grassDirty = true;
   }
 
   /** Visibility and opacity from the layer's props; noise tint from the map settings. */
@@ -952,10 +985,15 @@ export class MapView {
         for (let i = 0; i < CHUNK_SIZE * CHUNK_SIZE; i++) {
           this.drawTile(layer, view, chunk, cx * CHUNK_SIZE + (i % CHUNK_SIZE), cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE));
         }
-        view.tiles.addChild(chunk.container);
+        view.terrain.addChild(chunk.container);
         view.chunks.set(key, chunk);
       }
     }
+  }
+
+  private syncGrass() {
+    this.grassDirty = false;
+    this.grass.sync((cx, cy) => this.inRange(cx, cy), this.world.scale.x);
   }
 
   private drawGrid() {
@@ -998,6 +1036,7 @@ export class MapView {
       this.lastSize = size;
       this.cull();
       this.drawGrid();
+      this.grassDirty = true;
       for (const view of this.layers.values()) view.variation.setCamera(this.world);
       this.edgesDirty = true;
       this.gizmosDirty = true;
@@ -1009,6 +1048,7 @@ export class MapView {
         this.lastView = view;
       }
     }
+    if (this.grassDirty) this.syncGrass();
     if (this.roofsDirty) this.drawRoofs();
     this.tintRoofs();
     // Painting thick walls moves area outlines too.
@@ -1019,6 +1059,7 @@ export class MapView {
     }
     const time = performance.now() / 1000;
     const dt = this.app.ticker.deltaMS / 1000;
+    this.grass.update(dt);
     this.particles.update(dt, this.visibleCells(), (id) => {
       const view = this.layers.get(id);
       return view && this.mirror.layer(id)?.visible ? view.fx : null;

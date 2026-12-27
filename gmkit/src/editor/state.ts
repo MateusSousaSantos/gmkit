@@ -1,6 +1,6 @@
 // Editor state machine (design/editor-state.md): tool, draw target, open tab, selections.
 // A pure reducer: components and shortcuts send events, map edits happen outside.
-import type { AreaId, LayerId, ObjectDraft, ObjectId, TerrainId, WallTypeId } from "../map/types";
+import type { AreaId, GrassTypeId, LayerId, ObjectDraft, ObjectId, TerrainId, WallTypeId } from "../map/types";
 
 export type Mode = "paint" | "erase";
 /** Free brush, rectangle or bucket; each paints or erases by the mode. */
@@ -12,7 +12,7 @@ export type Tool =
   | { kind: "draw"; shape: Shape }
   | { kind: "pick"; back: Shape | null }; // `back`: where the picker returns
 /** What the draw tools act on. Props, lights and effects all select and move any object. */
-export type Target = "tiles" | "walls" | "props" | "lights" | "effects" | "areas";
+export type Target = "tiles" | "walls" | "grass" | "props" | "lights" | "effects" | "areas";
 /** Right sidebar tabs (design/editor-tools.md, Sidebar tabs). */
 export type Tab = "tiles" | "props" | "lights" | "effects" | "areas" | "config";
 
@@ -27,6 +27,9 @@ export interface EditorState {
   layer: LayerId;
   terrain: TerrainId;
   wallType: WallTypeId;
+  grassType: GrassTypeId;
+  /** Grass brush: radius in tiles, and the share of slots it fills, 0–1 (design/grass.md). */
+  grassBrush: { size: number; density: number };
   /** Selected prop or light (design/hierarchy.md). */
   object: ObjectId | null;
   area: AreaId | null;
@@ -43,12 +46,14 @@ export type EditorEvent =
   | { type: "drawTool"; mode: Mode; shape: Shape } // the area panel's cell tools
   | { type: "picker" } // I or the picker button
   | { type: "alt"; down: boolean }
-  | { type: "target"; target: Target } // W, P, L, F, A
+  | { type: "target"; target: Target } // W, T, P, L, F, A
   | { type: "tab"; tab: Tab }
   | { type: "layer"; id: LayerId }
   | { type: "layers"; ids: LayerId[]; added?: LayerId } // the mirror's layer list changed
   | { type: "terrain"; id: TerrainId; layer?: LayerId } // from the Tiles tab, or picked on the map
   | { type: "wall"; id: WallTypeId; layer?: LayerId }
+  | { type: "grass"; id: GrassTypeId; layer?: LayerId }
+  | { type: "grassBrush"; brush: Partial<EditorState["grassBrush"]> }
   /** `layer` is the object's layer and `target` the tab it opens (Props for a sprite, Lights for a
    * light, else Effects); without them only the selection changes. */
   | { type: "object"; id: ObjectId | null; layer?: LayerId; target?: ObjectTarget }
@@ -72,6 +77,8 @@ export const initialState: EditorState = {
   layer: 0,
   terrain: 0,
   wallType: 0,
+  grassType: 1,
+  grassBrush: { size: 1.5, density: 0.6 },
   object: null,
   area: null,
   placing: null,
@@ -95,9 +102,13 @@ export function activeButton(s: EditorState): ToolButton | null {
   return s.tool.shape === "free" ? s.mode : s.tool.shape;
 }
 
+/** Walls have no bucket paint; grass has only the free brush. */
+export const shapeAllowed = ({ target, mode }: EditorState, shape: Shape | ToolButton) =>
+  !((shape === "fill" && target === "walls" && mode === "paint") || ((shape === "fill" || shape === "rect") && target === "grass"));
+
 /** B / E: on Rectangle or Bucket switch the mode first; once it matches, go to the free brush. */
 function selectTool(s: EditorState, b: ToolButton): EditorState {
-  if (b === "fill" && s.target === "walls" && s.mode === "paint") return s; // walls have no bucket paint
+  if (!shapeAllowed(s, b)) return s;
   if (b === "rect" || b === "fill") return { ...s, tool: draw(b) };
   const shape = s.tool.kind === "draw" ? s.tool.shape : null;
   if ((shape === "rect" || shape === "fill") && s.mode !== b) return { ...s, mode: b };
@@ -113,14 +124,13 @@ function paintWith(s: EditorState): EditorState {
 /** Sets the target; its tab opens and Areas shows its overlay. */
 function enter(s: EditorState, target: Target): EditorState {
   const view = target === "areas" ? { ...s.view, areas: true } : s.view;
-  return { ...s, target, tab: target === "walls" ? "tiles" : target, view };
+  return { ...s, target, tab: target === "walls" || target === "grass" ? "tiles" : target, view };
 }
 
 export function reduce(s: EditorState, e: EditorEvent): EditorState {
   const next = step(s, e);
-  // The bucket can't paint walls: whatever leads there gets the free brush.
-  const wallBucket = next.target === "walls" && next.mode === "paint" && next.tool.kind === "draw" && next.tool.shape === "fill";
-  return wallBucket ? { ...next, tool: draw("free") } : next;
+  // Whatever leads to a shape the target can't use gets the free brush.
+  return next.tool.kind === "draw" && !shapeAllowed(next, next.tool.shape) ? { ...next, tool: draw("free") } : next;
 }
 
 function step(s: EditorState, e: EditorEvent): EditorState {
@@ -140,7 +150,7 @@ function step(s: EditorState, e: EditorEvent): EditorState {
       return paintWith(enter(s, e.target));
     case "tab":
       if (e.tab === "config") return { ...s, tab: "config" };
-      return paintWith(enter(s, e.tab === "tiles" && s.target === "walls" ? "walls" : e.tab));
+      return paintWith(enter(s, e.tab === "tiles" && (s.target === "walls" || s.target === "grass") ? s.target : e.tab));
     case "layer":
       return { ...s, layer: e.id };
     case "layers": {
@@ -151,6 +161,10 @@ function step(s: EditorState, e: EditorEvent): EditorState {
       return paintWith(enter({ ...s, terrain: e.id, layer: e.layer ?? s.layer }, "tiles"));
     case "wall":
       return paintWith(enter({ ...s, wallType: e.id, layer: e.layer ?? s.layer }, "walls"));
+    case "grass":
+      return paintWith(enter({ ...s, grassType: e.id, layer: e.layer ?? s.layer }, "grass"));
+    case "grassBrush":
+      return { ...s, grassBrush: { ...s.grassBrush, ...e.brush } };
     case "object": {
       if (e.id === null || e.layer === undefined || !e.target) return { ...s, object: e.id };
       // Props, Lights and Effects share the object inspector, so any of them stays open.
@@ -189,5 +203,5 @@ export const brushShape = (s: EditorState): Shape | "pick" | "none" =>
   isPicking(s) ? "pick" : s.tool.kind === "draw" ? s.tool.shape : "none";
 
 /** Which Tiles tab swatch kind shows as painting, if any. */
-export const paintingTarget = (s: EditorState): "tiles" | "walls" | null =>
-  s.tool.kind !== "none" && s.mode === "paint" && (s.target === "tiles" || s.target === "walls") ? s.target : null;
+export const paintingTarget = (s: EditorState): "tiles" | "walls" | "grass" | null =>
+  s.tool.kind !== "none" && s.mode === "paint" && (s.target === "tiles" || s.target === "walls" || s.target === "grass") ? s.target : null;

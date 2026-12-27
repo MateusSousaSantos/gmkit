@@ -6,6 +6,7 @@ Every change to the map is a `Command`. It is the only way state changes.
 enum Command {
   PaintCells  { layer, cells: Vec<(TileCoord, Option<TerrainId>, Option<TerrainId>)> }, // (pos, old, new)
   PaintEdges  { layer, edges: Vec<EdgeChange> },  // walls and singles, see walls.md
+  PaintGrass  { layer, slots: Vec<SlotChange> },  // tufts, see grass.md
   AddLayer    { index, layer }, RemoveLayer { index, layer }, ReorderLayer { from, to },
   EditLayer   { layer, old: LayerProps, new: LayerProps },  // name, opacity; layers.md
   EditTerrain { layer, old: Terrain, new: Terrain },        // atlas, variant weights; dual-grid.md

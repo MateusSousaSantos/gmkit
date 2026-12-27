@@ -10,6 +10,8 @@ const CHUNK_CELLS: usize = (CHUNK_SIZE * CHUNK_SIZE) as usize;
 pub type TerrainId = u16;
 /// Unique within its layer.
 pub type WallTypeId = u16;
+/// Unique within its layer, from 1; 0 = no grass.
+pub type GrassTypeId = u8;
 pub type LayerId = u32;
 /// Unique across the map, so an object keeps its id when it moves to another layer.
 pub type ObjectId = u32;
@@ -144,6 +146,94 @@ impl From<WallChunk> for Vec<Option<EdgeWall>> {
     }
 }
 
+/// Grass slots along one side of a cell (design/grass.md, Placement).
+pub const SLOTS_PER_TILE: i32 = 4;
+const CHUNK_SLOTS: usize = CHUNK_CELLS * (SLOTS_PER_TILE * SLOTS_PER_TILE) as usize;
+/// A slot is saved as one letter, which bounds the types a layer can hold.
+pub const MAX_GRASS_TYPES: usize = 52;
+
+/// A grass slot: a quarter-tile square holding at most one tuft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SlotCoord(pub i32, pub i32);
+
+impl SlotCoord {
+    /// Chunk holding this slot and the slot's index inside it (row-major).
+    fn split(self) -> (ChunkCoord, usize) {
+        const SIDE: i32 = CHUNK_SIZE * SLOTS_PER_TILE;
+        let chunk = ChunkCoord(self.0.div_euclid(SIDE), self.1.div_euclid(SIDE));
+        (chunk, (self.1.rem_euclid(SIDE) * SIDE + self.0.rem_euclid(SIDE)) as usize)
+    }
+}
+
+/// Grass of one chunk, one type per slot. Serialized as a run-length string: `.` = empty, `A`–`Z`,
+/// `a`–`z` = type 1–52, each followed by its run length when above 1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct GrassChunk(Vec<GrassTypeId>);
+
+impl Default for GrassChunk {
+    fn default() -> Self {
+        Self(vec![0; CHUNK_SLOTS])
+    }
+}
+
+impl TryFrom<String> for GrassChunk {
+    type Error = String;
+    fn try_from(text: String) -> Result<Self, String> {
+        let mut slots = Vec::with_capacity(CHUNK_SLOTS);
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            let id = match c {
+                '.' => 0,
+                'A'..='Z' => c as u8 - b'A' + 1,
+                'a'..='z' => c as u8 - b'a' + 27,
+                _ => return Err(format!("grass chunk has a bad letter {c:?}")),
+            };
+            let mut run = 0usize;
+            while let Some(d) = chars.peek().and_then(|d| d.to_digit(10)) {
+                run = run.saturating_mul(10).saturating_add(d as usize);
+                chars.next();
+            }
+            let run = run.max(1);
+            if run > CHUNK_SLOTS - slots.len() {
+                return Err(format!("grass chunk has more than {CHUNK_SLOTS} slots"));
+            }
+            slots.resize(slots.len() + run, id);
+        }
+        match slots.len() {
+            CHUNK_SLOTS => Ok(Self(slots)),
+            n => Err(format!("grass chunk has {n} slots, expected {CHUNK_SLOTS}")),
+        }
+    }
+}
+
+impl From<GrassChunk> for String {
+    fn from(chunk: GrassChunk) -> Self {
+        let mut out = String::new();
+        for run in chunk.0.chunk_by(|a, b| a == b) {
+            out.push(match run[0] {
+                0 => '.',
+                id @ 1..=26 => (b'A' + id - 1) as char,
+                id => (b'a' + id - 27) as char,
+            });
+            if run.len() > 1 {
+                out.push_str(&run.len().to_string());
+            }
+        }
+        out
+    }
+}
+
+/// A kind of grass: a strip of still tuft drawings (design/grass.md, Look).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GrassType {
+    pub id: GrassTypeId,
+    pub name: String,
+    pub atlas: Option<LibraryId>,
+    /// Fallback look when there is no atlas, 0xRRGGBB.
+    pub color: u32,
+}
+
 /// A look for edge walls: one 4×4 atlas of vertex sprites (design/walls.md).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WallType {
@@ -194,6 +284,11 @@ pub struct Layer {
     pub wall_types: Vec<WallType>,
     #[serde(default, with = "chunk_list")]
     pub walls: HashMap<ChunkCoord, WallChunk>,
+    #[serde(default)]
+    pub grass_types: Vec<GrassType>,
+    /// Painted grass, drawn above the tiles and below the walls (design/grass.md).
+    #[serde(default, with = "chunk_list")]
+    pub grass: HashMap<ChunkCoord, GrassChunk>,
     /// Props and lights placed on this layer; order is draw order, index 0 = bottom (design/hierarchy.md).
     pub objects: Vec<MapObject>,
 }
@@ -211,6 +306,8 @@ impl Layer {
             tiles: HashMap::new(),
             wall_types: Vec::new(),
             walls: HashMap::new(),
+            grass_types: Vec::new(),
+            grass: HashMap::new(),
             objects: Vec::new(),
         }
     }
@@ -261,6 +358,24 @@ impl Layer {
         chunk.0[i] = wall;
         if wall.is_none() && chunk.0.iter().all(Option::is_none) {
             self.walls.remove(&coord);
+        }
+    }
+
+    pub fn grass_at(&self, slot: SlotCoord) -> GrassTypeId {
+        let (chunk, i) = slot.split();
+        self.grass.get(&chunk).map_or(0, |c| c.0[i])
+    }
+
+    /// Sets a grass slot, creating the chunk on first use and dropping it once empty.
+    pub fn set_grass(&mut self, slot: SlotCoord, ty: GrassTypeId) {
+        let (coord, i) = slot.split();
+        if ty == 0 && !self.grass.contains_key(&coord) {
+            return;
+        }
+        let chunk = self.grass.entry(coord).or_default();
+        chunk.0[i] = ty;
+        if ty == 0 && chunk.0.iter().all(|&t| t == 0) {
+            self.grass.remove(&coord);
         }
     }
 }

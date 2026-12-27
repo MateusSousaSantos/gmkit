@@ -10,6 +10,7 @@ flowchart TD
   Stage --> Screen[Screen-space UI]
   World --> Layers[One Container per Layer]
   Layers --> Chunks[One Container per visible chunk]
+  Layers --> Grass[One grass mesh per visible chunk, grass.md]
   Layers --> Props[Props container, in object list order]
   Layers --> Fx[Lit particles, per layer above props]
   World --> Tokens

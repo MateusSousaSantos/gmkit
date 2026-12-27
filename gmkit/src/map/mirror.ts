@@ -1,12 +1,16 @@
+import { SLOT_SIDE, decodeGrass } from "./grass";
 import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, Terrain, TerrainId, Weather } from "./types";
+import type { Area, AreaId, Command, EdgeCoord, EdgeWall, GrassTypeId, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, SlotCoord, Terrain, TerrainId, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
-export interface LayerMirror extends Omit<Layer, "tiles" | "walls"> {
+export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass"> {
   chunks: Map<string, (TerrainId | null)[]>;
   wall_types: NonNullable<Layer["wall_types"]>;
   /** Per chunk: top edges of its cells, then left edges, then corners (design/walls.md). */
   wallChunks: Map<string, (EdgeWall | null)[]>;
+  grass_types: NonNullable<Layer["grass_types"]>;
+  /** Per chunk: the grass type of each slot, row by row, 0 = empty (design/grass.md). */
+  grassChunks: Map<string, Uint8Array>;
 }
 
 const CELLS = CHUNK_SIZE * CHUNK_SIZE;
@@ -17,11 +21,19 @@ const splitEdge = ({ cell: [x, y], side }: EdgeCoord) => {
   return { key, index: index + (side === "Top" ? 0 : side === "Left" ? CELLS : 2 * CELLS) };
 };
 
+/** Chunk key and index of a slot in its `grassChunks` entry. */
+const splitSlot = ([i, j]: SlotCoord) => {
+  const [cx, cy] = [Math.floor(i / SLOT_SIDE), Math.floor(j / SLOT_SIDE)];
+  return { key: chunkKey(cx, cy), index: (j - cy * SLOT_SIDE) * SLOT_SIDE + (i - cx * SLOT_SIDE) };
+};
+
 export interface MirrorListener {
   /** A single data cell changed. */
   cell?(layer: LayerId, x: number, y: number): void;
   /** A single edge wall or corner piece changed. */
   edge?(layer: LayerId, edge: EdgeCoord): void;
+  /** A grass slot in chunk `key` changed. */
+  grass?(layer: LayerId, key: string): void;
   /** Layers or terrains were added, removed, reordered or edited, or the map was replaced. */
   structure?(): void;
   /** A layer's name, opacity, visibility or lock changed; tiles and terrains did not. */
@@ -40,11 +52,13 @@ export interface MirrorListener {
   applied?(): void;
 }
 
-const toMirror = ({ tiles, walls, wall_types, ...meta }: Layer): LayerMirror => ({
+const toMirror = ({ tiles, walls, wall_types, grass, grass_types, ...meta }: Layer): LayerMirror => ({
   ...meta,
   chunks: new Map(tiles.map(([[cx, cy], t]) => [chunkKey(cx, cy), t])),
   wall_types: wall_types ?? [],
   wallChunks: new Map((walls ?? []).map(([[cx, cy], w]) => [chunkKey(cx, cy), w])),
+  grass_types: grass_types ?? [],
+  grassChunks: new Map((grass ?? []).map(([[cx, cy], g]) => [chunkKey(cx, cy), decodeGrass(g)])),
 });
 
 export class MapMirror {
@@ -119,6 +133,27 @@ export class MapMirror {
     this.shapeVersion++;
     if (wall === null && chunk.every((w) => w === null)) l.wallChunks.delete(key);
     this.listeners.forEach((s) => s.edge?.(layer, edge));
+  }
+
+  getGrass(layer: LayerId | LayerMirror, slot: SlotCoord): GrassTypeId {
+    const l = typeof layer === "number" ? this.layer(layer) : layer;
+    const { key, index } = splitSlot(slot);
+    return l?.grassChunks.get(key)?.[index] ?? 0;
+  }
+
+  setGrass(layer: LayerId, slot: SlotCoord, type: GrassTypeId) {
+    const l = this.layer(layer);
+    if (!l) return;
+    const { key, index } = splitSlot(slot);
+    let chunk = l.grassChunks.get(key);
+    if (!chunk) {
+      if (type === 0) return;
+      l.grassChunks.set(key, (chunk = new Uint8Array(SLOT_SIDE * SLOT_SIDE)));
+    }
+    if (chunk[index] === type) return;
+    chunk[index] = type;
+    if (type === 0 && chunk.every((t) => t === 0)) l.grassChunks.delete(key);
+    this.listeners.forEach((s) => s.grass?.(layer, key));
   }
 
   /** Saved, not undoable state from Rust's `map:layer-view` (design/layers-ui.md). */
@@ -263,6 +298,9 @@ export class MapMirror {
       case "PaintEdges":
         for (const e of cmd.edges) this.setWall(cmd.layer, e.edge, e.new);
         break;
+      case "PaintGrass":
+        for (const s of cmd.slots) this.setGrass(cmd.layer, s.pos, s.new);
+        break;
       case "AddLayer":
         this.layers.splice(cmd.index, 0, toMirror(cmd.layer));
         break;
@@ -305,7 +343,7 @@ export class MapMirror {
         for (const c of cmd.cells) this.setAreaAt(c.pos[0], c.pos[1], c.new);
         break;
     }
-    const local = ["PaintCells", "PaintEdges", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas"];
+    const local = ["PaintCells", "PaintEdges", "PaintGrass", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas"];
     return !local.includes(cmd.type);
   }
 
@@ -316,7 +354,7 @@ export class MapMirror {
 }
 
 /** Layer metadata without tiles, for commands where Rust fills in the contents. */
-export const layerMeta = ({ chunks: _, wallChunks: __, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], objects: [] });
+export const layerMeta = ({ chunks: _, wallChunks: __, grassChunks: ___, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], grass: [], objects: [] });
 
 /** World position of a point `offset` tiles from an object's center, after its rotation and scale. */
 export function objectPoint(o: MapObject, [dx, dy]: [number, number]): [number, number] {

@@ -1,0 +1,6 @@
+[
+  { "id": "short", "name": "Short Grass", "file": "short.png", "color": "#6d7219" },
+  { "id": "tall", "name": "Tall Grass", "file": "tall.png", "color": "#73801f" },
+  { "id": "dry", "name": "Dry Grass", "file": "dry.png", "color": "#b09a40" },
+  { "id": "flowers", "name": "Flowers", "file": "flowers.png", "color": "#e7b93e" }
+]

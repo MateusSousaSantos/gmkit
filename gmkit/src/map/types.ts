@@ -4,6 +4,8 @@ export const CHUNK_SIZE = 32;
 
 export type TerrainId = number;
 export type WallTypeId = number;
+/** Unique within its layer, from 1; 0 = no grass. */
+export type GrassTypeId = number;
 export type LayerId = number;
 /** Unique across the map (design/hierarchy.md). */
 export type ObjectId = number;
@@ -11,6 +13,8 @@ export type AreaId = number;
 export type LibraryId = string;
 export type TileCoord = [number, number];
 export type ChunkCoord = [number, number];
+/** A quarter-tile square holding at most one tuft (design/grass.md). */
+export type SlotCoord = [number, number];
 
 export interface Terrain {
   id: TerrainId;
@@ -45,6 +49,15 @@ export interface WallType {
   tag: string;
 }
 
+/** A kind of grass: a strip of still tuft drawings (design/grass.md). */
+export interface GrassType {
+  id: GrassTypeId;
+  name: string;
+  atlas: LibraryId | null;
+  /** 0xRRGGBB, used when there is no atlas. */
+  color: number;
+}
+
 export interface Layer {
   id: LayerId;
   name: string;
@@ -60,6 +73,9 @@ export interface Layer {
   wall_types?: WallType[];
   /** Per chunk: top edges of its cells (row-major), then left edges, then corners. */
   walls?: [ChunkCoord, (EdgeWall | null)[]][];
+  grass_types?: GrassType[];
+  /** Per chunk: its slots as run-length text (map/grass.ts). */
+  grass?: [ChunkCoord, string][];
   /** Props and lights on this layer; draw order, index 0 = bottom (design/hierarchy.md). */
   objects: MapObject[];
 }
@@ -241,6 +257,13 @@ export interface EdgeChange {
   new: EdgeWall | null;
 }
 
+/** One grass slot; type 0 = empty. */
+export interface SlotChange {
+  pos: SlotCoord;
+  old: GrassTypeId;
+  new: GrassTypeId;
+}
+
 export interface AreaCell {
   pos: TileCoord;
   old: AreaId | null;
@@ -263,6 +286,7 @@ export interface LayerView {
 export type Command =
   | { type: "PaintCells"; layer: LayerId; cells: Cell[] }
   | { type: "PaintEdges"; layer: LayerId; edges: EdgeChange[] }
+  | { type: "PaintGrass"; layer: LayerId; slots: SlotChange[] }
   | { type: "AddLayer"; index: number; layer: Layer }
   | { type: "RemoveLayer"; index: number; layer: Layer }
   | { type: "ReorderLayer"; from: number; to: number }
@@ -283,7 +307,7 @@ export type Command =
 /** Mirrors `LibraryEntry` in library.rs. */
 export interface LibraryEntry {
   name: string;
-  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap" | "Effect";
+  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap" | "Effect" | "Grass";
   file: string;
   tag: string;
   /** Terrain atlases: library id of the `<atlas>_variants` sheet (3×3 alternate full tiles). */
@@ -292,7 +316,7 @@ export interface LibraryEntry {
   variant_weights?: number[];
   /** Terrain atlases: full tiles may be mirrored horizontally. */
   flip?: boolean;
-  /** Props: 0xRRGGBB shown while the image is missing. */
+  /** Props and grass: 0xRRGGBB shown while the image is missing. */
   color?: number;
   /** Props: light copied onto the object when placed. */
   light?: ObjLight;

@@ -1,6 +1,6 @@
 # Editor tools
 
-The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they act on (tiles, walls, props, lights, areas) is chosen in the right sidebar.
+The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they act on (tiles, walls, grass, props, lights, areas) is chosen in the right sidebar.
 
 All of this is driven by one state machine: [editor-state.md](editor-state.md).
 
@@ -28,7 +28,7 @@ Layers ...                 (not in Config)
 
 | Tab | Content | Draw tools act on |
 |---|---|---|
-| Tiles | Tileset (terrains, variants badges) and Walls | tiles, or walls once a wall is picked |
+| Tiles | Tileset (terrains, variants badges), Grass ([grass.md](grass.md)) and Walls | tiles, or walls or grass once one is picked |
 | Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)) | props and lights |
 | Lights | Light card ([lighting.md](lighting.md)) and the object inspector | props and lights |
 | Effects | Particle effect cards ([particles.md](particles.md)) and the object inspector | any object |
