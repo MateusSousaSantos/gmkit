@@ -3,8 +3,8 @@
 ## Model
 
 ```rust
-struct Map    { settings: MapSettings, layers: Vec<Layer>, areas: Vec<Area>, area_cells: HashMap<ChunkCoord, AreaChunk> } // + id counters; settings: map-settings.md, areas: areas.md; tokens come with play-mode.md
-struct Layer  { id, name, visible, opacity, gm_only, locked, terrains: Vec<Terrain>, tiles: HashMap<ChunkCoord, Chunk>, wall_types, walls, grass_types, grass, objects: Vec<MapObject> } // grass: grass.md, objects: hierarchy.md
+struct Map    { settings: MapSettings, layers: Vec<Layer>, areas: Vec<Area>, area_cells: HashMap<ChunkCoord, AreaChunk>, play_area: HashMap<ChunkCoord, PlayChunk> } // + id counters; settings: map-settings.md, areas: areas.md, play_area: fog-barrier.md; tokens come with play-mode.md
+struct Layer  { id, name, visible, opacity, gm_only, locked, terrains: Vec<Terrain>, tiles: HashMap<ChunkCoord, Chunk>, wall_types, walls, grass_types, grass, tree_types, trees, objects: Vec<MapObject> } // grass, trees: plants.md, objects: hierarchy.md
 struct Chunk  { cells: [Option<TerrainId>; 32 * 32] }   // data grid; drawn via dual grid, see dual-grid.md
 ```
 

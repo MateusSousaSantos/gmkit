@@ -56,7 +56,7 @@ Each source draws its segments' shadows into a mask (max blending, so overlaps n
 | Source | What shades a wall pixel |
 |---|---|
 | Placed light | Other walls only. A pixel is judged by the wall it belongs to: by the point beside it on that wall's grid line, on the light's side. So a wall behind another stays dark, joined walls don't shade each other's face toward the light, and where they meet the lit one wins. A light on a wall's own line isn't blocked by it. Props are lower than walls and never shade them. |
-| Sun | Only a roof over it; a thick wall is roofed as far in as its area reaches. Walls are the tallest casters, so nothing else reaches a wall's top. |
+| Sun | Only a roof over it; a thick wall is roofed as far in as its area reaches. Only trees are taller ([trees.md](trees.md#rendering)); nothing else reaches a wall's top. |
 
 | Decision | Why |
 |---|---|

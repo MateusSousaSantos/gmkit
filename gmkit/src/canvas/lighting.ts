@@ -15,6 +15,7 @@ import { areaShape, drawAreaAmbient, drawCellsMask } from "./areas";
 import { SunPass, clearProp } from "./sun";
 import { setPoint, shadowMesh } from "./shadows";
 import type { Segment } from "./shadows";
+import type { TreePass } from "./trees";
 
 const vertex = /* glsl */ `
 in vec2 aPosition;
@@ -233,11 +234,12 @@ export class LightPass {
     private app: Application,
     private mirror: MapMirror,
     private props: PropTextures,
+    private trees: TreePass,
   ) {
-    this.normals = new NormalPass(app, mirror, props);
-    this.sun = new SunPass(app, mirror, this.view, this.normals.texture, this.wallTexture);
+    this.normals = new NormalPass(app, mirror, props, trees.flat);
+    this.sun = new SunPass(app, mirror, this.view, this.normals.texture, this.wallTexture, trees);
     this.wallRoot.addChild(this.wallInner);
-    this.wallInner.addChild(this.walls);
+    this.wallInner.addChild(this.walls, trees.wallTops);
     this.root.addChild(this.inner);
     // Base light replaces the sky on area cells first; the sun then adds on top (patches through doorways).
     this.inner.addChild(this.areaAmbient, this.sun.quad);
@@ -259,6 +261,7 @@ export class LightPass {
     this.areaAmbient.destroy();
     this.texture.destroy(true);
     this.mask.destroy(true);
+    this.wallInner.removeChild(this.trees.wallTops);
     this.wallRoot.destroy();
     this.wallTexture.destroy(true);
     this.normals.destroy();

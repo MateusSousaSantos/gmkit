@@ -33,9 +33,10 @@ stateDiagram-v2
 ```
 
 - B / E on Rectangle or Bucket switches the mode first; pressing again moves to the free brush.
-- Choosing a terrain, wall, grass or area, dragging a prop, light or effect card (even if cancelled), W, T, P, L, F, A and every tab but Config switch to paint mode: Rectangle and Bucket stay, anything else becomes the free brush. Selecting an object does too, unless there is no tool.
+- Choosing a terrain, wall, plant or area, dragging a prop, light or effect card (even if cancelled), W, T, P, L, F, A and every tab but Config switch to paint mode: Rectangle and Bucket stay, anything else becomes the free brush. Selecting an object does too, unless there is no tool.
 - Walls have no bucket paint: G does nothing there, and arriving with the Bucket gives the free brush. The bucket still erases walls.
-- Grass has only the free brush: R and G do nothing there, and arriving with either gives the free brush.
+- The playable area has no bucket: an endless map has nothing to stop a fill.
+- Plants have only the free brush: R and G do nothing there, and arriving with either gives the free brush.
 - Holding Alt shows the picker without leaving the current tool; what it picks follows the rule above.
 - A pick that hits nothing changes nothing.
 - A detected room is selected and the tool stays. Deleting an area or object also keeps the tool.
@@ -43,7 +44,7 @@ stateDiagram-v2
 
 ## Target and tab
 
-Target (tiles, walls, grass, props, lights, effects, areas) is an orthogonal region: W, T, P, L, F, A, picking, selecting and the tabs set it. The tab is derived on each change (walls and grass open Tiles). Config only changes the tab. Props, Lights and Effects act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light, Effects for a bare effect ([hierarchy.md](hierarchy.md)), and inside any of the three the tab stays. Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay. Picking an area while in Config opens Areas.
+Target (tiles, walls, plants, props, lights, effects, areas, barrier) is an orthogonal region: W, T, P, L, F, A, M, picking, selecting and the tabs set it. The tab is derived on each change (walls and plants open Tiles). Config only changes the tab. Props, Lights and Effects act the same on the map (any object); selecting an object from elsewhere enters Props for a prop, Lights for a bare light, Effects for a bare effect ([hierarchy.md](hierarchy.md)), and inside any of the three the tab stays. Selecting an object keeps no tool if none was selected (no tool moves objects, [editor-tools.md](editor-tools.md)). Entering Areas shows the area overlay; entering plants with a tree in the mix shows the crowns. Barrier paints the playable area ([fog-barrier.md](fog-barrier.md)): it opens the Areas tab, shows the fog and deselects the area, whose panel would otherwise paint something else. Picking an area while in Config opens Areas.
 
 ```mermaid
 stateDiagram-v2
@@ -64,7 +65,7 @@ stateDiagram-v2
 | Esc | Clears the selected object; in Areas also the selected area |
 | Delete / Backspace | In Areas, deletes the selected area; else deletes the selected object |
 | S | Snap toggle, only while the target is Props, Lights or Effects |
-| Shift+L, Shift+R, Shift+G, Shift+F | Lighting preview, roofs, grid, effects (particles and weather) |
+| Shift+L, Shift+R, Shift+G, Shift+F, Shift+M, Shift+T | Lighting preview, roofs, grid, effects (particles and weather), fog barrier, tree crowns |
 | Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Undo, redo |
 
 | Decision | Why |

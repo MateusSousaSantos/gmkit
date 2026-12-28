@@ -345,6 +345,11 @@ h2 .collapse {
   gap: 4px;
 }
 
+/* Air between the swatches and the sidebar edges; headings and sliders stay aligned with them. */
+.tiles-tab {
+  padding: 0 12px;
+}
+
 /* Tiles tab: 6 swatches per row, each a square filling its column */
 .swatches {
   display: grid;
@@ -507,11 +512,16 @@ button.on {
   background-repeat: no-repeat;
 }
 
-/* Grass (design/grass.md): the type's first drawing. */
-.grass-swatch {
+/* Plants (design/plants.md): the type's first drawing. */
+.plant-swatch {
   background-size: auto 100%;
   background-position: 0 0;
   background-color: #2a2d33;
+}
+
+/* In the plant brush's mix while something else is painted. */
+.swatch.picked {
+  outline: 1px solid #8b8f98;
 }
 
 .map-name {
@@ -1064,6 +1074,13 @@ button.look-button:hover:not(:disabled) {
   margin: 6px 0;
 }
 
+.play-area > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
 .area-list {
   list-style: none;
   margin: 0;
@@ -1117,7 +1134,9 @@ button.look-button:hover:not(:disabled) {
   color: #ff8a80;
 }
 
-.areas .hint {
+.areas .hint,
+.play-area .hint,
+.plants .hint {
   margin: 4px 0;
   font-size: 12px;
   color: #8b8f98;

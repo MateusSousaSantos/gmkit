@@ -10,8 +10,8 @@ const CHUNK_CELLS: usize = (CHUNK_SIZE * CHUNK_SIZE) as usize;
 pub type TerrainId = u16;
 /// Unique within its layer.
 pub type WallTypeId = u16;
-/// Unique within its layer, from 1; 0 = no grass.
-pub type GrassTypeId = u8;
+/// A grass or tree type: unique within its layer and kind, from 1; 0 = none.
+pub type PlantTypeId = u8;
 pub type LayerId = u32;
 /// Unique across the map, so an object keeps its id when it moves to another layer.
 pub type ObjectId = u32;
@@ -149,8 +149,8 @@ impl From<WallChunk> for Vec<Option<EdgeWall>> {
 /// Grass slots along one side of a cell (design/grass.md, Placement).
 pub const SLOTS_PER_TILE: i32 = 4;
 const CHUNK_SLOTS: usize = CHUNK_CELLS * (SLOTS_PER_TILE * SLOTS_PER_TILE) as usize;
-/// A slot is saved as one letter, which bounds the types a layer can hold.
-pub const MAX_GRASS_TYPES: usize = 52;
+/// A slot is saved as one letter, which bounds the grass types, and the tree types, a layer can hold.
+pub const MAX_SLOT_TYPES: usize = 52;
 
 /// A grass slot: a quarter-tile square holding at most one tuft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -165,29 +165,34 @@ impl SlotCoord {
     }
 }
 
-/// Grass of one chunk, one type per slot. Serialized as a run-length string: `.` = empty, `A`–`Z`,
+/// Grass of one chunk, 4×4 slots per cell.
+pub type GrassChunk = SlotChunk<CHUNK_SLOTS>;
+/// Trees of one chunk, one slot per cell (design/trees.md, Placement).
+pub type TreeChunk = SlotChunk<CHUNK_CELLS>;
+
+/// One type per slot. Serialized as a run-length string: `.` = empty, `A`–`Z`,
 /// `a`–`z` = type 1–52, each followed by its run length when above 1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct GrassChunk(Vec<GrassTypeId>);
+pub struct SlotChunk<const SLOTS: usize>(Vec<u8>);
 
-impl Default for GrassChunk {
+impl<const SLOTS: usize> Default for SlotChunk<SLOTS> {
     fn default() -> Self {
-        Self(vec![0; CHUNK_SLOTS])
+        Self(vec![0; SLOTS])
     }
 }
 
-impl TryFrom<String> for GrassChunk {
+impl<const SLOTS: usize> TryFrom<String> for SlotChunk<SLOTS> {
     type Error = String;
     fn try_from(text: String) -> Result<Self, String> {
-        let mut slots = Vec::with_capacity(CHUNK_SLOTS);
+        let mut slots = Vec::with_capacity(SLOTS);
         let mut chars = text.chars().peekable();
         while let Some(c) = chars.next() {
             let id = match c {
                 '.' => 0,
                 'A'..='Z' => c as u8 - b'A' + 1,
                 'a'..='z' => c as u8 - b'a' + 27,
-                _ => return Err(format!("grass chunk has a bad letter {c:?}")),
+                _ => return Err(format!("slot chunk has a bad letter {c:?}")),
             };
             let mut run = 0usize;
             while let Some(d) = chars.peek().and_then(|d| d.to_digit(10)) {
@@ -195,20 +200,20 @@ impl TryFrom<String> for GrassChunk {
                 chars.next();
             }
             let run = run.max(1);
-            if run > CHUNK_SLOTS - slots.len() {
-                return Err(format!("grass chunk has more than {CHUNK_SLOTS} slots"));
+            if run > SLOTS - slots.len() {
+                return Err(format!("slot chunk has more than {SLOTS} slots"));
             }
             slots.resize(slots.len() + run, id);
         }
         match slots.len() {
-            CHUNK_SLOTS => Ok(Self(slots)),
-            n => Err(format!("grass chunk has {n} slots, expected {CHUNK_SLOTS}")),
+            n if n == SLOTS => Ok(Self(slots)),
+            n => Err(format!("slot chunk has {n} slots, expected {SLOTS}")),
         }
     }
 }
 
-impl From<GrassChunk> for String {
-    fn from(chunk: GrassChunk) -> Self {
+impl<const SLOTS: usize> From<SlotChunk<SLOTS>> for String {
+    fn from(chunk: SlotChunk<SLOTS>) -> Self {
         let mut out = String::new();
         for run in chunk.0.chunk_by(|a, b| a == b) {
             out.push(match run[0] {
@@ -224,10 +229,11 @@ impl From<GrassChunk> for String {
     }
 }
 
-/// A kind of grass: a strip of still tuft drawings (design/grass.md, Look).
+/// A kind of grass or tree: a strip of still drawings (design/plants.md). A tree's spacing and height are in
+/// its library entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct GrassType {
-    pub id: GrassTypeId,
+pub struct PlantType {
+    pub id: PlantTypeId,
     pub name: String,
     pub atlas: Option<LibraryId>,
     /// Fallback look when there is no atlas, 0xRRGGBB.
@@ -285,10 +291,15 @@ pub struct Layer {
     #[serde(default, with = "chunk_list")]
     pub walls: HashMap<ChunkCoord, WallChunk>,
     #[serde(default)]
-    pub grass_types: Vec<GrassType>,
+    pub grass_types: Vec<PlantType>,
     /// Painted grass, drawn above the tiles and below the walls (design/grass.md).
     #[serde(default, with = "chunk_list")]
     pub grass: HashMap<ChunkCoord, GrassChunk>,
+    #[serde(default)]
+    pub tree_types: Vec<PlantType>,
+    /// Painted trees, at most one per cell: trunks below the walls, crowns above the props (design/trees.md).
+    #[serde(default, with = "chunk_list")]
+    pub trees: HashMap<ChunkCoord, TreeChunk>,
     /// Props and lights placed on this layer; order is draw order, index 0 = bottom (design/hierarchy.md).
     pub objects: Vec<MapObject>,
 }
@@ -308,6 +319,8 @@ impl Layer {
             walls: HashMap::new(),
             grass_types: Vec::new(),
             grass: HashMap::new(),
+            tree_types: Vec::new(),
+            trees: HashMap::new(),
             objects: Vec::new(),
         }
     }
@@ -361,13 +374,13 @@ impl Layer {
         }
     }
 
-    pub fn grass_at(&self, slot: SlotCoord) -> GrassTypeId {
+    pub fn grass_at(&self, slot: SlotCoord) -> PlantTypeId {
         let (chunk, i) = slot.split();
         self.grass.get(&chunk).map_or(0, |c| c.0[i])
     }
 
     /// Sets a grass slot, creating the chunk on first use and dropping it once empty.
-    pub fn set_grass(&mut self, slot: SlotCoord, ty: GrassTypeId) {
+    pub fn set_grass(&mut self, slot: SlotCoord, ty: PlantTypeId) {
         let (coord, i) = slot.split();
         if ty == 0 && !self.grass.contains_key(&coord) {
             return;
@@ -376,6 +389,24 @@ impl Layer {
         chunk.0[i] = ty;
         if ty == 0 && chunk.0.iter().all(|&t| t == 0) {
             self.grass.remove(&coord);
+        }
+    }
+
+    pub fn tree_at(&self, pos: TileCoord) -> PlantTypeId {
+        let (chunk, i) = pos.split();
+        self.trees.get(&chunk).map_or(0, |c| c.0[i])
+    }
+
+    /// Sets a cell's tree, creating the chunk on first use and dropping it once empty.
+    pub fn set_tree(&mut self, pos: TileCoord, ty: PlantTypeId) {
+        let (coord, i) = pos.split();
+        if ty == 0 && !self.trees.contains_key(&coord) {
+            return;
+        }
+        let chunk = self.trees.entry(coord).or_default();
+        chunk.0[i] = ty;
+        if ty == 0 && chunk.0.iter().all(|&t| t == 0) {
+            self.trees.remove(&coord);
         }
     }
 }
@@ -407,6 +438,14 @@ pub struct MapSettings {
     /// Rain, snow, fog and wind (design/weather.md).
     #[serde(default)]
     pub weather: Weather,
+    /// Color of the fog outside the playable area, 0xRRGGBB (design/fog-barrier.md).
+    #[serde(default = "barrier_color")]
+    pub barrier_color: u32,
+}
+
+/// A dark blue-gray.
+fn barrier_color() -> u32 {
+    0x3c4454
 }
 
 /// Rain or snow (design/weather.md).
@@ -455,6 +494,7 @@ impl Default for MapSettings {
             ambient: 0xc8d4f0,
             ambient_level: 0.45,
             weather: Weather::default(),
+            barrier_color: barrier_color(),
         }
     }
 }
@@ -618,6 +658,9 @@ impl AreaChunk {
     }
 }
 
+/// Playable cells of one chunk: a bit per cell, a number per row (design/fog-barrier.md).
+pub type PlayChunk = [u32; CHUNK_SIZE as usize];
+
 /// Largest light radius, in tiles.
 pub const MAX_LIGHT_RADIUS: f32 = 60.0;
 /// Smallest and largest object scale.
@@ -635,6 +678,9 @@ pub struct Map {
     #[serde(with = "chunk_list")]
     pub area_cells: HashMap<ChunkCoord, AreaChunk>,
     next_area_id: AreaId,
+    /// Cells inside the fog barrier; empty = the map has no limit (design/fog-barrier.md).
+    #[serde(default, with = "chunk_list")]
+    pub play_area: HashMap<ChunkCoord, PlayChunk>,
 }
 
 /// Not cryptographic; only needs to differ between maps.
@@ -673,6 +719,7 @@ impl Map {
             areas: Vec::new(),
             area_cells: HashMap::new(),
             next_area_id: 1,
+            play_area: HashMap::new(),
         }
     }
 
@@ -728,6 +775,25 @@ impl Map {
         chunk.0[i] = area;
         if area.is_none() && chunk.0.iter().all(Option::is_none) {
             self.area_cells.remove(&coord);
+        }
+    }
+
+    pub fn playable(&self, pos: TileCoord) -> bool {
+        let (chunk, i) = pos.split();
+        self.play_area.get(&chunk).is_some_and(|rows| rows[i / CHUNK_SIZE as usize] >> (i % CHUNK_SIZE as usize) & 1 == 1)
+    }
+
+    /// Adds a cell to the playable area or removes it, dropping its chunk once empty.
+    pub fn set_playable(&mut self, pos: TileCoord, on: bool) {
+        let (coord, i) = pos.split();
+        let (row, bit) = (i / CHUNK_SIZE as usize, 1u32 << (i % CHUNK_SIZE as usize));
+        if on {
+            self.play_area.entry(coord).or_default()[row] |= bit;
+        } else if let Some(rows) = self.play_area.get_mut(&coord) {
+            rows[row] &= !bit;
+            if rows.iter().all(|&r| r == 0) {
+                self.play_area.remove(&coord);
+            }
         }
     }
 

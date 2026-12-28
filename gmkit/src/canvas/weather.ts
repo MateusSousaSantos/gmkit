@@ -57,15 +57,8 @@ void main(void) {
 }
 `;
 
-/** Drifting value-noise fog, quantized to 4 levels and Bayer-dithered on art pixels. */
-const fogFragment = /* glsl */ `
-precision highp float;
-out vec4 finalColor;
-uniform vec4 uFragToWorld;
-uniform vec2 uDrift;
-uniform float uFog;
-uniform float uTime;
-
+/** Bayer dithering and value noise, shared by the weather fog and the fog barrier (barrier.ts). */
+export const NOISE_GLSL = /* glsl */ `
 float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
 float bayer8(vec2 a) { return (bayer2(a * 0.25) * 0.25 + bayer2(a * 0.5)) * 0.25 + bayer2(a); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -79,6 +72,18 @@ float fbm(vec2 p) {
   for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + 17.0; a *= 0.5; }
   return v;
 }
+`;
+
+/** Drifting value-noise fog, quantized to 4 levels and Bayer-dithered on art pixels. */
+const fogFragment = /* glsl */ `
+precision highp float;
+out vec4 finalColor;
+uniform vec4 uFragToWorld;
+uniform vec2 uDrift;
+uniform float uFog;
+uniform float uTime;
+
+${NOISE_GLSL}
 
 void main(void) {
   vec2 world = floor(gl_FragCoord.xy * uFragToWorld.xy + uFragToWorld.zw);

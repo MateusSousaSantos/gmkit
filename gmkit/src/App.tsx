@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import {
   Armchair,
   Bug,
+  CloudFog,
   Flame,
   Grid2x2,
   Grid3x3,
@@ -12,6 +13,7 @@ import {
   Save,
   Settings,
   Sparkles,
+  Trees,
 } from "lucide-react";
 import { MapCanvas } from "./canvas/MapCanvas";
 import type { MapView } from "./canvas/MapView";
@@ -20,6 +22,7 @@ import { PropsTab } from "./tabs/PropsTab";
 import { LightsTab } from "./tabs/LightsTab";
 import { EffectsTab } from "./tabs/EffectsTab";
 import { AreasTab } from "./tabs/AreasTab";
+import { PlayAreaSection } from "./tabs/PlayAreaSection";
 import { ConfigTab } from "./tabs/ConfigTab";
 import { LayersPanel } from "./layers/LayersPanel";
 import { AreaPanel } from "./AreaPanel";
@@ -40,7 +43,7 @@ import type { ObjectDraft, ObjectId } from "./map/types";
 import "./App.css";
 
 const TABS = [
-  ["tiles", Grid2x2, "Tiles", "Terrains, grass and walls"],
+  ["tiles", Grid2x2, "Tiles", "Terrains, plants and walls"],
   ["props", Armchair, "Props", "Props (P)"],
   ["lights", Flame, "Lights", "Lights (L)"],
   ["effects", Sparkles, "Effects", "Particle effects (F)"],
@@ -59,7 +62,7 @@ function App({ onHome }: Props) {
   const [layers, setLayers] = useState<LayerMirror[]>([]);
   // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
   const [state, dispatch] = useReducer(reduce, initialState);
-  const { mode, target, tab, terrain, wallType, grassType, grassBrush, snap, placing, view } = state;
+  const { mode, target, tab, terrain, wallType, plants, snap, placing, view } = state;
   const layerId = state.layer;
   const selectedObject = state.object;
   const selectedArea = state.area;
@@ -179,13 +182,14 @@ function App({ onHome }: Props) {
           shape: brushShape(state),
           target,
           wall: mode === "paint" ? { ty: wallType } : null,
-          grass: { type: grassType, ...grassBrush },
+          plants,
           snap,
           area: selectedArea,
           erase: mode === "erase",
         }}
         showAreas={view.areas}
         roofs={view.roofs}
+        showBarrier={view.barrier}
         onPickArea={(id) => {
           dispatch({ type: "area", id, from: "map" });
           setStatus("");
@@ -200,6 +204,7 @@ function App({ onHome }: Props) {
         showGrid={view.grid}
         lighting={view.lighting}
         effects={view.effects}
+        crowns={view.crowns}
         selectedObject={selectedObject}
         onSelectObject={onSelectObject}
         placing={placing}
@@ -209,7 +214,7 @@ function App({ onHome }: Props) {
         }}
         onPick={(layer, t) => dispatch({ type: "terrain", id: t, layer })}
         onPickWall={(layer, w) => dispatch({ type: "wall", id: w.ty, layer })}
-        onPickGrass={(layer, id) => dispatch({ type: "grass", id, layer })}
+        onPickPlant={(layer, plant) => dispatch({ type: "plant", plant, layer })}
       />
 
       {target === "areas" && state.tool.kind !== "none" && (
@@ -219,6 +224,13 @@ function App({ onHome }: Props) {
             : selectedArea !== null
               ? `Painting ${mirror.area(selectedArea)?.name ?? "area"}: the bucket adds a closed room to it`
               : "Bucket inside a closed room to make an area, or select one to paint it"}
+        </div>
+      )}
+      {target === "barrier" && state.tool.kind !== "none" && (
+        <div className="canvas-hint">
+          {mode === "erase"
+            ? "Erasing playable cells: they go back under the fog"
+            : "Paint where the game happens; everything else is under fog"}
         </div>
       )}
       {isObjectTarget(target) &&
@@ -260,6 +272,20 @@ function App({ onHome }: Props) {
           >
             <Sparkles size={26} />
           </button>
+          <button
+            className={`icon ${view.crowns ? "on" : ""}`}
+            onClick={() => dispatch({ type: "view", flag: "crowns" })}
+            title="Show tree crowns (Shift+T)"
+          >
+            <Trees size={26} />
+          </button>
+          <button
+            className={`icon ${view.barrier ? "on" : ""}`}
+            onClick={() => dispatch({ type: "view", flag: "barrier" })}
+            title="Show the fog around the playable area (Shift+M)"
+          >
+            <CloudFog size={26} />
+          </button>
         </div>
         <LayersPanel
           mirror={mirror}
@@ -290,7 +316,7 @@ function App({ onHome }: Props) {
           </nav>
 
           {/* Tabs stay mounted when hidden, so scroll and open sections survive switching. */}
-          <div className="tab" hidden={tab !== "tiles"}>
+          <div className="tab tiles-tab" hidden={tab !== "tiles"}>
             <TilesTab
               mirror={mirror}
               layer={active}
@@ -299,10 +325,9 @@ function App({ onHome }: Props) {
               painting={paintingTarget(state)}
               onPickTerrain={(id) => dispatch({ type: "terrain", id })}
               onPickWall={(id) => dispatch({ type: "wall", id })}
-              grassType={grassType}
-              grassBrush={grassBrush}
-              onPickGrass={(id) => dispatch({ type: "grass", id })}
-              onGrassBrush={(brush) => dispatch({ type: "grassBrush", brush })}
+              plants={plants}
+              onPickPlant={(plant, add) => dispatch({ type: add ? "plantToggle" : "plant", plant })}
+              onPlantBrush={(brush) => dispatch({ type: "plantBrush", brush })}
               run={run}
             />
           </div>
@@ -351,6 +376,12 @@ function App({ onHome }: Props) {
               onToggleOverlay={() => dispatch({ type: "view", flag: "areas" })}
               run={run}
               onStatus={setStatus}
+            />
+            <PlayAreaSection
+              mirror={mirror}
+              painting={target === "barrier" && state.tool.kind !== "none"}
+              onPaint={() => dispatch({ type: "target", target: "barrier" })}
+              run={run}
             />
           </div>
 

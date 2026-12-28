@@ -5,9 +5,10 @@
 //! content hash). Built-in terrains are listed in `terrain/terrains.json`,
 //! built-in wall types in `wall/walls.json`, built-in props in `props/props.json`,
 //! particle effect presets in `effects/effects.json` (design/particles.md),
-//! grass types in `grass/grass.json` (design/grass.md).
+//! grass types in `grass/grass.json` (design/grass.md), tree types in
+//! `trees/trees.json` (design/trees.md).
 
-use crate::map::{GrassType, LibraryId, LightAnim, ObjLight, ObjParticles, Terrain, WallType, MAX_GRASS_TYPES, MAX_PARTICLE_RADIUS};
+use crate::map::{LibraryId, LightAnim, ObjLight, ObjParticles, PlantType, Terrain, WallType, MAX_SLOT_TYPES, MAX_PARTICLE_RADIUS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -19,8 +20,13 @@ const WALL_MANIFEST: &str = "wall/walls.json";
 const PROP_MANIFEST: &str = "props/props.json";
 const EFFECT_MANIFEST: &str = "effects/effects.json";
 const GRASS_MANIFEST: &str = "grass/grass.json";
+const TREE_MANIFEST: &str = "trees/trees.json";
 /// A grass sheet is a strip of 32×32 tuft drawings.
 const TUFT_PX: u32 = 32;
+/// Crown drawings are square, whole tiles on a side, up to this.
+const MAX_CROWN_PX: u32 = 256;
+/// A tree's trunk image.
+const TRUNK_PX: u32 = 32;
 /// A wall atlas is 4×4 sprites of 32, one per vertex mask (design/walls.md).
 const WALL_ATLAS_PX: (u32, u32) = (128, 128);
 /// A terrain atlas is a 4×4 sheet of 32×32 sprites.
@@ -40,6 +46,25 @@ pub enum AssetKind {
     Effect,
     /// A strip of still tuft drawings (design/grass.md).
     Grass,
+    /// A strip of tree crowns seen from above (design/trees.md).
+    Tree,
+    /// A tree's trunk, drawn under its crown.
+    Trunk,
+}
+
+/// How a tree type stands (design/trees.md, Look).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TreeShape {
+    /// Room it keeps around its trunk, tiles.
+    pub space: f32,
+    /// Tiles: its shadow's length, and taller crowns are drawn over lower ones.
+    pub height: f32,
+    /// Narrows to a tip like a fir, and so does its shadow; else the crown is round.
+    #[serde(default)]
+    pub cone: bool,
+    /// Library id of the trunk image, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trunk: Option<LibraryId>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -88,6 +113,9 @@ pub struct LibraryEntry {
     /// Effects: the recipe the renderer runs (design/particles.md, Effects manifest).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<EffectRecipe>,
+    /// Trees: spacing, height and trunk (design/trees.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<TreeShape>,
 }
 
 /// How an effect's particles move besides their speed, gravity and wind.
@@ -248,6 +276,25 @@ struct GrassDef {
     color: Option<String>,
 }
 
+/// One entry of `trees/trees.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TreeDef {
+    /// Stable slug; the library id is `builtin:trees/<id>`.
+    id: String,
+    name: String,
+    /// PNG next to the manifest: square crown drawings side by side, the trunk at each one's center.
+    file: String,
+    /// 32×32 PNG next to the manifest; none for bushes.
+    trunk: Option<String>,
+    space: f32,
+    height: f32,
+    #[serde(default)]
+    cone: bool,
+    /// `#rrggbb`, shown while the sheet is missing.
+    color: Option<String>,
+}
+
 /// One entry of `wall/walls.json`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -339,7 +386,9 @@ pub struct Library {
     /// Manifest wall types in order (bottom to top): the wall types for new layers.
     walls: Vec<WallType>,
     /// Manifest grass types in order: the grass types for new layers.
-    grass: Vec<GrassType>,
+    grass: Vec<PlantType>,
+    /// Manifest tree types in order: the tree types for new layers.
+    trees: Vec<PlantType>,
 }
 
 impl Library {
@@ -354,9 +403,10 @@ impl Library {
         let terrains = load_manifest(builtin_dir, &mut builtin)?;
         let walls = load_wall_manifest(builtin_dir, &mut builtin)?;
         let grass = load_grass_manifest(builtin_dir, &mut builtin)?;
+        let trees = load_tree_manifest(builtin_dir, &mut builtin)?;
         load_effect_manifest(builtin_dir, &mut builtin)?;
         load_prop_manifest(builtin_dir, &mut builtin)?;
-        Ok(Self { dir, entries, builtin, terrains, walls, grass })
+        Ok(Self { dir, entries, builtin, terrains, walls, grass, trees })
     }
 
     pub fn default_terrains(&self) -> Vec<Terrain> {
@@ -367,8 +417,12 @@ impl Library {
         self.walls.clone()
     }
 
-    pub fn default_grass(&self) -> Vec<GrassType> {
+    pub fn default_grass(&self) -> Vec<PlantType> {
         self.grass.clone()
+    }
+
+    pub fn default_trees(&self) -> Vec<PlantType> {
+        self.trees.clone()
     }
 
     pub fn entries(&self) -> BTreeMap<LibraryId, LibraryEntry> {
@@ -482,12 +536,12 @@ fn load_wall_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
 
 /// Reads the grass manifest into library entries and the default grass types.
 /// A missing manifest means no built-in grass.
-fn load_grass_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<Vec<GrassType>, String> {
+fn load_grass_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<Vec<PlantType>, String> {
     let path = builtin_dir.join(GRASS_MANIFEST);
     let Ok(text) = fs::read_to_string(&path) else { return Ok(Vec::new()) };
     let defs: Vec<GrassDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    if defs.len() > MAX_GRASS_TYPES {
-        return Err(format!("{}: at most {MAX_GRASS_TYPES} grass types", path.display()));
+    if defs.len() > MAX_SLOT_TYPES {
+        return Err(format!("{}: at most {MAX_SLOT_TYPES} grass types", path.display()));
     }
     let mut grass = Vec::with_capacity(defs.len());
     for (index, d) in defs.into_iter().enumerate() {
@@ -503,9 +557,60 @@ fn load_grass_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, Library
         }
         let entry = LibraryEntry { name: d.name.clone(), kind: AssetKind::Grass, file: file.to_string_lossy().into_owned(), color: Some(color), ..LibraryEntry::default() };
         out.insert(id.clone(), entry);
-        grass.push(GrassType { id: index as u8 + 1, name: d.name, atlas: Some(id), color });
+        grass.push(PlantType { id: index as u8 + 1, name: d.name, atlas: Some(id), color });
     }
     Ok(grass)
+}
+
+/// Reads the tree manifest into library entries (crowns, and trunks as `<id>_trunk`) and the default tree
+/// types. A missing manifest means no built-in trees.
+fn load_tree_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<Vec<PlantType>, String> {
+    let path = builtin_dir.join(TREE_MANIFEST);
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(Vec::new()) };
+    let defs: Vec<TreeDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if defs.len() > MAX_SLOT_TYPES {
+        return Err(format!("{}: at most {MAX_SLOT_TYPES} tree types", path.display()));
+    }
+    let mut trees = Vec::with_capacity(defs.len());
+    for (index, d) in defs.into_iter().enumerate() {
+        let bad = |why: &str| format!("{}: tree \"{}\" {why}", path.display(), d.id);
+        let id = builtin_id("trees", &d.id, out).map_err(&bad)?;
+        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
+        if !(d.space > 0.0 && d.space <= 4.0 && d.height > 0.0 && d.height <= 4.0) {
+            return Err(bad("has a bad space or height (0 < tiles ≤ 4)"));
+        }
+        let file = path.parent().unwrap().join(&d.file);
+        // Missing images are left out, like other art in progress.
+        if let Ok(bytes) = fs::read(&file) {
+            if !matches!(png_size(&bytes), Some((w, h)) if h > 0 && h <= MAX_CROWN_PX && h % 32 == 0 && w > 0 && w % h == 0) {
+                return Err(bad("needs a PNG strip of square drawings (32–256 px, whole tiles)"));
+            }
+        }
+        let trunk = match &d.trunk {
+            Some(name) => {
+                let file = path.parent().unwrap().join(name);
+                if fs::read(&file).is_ok_and(|bytes| png_size(&bytes) != Some((TRUNK_PX, TRUNK_PX))) {
+                    return Err(bad("needs a 32×32 PNG trunk"));
+                }
+                let tid = format!("{id}_trunk");
+                let entry = LibraryEntry { name: format!("{} trunk", d.name), kind: AssetKind::Trunk, file: file.to_string_lossy().into_owned(), ..LibraryEntry::default() };
+                out.insert(tid.clone(), entry);
+                Some(tid)
+            }
+            None => None,
+        };
+        let entry = LibraryEntry {
+            name: d.name.clone(),
+            kind: AssetKind::Tree,
+            file: file.to_string_lossy().into_owned(),
+            color: Some(color),
+            tree: Some(TreeShape { space: d.space, height: d.height, cone: d.cone, trunk }),
+            ..LibraryEntry::default()
+        };
+        out.insert(id.clone(), entry);
+        trees.push(PlantType { id: index as u8 + 1, name: d.name, atlas: Some(id), color });
+    }
+    Ok(trees)
 }
 
 /// Reads the prop manifest into library entries. A missing manifest means no built-in props.
@@ -708,6 +813,7 @@ mod tests {
         assert!(!lib.default_terrains().is_empty());
         assert!(!lib.default_walls().is_empty());
         assert!(!lib.default_grass().is_empty());
+        assert!(!lib.default_trees().is_empty());
         assert!(lib.entries().values().any(|e| e.kind == AssetKind::Prop));
         assert!(lib.entries().values().any(|e| e.kind == AssetKind::Effect));
     }
@@ -821,6 +927,37 @@ mod tests {
         assert_eq!(lib.entries()["builtin:grass/short"].kind, AssetKind::Grass);
         fs::write(root.join("grass/short.png"), png_header(100, 32)).unwrap();
         assert!(Library::open(root.join("lib"), &root).is_err(), "not whole drawings");
+    }
+
+    #[test]
+    fn tree_sheets_are_checked() {
+        let root = std::env::temp_dir().join("gmkit-test-tree-manifest");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("trees")).unwrap();
+        let manifest = |space: f32| {
+            format!(r##"[{{ "id": "oak", "name": "Oak", "file": "oak.png", "trunk": "oak_trunk.png", "space": {space}, "height": 0.7, "color": "#37541a" }},
+                {{ "id": "bush", "name": "Bush", "file": "missing.png", "space": 0.4, "height": 0.2 }}]"##)
+        };
+        let open = || Library::open(root.join("lib"), &root);
+        fs::write(root.join("trees/trees.json"), manifest(1.1)).unwrap();
+        fs::write(root.join("trees/oak.png"), png_header(768, 128)).unwrap();
+        fs::write(root.join("trees/oak_trunk.png"), png_header(32, 32)).unwrap();
+        let lib = open().unwrap();
+        let ids: Vec<_> = lib.default_trees().into_iter().map(|t| (t.id, t.atlas.unwrap(), t.color)).collect();
+        assert_eq!(ids, [(1, "builtin:trees/oak".into(), 0x37541a), (2, "builtin:trees/bush".into(), 0x808080)]);
+        let e = lib.entries();
+        assert_eq!(e["builtin:trees/oak"].tree, Some(TreeShape { space: 1.1, height: 0.7, cone: false, trunk: Some("builtin:trees/oak_trunk".into()) }));
+        assert_eq!(e["builtin:trees/oak_trunk"].kind, AssetKind::Trunk);
+        assert_eq!(e["builtin:trees/bush"].tree.as_ref().unwrap().trunk, None);
+
+        fs::write(root.join("trees/oak.png"), png_header(700, 128)).unwrap();
+        assert!(open().is_err(), "not whole drawings");
+        fs::write(root.join("trees/oak.png"), png_header(768, 128)).unwrap();
+        fs::write(root.join("trees/oak_trunk.png"), png_header(64, 64)).unwrap();
+        assert!(open().is_err(), "trunk size");
+        fs::write(root.join("trees/oak_trunk.png"), png_header(32, 32)).unwrap();
+        fs::write(root.join("trees/trees.json"), manifest(0.0)).unwrap();
+        assert!(open().is_err(), "no space");
     }
 
     #[test]

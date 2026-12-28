@@ -11,12 +11,14 @@ flowchart TD
   World --> Layers[One Container per Layer]
   Layers --> Chunks[One Container per visible chunk]
   Layers --> Grass[One grass mesh per visible chunk, grass.md]
+  Layers --> Trees[Tree trunks below walls, crowns above particles, trees.md]
   Layers --> Props[Props container, in object list order]
   Layers --> Fx[Lit particles, per layer above props]
   World --> Tokens
   World --> LightPass[Light / fog sprite]
   World --> Glow[Glow particles, then roofs]
   World --> Weather[Weather quad, particles.md / weather.md]
+  World --> Barrier[Fog barrier quad, fog-barrier.md]
 ```
 
 | Decision | Why |

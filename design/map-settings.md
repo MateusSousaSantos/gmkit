@@ -15,6 +15,7 @@ struct MapSettings {
   ambient: u32,    // sky color: what shadows and unlit places get
   ambient_level: f32, // 0–1; white at 1 = no light pass
   weather: Weather, // rain, snow, fog, wind: weather.md
+  barrier_color: u32, // fog outside the playable area, set in the Areas tab: fog-barrier.md
 }
 ```
 

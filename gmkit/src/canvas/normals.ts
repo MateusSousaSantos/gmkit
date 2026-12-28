@@ -64,7 +64,7 @@ export const FLAT_NORMAL = [0.5, 0.5, 0, 1] as const;
 export class NormalPass {
   readonly texture = RenderTexture.create({ width: 1, height: 1 });
   private root = new Container();
-  /** Carries the camera transform; holds one mesh per prop in draw order. */
+  /** Carries the camera transform; holds one mesh per prop in draw order, then the crowns. */
   private inner = new Container();
   private meshes = new Map<ObjectId, Mesh<Geometry, Shader>>();
   /** Unit quad centered on 0, shared by every mesh; each is scaled to its prop. */
@@ -80,6 +80,8 @@ export class NormalPass {
     private app: Application,
     private mirror: MapMirror,
     private textures: PropTextures,
+    /** Tree crowns, drawn flat over the props under them (design/trees.md). */
+    private crowns: Container,
   ) {
     this.root.addChild(this.inner);
   }
@@ -129,6 +131,7 @@ export class NormalPass {
       m.scale.set(o.scale * w * TILE_SIZE, o.scale * h * TILE_SIZE);
       this.inner.addChild(m);
     }
+    this.inner.addChild(this.crowns);
     this.app.renderer.render({ container: this.root, target: this.texture, clear: true, clearColor: [...FLAT_NORMAL] });
     return true;
   }

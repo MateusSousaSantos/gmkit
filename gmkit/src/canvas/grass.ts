@@ -8,6 +8,8 @@ import type { LayerMirror, MapMirror } from "../map/mirror";
 import { CHUNK_SIZE, parseKey } from "../map/types";
 import type { LayerId, LibraryId } from "../map/types";
 import { TILE_SIZE } from "./dualgrid";
+import { windGlsl } from "./wind";
+import type { Wind } from "./wind";
 
 const CHUNK_PX = TILE_SIZE * CHUNK_SIZE;
 /** One drawing is 32×32 with the tuft's base at (16, 29). */
@@ -16,8 +18,6 @@ const TUFT = 32;
 const STILL_ZOOM = 0.25;
 /** How far a tuft can reach outside its chunk, px. */
 const REACH = TUFT;
-/** Longest frame step, seconds: after a stall the wind doesn't jump. */
-const MAX_DT = 0.1;
 
 const vertex = /* glsl */ `#version 300 es
 precision highp float;
@@ -31,33 +31,11 @@ flat out float vGlow;
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
-uniform float uTime;
-uniform float uWind;         // 0-1
-uniform vec2 uDir;           // unit vector the wind blows to
-uniform vec2 uTravel;        // how far the gusts have moved, px
-uniform float uStill;        // 1 = upright
-
-float hash(vec2 p) {
-  vec3 q = fract(vec3(p.xyx) * 0.1031);
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = p - i;
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-
+${windGlsl}
 void main(void) {
   vCell = aPosition;
   vSheet = vec2(mod(aTuft.z, 64.0), floor(aTuft.z / 64.0));
-  // Gusts: long fronts across the wind, plus smaller ones inside them.
-  vec2 g = aTuft.xy - uTravel;
-  vec2 r = vec2(dot(g, uDir), dot(g, vec2(-uDir.y, uDir.x)));
-  float gust = smoothstep(0.35, 0.8, 0.7 * noise(r / vec2(90.0, 210.0)) + 0.3 * noise(r / 38.0));
+  float gust = gustAt(aTuft.xy);
   float idle = sin(uTime * 2.6 + aTuft.w * 6.2832) * (0.45 + 1.1 * uWind);
   float moving = 1.0 - uStill;
   vBend = uDir * (uWind * (1.5 + 7.0 * gust) + idle) * moving;
@@ -145,15 +123,13 @@ export class GrassPass {
   private shader: Shader | null = null;
   private quad = new Buffer({ data: new Float32Array([-16, 0, 48, 0, 48, 32, -16, 32]), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
   private index = new Buffer({ data: new Uint16Array([0, 1, 2, 0, 2, 3]), usage: BufferUsage.INDEX | BufferUsage.COPY_DST });
-  private moving = true;
-  private time = 0;
-  private travel: [number, number] = [0, 0];
   private destroyed = false;
 
   /** `onReady`: the drawings loaded, so grass can be built. */
   constructor(
     private app: Application,
     private mirror: MapMirror,
+    private wind: Wind,
     onReady: () => void,
   ) {
     void loadSheet().then((sheet) => {
@@ -163,13 +139,7 @@ export class GrassPass {
         gl: { vertex, fragment, name: "grass" },
         resources: {
           uTexture: sheet.texture.source,
-          grass: {
-            uTime: { value: 0, type: "f32" },
-            uWind: { value: 0, type: "f32" },
-            uDir: { value: new Float32Array([1, 0]), type: "vec2<f32>" },
-            uTravel: { value: new Float32Array(2), type: "vec2<f32>" },
-            uStill: { value: 0, type: "f32" },
-          },
+          wind: this.wind.group,
         },
       });
       onReady();
@@ -209,28 +179,6 @@ export class GrassPass {
   touchAll(id: LayerId) {
     const view = this.layers.get(id);
     if (view) for (const key of view.chunks.keys()) view.dirty.add(key);
-  }
-
-  /** Effects toggle (Shift+F): off stands every tuft upright and still. */
-  setMoving(on: boolean) {
-    this.moving = on;
-  }
-
-  /** Moves the wind on by `dt` seconds. */
-  update(dt: number) {
-    if (!this.shader) return;
-    const { wind, wind_dir } = this.mirror.settings.weather;
-    const a = (wind_dir * Math.PI) / 180;
-    const dir = [Math.sin(a), -Math.cos(a)];
-    dt = Math.min(dt, MAX_DT);
-    this.time += dt;
-    this.travel = [this.travel[0] + dir[0] * (20 + 130 * wind) * dt, this.travel[1] + dir[1] * (20 + 130 * wind) * dt];
-    const u = this.shader.resources.grass.uniforms;
-    u.uTime = this.time;
-    u.uWind = wind;
-    u.uDir.set(dir);
-    u.uTravel.set(this.travel);
-    u.uStill = this.moving ? 0 : 1;
   }
 
   /** Builds the chunks in range that are new, painted or at the wrong detail for `zoom`, and drops the rest. */
@@ -306,7 +254,7 @@ export class GrassPass {
     inner.scale.set(STILL_ZOOM);
     inner.position.set(-area.x * STILL_ZOOM, -area.y * STILL_ZOOM);
     inner.addChild(mesh);
-    const u = this.shader!.resources.grass.uniforms;
+    const u = this.wind.group.uniforms;
     const was = u.uStill;
     u.uStill = 1;
     this.app.renderer.render({ container: root, target: texture, clear: true, clearColor: [0, 0, 0, 0] });

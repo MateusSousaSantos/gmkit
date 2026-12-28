@@ -13,11 +13,12 @@ const KEYS: Record<string, EditorEvent> = {
   g: { type: "toolKey", tool: "fill" },
   i: { type: "picker" },
   w: { type: "target", target: "walls" },
-  t: { type: "target", target: "grass" },
+  t: { type: "target", target: "plants" },
   p: { type: "target", target: "props" },
   l: { type: "target", target: "lights" },
   f: { type: "target", target: "effects" },
   a: { type: "target", target: "areas" },
+  m: { type: "target", target: "barrier" },
   s: { type: "snap" },
 };
 const SHIFT_KEYS: Record<string, EditorEvent> = {
@@ -25,6 +26,8 @@ const SHIFT_KEYS: Record<string, EditorEvent> = {
   r: { type: "view", flag: "roofs" },
   g: { type: "view", flag: "grid" },
   f: { type: "view", flag: "effects" },
+  m: { type: "view", flag: "barrier" },
+  t: { type: "view", flag: "crowns" },
 };
 
 /** True while keys belong to the focused field. Sliders and color inputs don't count: they take no letters. */

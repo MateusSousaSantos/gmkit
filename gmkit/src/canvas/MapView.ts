@@ -17,6 +17,10 @@ import { PropLayer, PropTextures, placeSprite } from "./props";
 import { ParticlePass } from "./particles";
 import { WeatherPass } from "./weather";
 import { GrassPass } from "./grass";
+import { TreePass } from "./trees";
+import { Wind } from "./wind";
+import { FLAT_NORMAL } from "./normals";
+import { BarrierPass } from "./barrier";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -203,8 +207,13 @@ export class MapView {
   private lightPass: LightPass;
   private particles: ParticlePass;
   private weather: WeatherPass;
+  private barrier: BarrierPass;
   private grass: GrassPass;
   private grassDirty = true;
+  private trees: TreePass;
+  private treesDirty = true;
+  /** What grass and trees move with. */
+  private wind = new Wind();
   /** Editor-only light icons, radius rings and the selected prop's outline (design/lighting.md). */
   private gizmos = new Graphics();
   private gizmosDirty = true;
@@ -253,12 +262,14 @@ export class MapView {
     private mirror: MapMirror,
   ) {
     this.propTextures = new PropTextures(() => this.syncProps());
-    this.lightPass = new LightPass(app, mirror, this.propTextures);
+    this.trees = new TreePass(mirror, this.wind, FLAT_NORMAL, () => (this.treesDirty = true));
+    this.lightPass = new LightPass(app, mirror, this.propTextures, this.trees);
     this.particles = new ParticlePass(mirror, this.propTextures);
     this.weather = new WeatherPass(app, mirror);
-    this.grass = new GrassPass(app, mirror, () => (this.grassDirty = true));
-    // Glow particles are unlit, under roofs; weather is over everything but the editor's overlays.
-    this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
+    this.barrier = new BarrierPass(app, mirror);
+    this.grass = new GrassPass(app, mirror, this.wind, () => (this.grassDirty = true));
+    // Glow particles are unlit, under roofs; weather and then the fog barrier are over everything but the editor's overlays.
+    this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.barrier.sprite, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
     app.stage.addChild(this.world);
     this.world.scale.set(ZOOM_START);
     this.moveCamera(app.screen.width / 2, app.screen.height / 2);
@@ -270,6 +281,10 @@ export class MapView {
       grass: (layer, key) => {
         this.grass.touch(layer, key);
         this.grassDirty = true;
+      },
+      tree: (layer) => {
+        this.trees.touch(layer);
+        this.treesDirty = true;
       },
       structure: () => {
         this.syncLayers();
@@ -302,7 +317,7 @@ export class MapView {
     app.ticker.add(this.tick);
   }
 
-  /** Painted bounds in tiles (cells of every layer, plus grass and objects), or null for an empty map. */
+  /** Painted bounds in tiles (cells of every layer, plus grass, trees and objects), or null for an empty map. */
   private contentBounds() {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const add = (x: number, y: number) => {
@@ -321,6 +336,10 @@ export class MapView {
         const [cx, cy] = parseKey(key);
         slots.forEach((t, i) => t && add(cx * CHUNK_SIZE + Math.floor((i % SLOT_SIDE) / SLOTS_PER_TILE), cy * CHUNK_SIZE + Math.floor(i / SLOT_SIDE / SLOTS_PER_TILE)));
       }
+      for (const [key, trees] of layer.treeChunks) {
+        const [cx, cy] = parseKey(key);
+        trees.forEach((t, i) => t && add(cx * CHUNK_SIZE + (i % CHUNK_SIZE), cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE)));
+      }
       for (const o of layer.objects) if (o.sprite) add(Math.floor(o.pos[0]), Math.floor(o.pos[1]));
     }
     return x0 === Infinity ? null : { x0, y0, x1, y1 };
@@ -338,7 +357,7 @@ export class MapView {
     const s = Math.min(width / bw, height / bh);
     const frame = new Rectangle(Math.floor((width - bw * s) / 2), Math.floor((height - bh * s) / 2), Math.ceil(bw * s), Math.ceil(bh * s));
     const camera = { x: this.world.x, y: this.world.y, scale: this.world.scale.x };
-    const overlays = [this.lightPass.sprite, this.particles.glow, this.weather.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite];
+    const overlays = [this.lightPass.sprite, this.particles.glow, this.weather.sprite, this.barrier.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite];
     const shown = overlays.map((c) => c.visible);
     let canvas;
     try {
@@ -347,6 +366,7 @@ export class MapView {
       this.world.position.set(frame.x - (b.x0 - pad) * TILE_SIZE * s, frame.y - (b.y0 - pad) * TILE_SIZE * s);
       this.cull();
       this.syncGrass();
+      this.syncTrees();
       for (const view of this.layers.values()) view.variation.setCamera(this.world);
       canvas = this.app.renderer.extract.canvas({ target: this.app.stage, frame }) as HTMLCanvasElement;
     } finally {
@@ -381,7 +401,9 @@ export class MapView {
     this.lightPass.destroy();
     this.particles.destroy();
     this.weather.destroy();
+    this.barrier.destroy();
     this.grass.destroy();
+    this.trees.destroy();
     this.propTextures.destroy();
   }
 
@@ -439,7 +461,7 @@ export class MapView {
       .stroke({ color: 0xffffff, alpha: 0.8, pixelLine: true });
   }
 
-  /** Outlines the grass brush: a circle of `radius` around `center`, in tiles. */
+  /** Outlines the grass or tree brush: a circle of `radius` around `center`, in tiles. */
   setHoverBrush(center: [number, number], radius: number) {
     this.hover.visible = true;
     this.hover
@@ -501,11 +523,27 @@ export class MapView {
   }
 
   /** Effects toggle (top bar, Shift+F): particles and weather move, or are hidden (design/particles.md); grass
-   * sways or stands still. */
+   * and trees sway or stand still. */
   setEffects(on: boolean) {
     this.particles.setEnabled(on);
     this.weather.setEnabled(on);
-    this.grass.setMoving(on);
+    this.wind.setMoving(on);
+    this.barrier.setMoving(on);
+  }
+
+  /** Fog outside the playable area (design/fog-barrier.md): shown or hidden (Shift+M), see-through and outlined while it is painted. */
+  setBarrier(on: boolean, painting: boolean) {
+    this.barrier.setShown(on, painting);
+  }
+
+  /** Tree crowns (Shift+T): hidden, the ground under them can be worked on (design/trees.md, Rendering). */
+  setCrowns(on: boolean) {
+    this.trees.setCrowns(on);
+  }
+
+  /** Room each of a layer's tree types keeps, tiles. */
+  treeRooms(layer: LayerMirror) {
+    return this.trees.rooms(layer);
   }
 
   /** Radius rings and the outline are shown for the selected object only. */
@@ -835,6 +873,7 @@ export class MapView {
       view.container.destroy();
       view.walls.destroy();
       this.grass.removeLayer(id);
+      this.trees.removeLayer(id);
       view.variation.destroy();
       this.layers.delete(id);
     }
@@ -849,7 +888,9 @@ export class MapView {
         const props = new PropLayer();
         const fx = new Container();
         const container = new Container();
-        container.addChild(tiles, walls.container, props.container, fx);
+        const { trunks, crowns } = this.trees.containers(l.id);
+        // Crowns are over everything on the layer (design/trees.md, Rendering).
+        container.addChild(tiles, trunks, walls.container, props.container, fx, crowns);
         view = { container, tiles, terrain, walls, props, fx, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
         this.layers.set(l.id, view);
       }
@@ -862,6 +903,7 @@ export class MapView {
       view.wallTextures = l.wall_types.map((w) => this.wallTexturesFor(w));
       this.drawWalls(l, view);
       this.grass.touchAll(l.id);
+      this.trees.touch(l.id);
       view.props.sync(l.objects, this.propTextures);
       view.variation.seed = this.mirror.settings.seed;
       view.variation.setCamera(this.world);
@@ -873,12 +915,14 @@ export class MapView {
     this.edgesDirty = true;
     this.roofsDirty = true;
     this.grassDirty = true;
+    this.treesDirty = true;
   }
 
   /** Visibility and opacity from the layer's props; noise tint from the map settings. */
   private applyProps(l: LayerMirror, view: LayerView) {
     const { variation } = this.mirror.settings;
     view.container.visible = view.walls.cover.visible = l.visible;
+    this.trees.setVisible(l.id, l.visible);
     view.container.alpha = l.opacity;
     view.variation.strength = variation;
     // Skip the extra render pass when the tint would do nothing.
@@ -996,6 +1040,11 @@ export class MapView {
     this.grass.sync((cx, cy) => this.inRange(cx, cy), this.world.scale.x);
   }
 
+  private syncTrees() {
+    this.treesDirty = false;
+    this.trees.sync(this.range);
+  }
+
   private drawGrid() {
     const g = this.grid.clear();
     const s = this.world.scale.x;
@@ -1036,7 +1085,7 @@ export class MapView {
       this.lastSize = size;
       this.cull();
       this.drawGrid();
-      this.grassDirty = true;
+      this.grassDirty = this.treesDirty = true;
       for (const view of this.layers.values()) view.variation.setCamera(this.world);
       this.edgesDirty = true;
       this.gizmosDirty = true;
@@ -1049,6 +1098,7 @@ export class MapView {
       }
     }
     if (this.grassDirty) this.syncGrass();
+    if (this.treesDirty) this.syncTrees();
     if (this.roofsDirty) this.drawRoofs();
     this.tintRoofs();
     // Painting thick walls moves area outlines too.
@@ -1059,13 +1109,14 @@ export class MapView {
     }
     const time = performance.now() / 1000;
     const dt = this.app.ticker.deltaMS / 1000;
-    this.grass.update(dt);
+    this.wind.update(this.mirror.settings, dt);
     this.particles.update(dt, this.visibleCells(), (id) => {
       const view = this.layers.get(id);
       return view && this.mirror.layer(id)?.visible ? view.fx : null;
     });
     this.lightPass.update(this.world, time);
     this.lightPass.flash = this.weather.update(this.world, dt, time, this.roofsOn, this.lightPass.output);
+    this.barrier.update(this.world, dt);
     if (this.gizmosDirty) this.drawGizmos();
     if (this.showEdges && this.edgesDirty && !this.edgesLoading) void this.drawEdges();
   };

@@ -13,6 +13,7 @@ import type { PropOccluder } from "./props";
 import { bandMesh, setBands, setDirectional, shadowMesh } from "./shadows";
 import { areaShape, blocksLightAt, coveredAt, coveredShape } from "./areas";
 import type { Segment } from "./shadows";
+import type { TreePass } from "./trees";
 
 /** Highest the source climbs, radians. */
 const MAX_ELEVATION = Math.PI / 3;
@@ -144,6 +145,7 @@ export class SunPass {
     view: UniformGroup,
     normals: RenderTexture,
     walls: RenderTexture,
+    private trees: TreePass,
   ) {
     this.propShadows = shadowMesh(view, "directional");
     this.wallShadows = shadowMesh(view, "directional");
@@ -155,6 +157,8 @@ export class SunPass {
     this.root.addChild(this.inner);
     this.roofTops.blendMode = "max";
     this.inner.addChild(this.propShadows, this.propFill, this.propTops, this.roofFill, this.roofBands, this.wallShadows, this.wallTops, this.roofWalls, this.roofTops);
+    // Trees stand above walls, props and roofs: they shade them all, and nothing shades their crowns.
+    this.inner.addChild(trees.shadows, trees.sunTops);
     const geometry = new Geometry({
       attributes: { aPosition: { buffer: new Float32Array(8), format: "float32x2" } },
       indexBuffer: new Uint32Array([0, 1, 2, 0, 2, 3]),
@@ -185,6 +189,8 @@ export class SunPass {
   destroy() {
     this.unsubscribe();
     this.quad.destroy();
+    // Owned by the tree pass.
+    this.inner.removeChild(this.trees.shadows, this.trees.sunTops);
     this.root.destroy({ children: true });
     this.mask.destroy(true);
   }
@@ -216,6 +222,8 @@ export class SunPass {
     u.uToSun[0] = dir[0] * Math.cos(elevation);
     u.uToSun[1] = dir[1] * Math.cos(elevation);
     u.uToSun[2] = Math.sin(elevation);
+
+    this.trees.setSun(dir, 1 / Math.tan(Math.max(elevation, MIN_ELEVATION)), MAX_SHADOW, SPREAD);
 
     // Casters up to a chunk off screen can throw shadows onto it.
     const c = (v: number) => Math.floor(v / TILE_SIZE / CHUNK_SIZE);

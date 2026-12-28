@@ -12,6 +12,8 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
   wall/<file>.png              #   id builtin:wall/<manifest id>
   grass/grass.json             #   grass manifest, see below
   grass/<file>.png             #   id builtin:grass/<manifest id>
+  trees/trees.json             #   tree manifest, see below
+  trees/<file>.png             #   id builtin:trees/<manifest id>
   props/props.json             #   prop manifest, see below
   props/<file>.png             #   id builtin:props/<manifest id>
 <app data>/library/            # user imports (Windows: %APPDATA%\com.msantos.gmkit\library)
@@ -23,7 +25,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 |---|---|
 | Built-in art is versioned with the code and bundled as Tauri resources | Default terrains look right on every install, and the art is saved and reviewed with the code. |
 | Built-in ids are names, not hashes | Redrawing `grass.png` updates every map that uses it. |
-| Terrains, walls, grass and props each need a manifest entry | An entry carries data an image can't (name, tag, color, a prop's light). |
+| Terrains, walls, grass, trees and props each need a manifest entry | An entry carries data an image can't (name, tag, color, a prop's light). |
 | User import ids are the content hash | Importing the same PNG twice is a no-op, and the id is the same on every machine. |
 | `library.ron` is written to a temp file, then renamed | Same crash safety as map saves. |
 
@@ -62,6 +64,19 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 ## Grass manifest
 
 `grass/grass.json` lists the grass types with the fields `id`, `name`, `file`, `color`, under the same rules as the terrain manifest. New layers get every type, and saved maps gain missing ones on load. A sheet is one row of 32×32 cells, one drawing per cell ([grass.md](grass.md#look)).
+
+## Tree manifest
+
+`trees/trees.json` lists the tree types ([trees.md](trees.md)) with the fields `id`, `name`, `file`, `color`, under the same rules as the grass manifest, plus:
+
+| Field | Meaning |
+|---|---|
+| `trunk` | Optional 32×32 image, the trunk at its center. |
+| `space` | Room kept around the trunk, tiles. |
+| `height` | Tiles: shadow length, sway, and which crowns are on top. |
+| `cone` | Optional, `true` for firs: the shadow narrows to a tip. |
+
+A sheet is one row of square crown drawings, each as wide as the image is tall, with the trunk at the center.
 
 ## Prop manifest
 

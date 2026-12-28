@@ -1,8 +1,9 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, GrassTypeId, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, SlotCoord, Terrain, TerrainId, TileCoord};
+use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, PlantType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::Hash;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cell {
@@ -18,12 +19,12 @@ pub struct EdgeChange {
     pub new: Option<EdgeWall>,
 }
 
-/// One grass slot; type 0 = empty (design/grass.md).
+/// What grows at one place, a grass slot or a tree's cell; type 0 = nothing (design/plants.md).
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SlotChange {
-    pub pos: SlotCoord,
-    pub old: GrassTypeId,
-    pub new: GrassTypeId,
+pub struct PlantChange<P> {
+    pub pos: P,
+    pub old: PlantTypeId,
+    pub new: PlantTypeId,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -31,6 +32,14 @@ pub struct AreaCell {
     pub pos: TileCoord,
     pub old: Option<AreaId>,
     pub new: Option<AreaId>,
+}
+
+/// One cell of the playable area (design/fog-barrier.md).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlayCell {
+    pub pos: TileCoord,
+    pub old: bool,
+    pub new: bool,
 }
 
 /// Undoable layer properties (visibility and lock are view state, see design/layers-ui.md).
@@ -46,8 +55,8 @@ pub enum Command {
     PaintCells { layer: LayerId, cells: Vec<Cell> },
     /// Places, changes or erases edge walls and singles (design/walls.md).
     PaintEdges { layer: LayerId, edges: Vec<EdgeChange> },
-    /// Paints or erases grass (design/grass.md).
-    PaintGrass { layer: LayerId, slots: Vec<SlotChange> },
+    /// Paints or erases grass and trees (design/plants.md).
+    PaintPlants { layer: LayerId, grass: Vec<PlantChange<SlotCoord>>, trees: Vec<PlantChange<TileCoord>> },
     AddLayer { index: usize, layer: Layer },
     RemoveLayer { index: usize, layer: Layer },
     ReorderLayer { from: usize, to: usize },
@@ -68,6 +77,8 @@ pub enum Command {
     EditArea { old: Option<Area>, new: Option<Area> },
     /// Moves cells into, out of, or between areas.
     PaintAreas { cells: Vec<AreaCell> },
+    /// Adds cells to the playable area or removes them (design/fog-barrier.md).
+    PaintPlayArea { cells: Vec<PlayCell> },
     /// Several commands as one undo step, applied in order (e.g. erasing cells and the props on them).
     Batch { commands: Vec<Command> },
 }
@@ -156,30 +167,17 @@ impl Command {
                 }
                 Self::PaintEdges { layer, edges: merged }
             }
-            Self::PaintGrass { layer, slots } => {
+            Self::PaintPlants { layer, grass, trees } => {
                 let target = map.layer(layer).ok_or("unknown layer")?;
                 if target.locked {
                     return Err("layer is locked".into());
                 }
-                let mut index: HashMap<SlotCoord, usize> = HashMap::new();
-                let mut merged: Vec<SlotChange> = Vec::with_capacity(slots.len());
-                for SlotChange { pos, new, .. } in slots {
-                    if new != 0 && !target.grass_types.iter().any(|t| t.id == new) {
-                        return Err("unknown grass type".into());
-                    }
-                    match index.get(&pos) {
-                        Some(&i) => merged[i].new = new,
-                        None => {
-                            index.insert(pos, merged.len());
-                            merged.push(SlotChange { pos, old: target.grass_at(pos), new });
-                        }
-                    }
-                }
-                merged.retain(|s| s.old != s.new);
-                if merged.is_empty() {
+                let grass = merge_plants(grass, &target.grass_types, |p| target.grass_at(p))?;
+                let trees = merge_plants(trees, &target.tree_types, |p| target.tree_at(p))?;
+                if grass.is_empty() && trees.is_empty() {
                     return Ok(None);
                 }
-                Self::PaintGrass { layer, slots: merged }
+                Self::PaintPlants { layer, grass, trees }
             }
             Self::AddLayer { index, mut layer } => {
                 if index > count {
@@ -244,6 +242,7 @@ impl Command {
                 new.time = new.time.clamp(0.0, 24.0);
                 new.north = new.north.rem_euclid(360.0);
                 new.sun &= 0xffffff;
+                new.barrier_color &= 0xffffff;
                 new.sun_level = new.sun_level.clamp(0.0, 1.0);
                 let w = &mut new.weather;
                 if ![w.amount, w.fog, w.wind, w.wind_dir].iter().all(|v| v.is_finite()) {
@@ -387,6 +386,24 @@ impl Command {
                 }
                 Self::PaintAreas { cells: merged }
             }
+            Self::PaintPlayArea { cells } => {
+                let mut index: HashMap<TileCoord, usize> = HashMap::new();
+                let mut merged: Vec<PlayCell> = Vec::with_capacity(cells.len());
+                for PlayCell { pos, new, .. } in cells {
+                    match index.get(&pos) {
+                        Some(&i) => merged[i].new = new,
+                        None => {
+                            index.insert(pos, merged.len());
+                            merged.push(PlayCell { pos, old: map.playable(pos), new });
+                        }
+                    }
+                }
+                merged.retain(|c| c.old != c.new);
+                if merged.is_empty() {
+                    return Ok(None);
+                }
+                Self::PaintPlayArea { cells: merged }
+            }
         };
         Ok(Some(cmd))
     }
@@ -407,10 +424,13 @@ impl Command {
                     layer.set_wall(e.edge, e.new);
                 }
             }
-            Self::PaintGrass { layer, slots } => {
+            Self::PaintPlants { layer, grass, trees } => {
                 let layer = map.layer_mut(*layer).expect("prepared command");
-                for s in slots {
-                    layer.set_grass(s.pos, s.new);
+                for g in grass {
+                    layer.set_grass(g.pos, g.new);
+                }
+                for t in trees {
+                    layer.set_tree(t.pos, t.new);
                 }
             }
             Self::AddLayer { index, layer } => map.layers.insert(*index, layer.clone()),
@@ -460,6 +480,11 @@ impl Command {
                     map.set_area_at(c.pos, c.new);
                 }
             }
+            Self::PaintPlayArea { cells } => {
+                for c in cells {
+                    map.set_playable(c.pos, c.new);
+                }
+            }
         }
     }
 
@@ -475,10 +500,7 @@ impl Command {
                 layer,
                 edges: edges.into_iter().map(|e| EdgeChange { edge: e.edge, old: e.new, new: e.old }).collect(),
             },
-            Self::PaintGrass { layer, slots } => Self::PaintGrass {
-                layer,
-                slots: slots.into_iter().map(|s| SlotChange { pos: s.pos, old: s.new, new: s.old }).collect(),
-            },
+            Self::PaintPlants { layer, grass, trees } => Self::PaintPlants { layer, grass: swap_plants(grass), trees: swap_plants(trees) },
             Self::AddLayer { index, layer } => Self::RemoveLayer { index, layer },
             Self::RemoveLayer { index, layer } => Self::AddLayer { index, layer },
             Self::ReorderLayer { from, to } => Self::ReorderLayer { from: to, to: from },
@@ -490,6 +512,9 @@ impl Command {
             Self::EditArea { old, new } => Self::EditArea { old: new, new: old },
             Self::PaintAreas { cells } => Self::PaintAreas {
                 cells: cells.into_iter().map(|c| AreaCell { pos: c.pos, old: c.new, new: c.old }).collect(),
+            },
+            Self::PaintPlayArea { cells } => Self::PaintPlayArea {
+                cells: cells.into_iter().map(|c| PlayCell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
         }
     }
@@ -528,4 +553,28 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
         p.tint = p.tint.map(|c| c & 0xffffff);
     }
     Ok(o)
+}
+
+/// One change per place, with what grows there now as `old`; places that stay the same are dropped.
+fn merge_plants<P: Copy + Eq + Hash>(changes: Vec<PlantChange<P>>, types: &[PlantType], at: impl Fn(P) -> PlantTypeId) -> Result<Vec<PlantChange<P>>, String> {
+    let mut index: HashMap<P, usize> = HashMap::new();
+    let mut merged: Vec<PlantChange<P>> = Vec::with_capacity(changes.len());
+    for PlantChange { pos, new, .. } in changes {
+        if new != 0 && !types.iter().any(|t| t.id == new) {
+            return Err("unknown plant type".into());
+        }
+        match index.get(&pos) {
+            Some(&i) => merged[i].new = new,
+            None => {
+                index.insert(pos, merged.len());
+                merged.push(PlantChange { pos, old: at(pos), new });
+            }
+        }
+    }
+    merged.retain(|c| c.old != c.new);
+    Ok(merged)
+}
+
+fn swap_plants<P>(changes: Vec<PlantChange<P>>) -> Vec<PlantChange<P>> {
+    changes.into_iter().map(|c| PlantChange { pos: c.pos, old: c.new, new: c.old }).collect()
 }

@@ -4,8 +4,8 @@ export const CHUNK_SIZE = 32;
 
 export type TerrainId = number;
 export type WallTypeId = number;
-/** Unique within its layer, from 1; 0 = no grass. */
-export type GrassTypeId = number;
+/** A grass or tree type: unique within its layer and kind, from 1; 0 = none. */
+export type PlantTypeId = number;
 export type LayerId = number;
 /** Unique across the map (design/hierarchy.md). */
 export type ObjectId = number;
@@ -49,13 +49,19 @@ export interface WallType {
   tag: string;
 }
 
-/** A kind of grass: a strip of still tuft drawings (design/grass.md). */
-export interface GrassType {
-  id: GrassTypeId;
+/** A kind of grass or tree: a strip of still drawings (design/plants.md). */
+export interface PlantType {
+  id: PlantTypeId;
   name: string;
   atlas: LibraryId | null;
   /** 0xRRGGBB, used when there is no atlas. */
   color: number;
+}
+
+/** A grass or tree type of a layer. */
+export interface Plant {
+  kind: "grass" | "tree";
+  id: PlantTypeId;
 }
 
 export interface Layer {
@@ -73,9 +79,12 @@ export interface Layer {
   wall_types?: WallType[];
   /** Per chunk: top edges of its cells (row-major), then left edges, then corners. */
   walls?: [ChunkCoord, (EdgeWall | null)[]][];
-  grass_types?: GrassType[];
-  /** Per chunk: its slots as run-length text (map/grass.ts). */
+  grass_types?: PlantType[];
+  /** Per chunk: its slots as run-length text (map/slots.ts). */
   grass?: [ChunkCoord, string][];
+  tree_types?: PlantType[];
+  /** Per chunk: each cell's tree, as run-length text (map/slots.ts). */
+  trees?: [ChunkCoord, string][];
   /** Props and lights on this layer; draw order, index 0 = bottom (design/hierarchy.md). */
   objects: MapObject[];
 }
@@ -103,6 +112,8 @@ export interface MapSettings {
   ambient_level: number;
   /** Rain, snow, fog and wind (design/weather.md). */
   weather: Weather;
+  /** Color of the fog outside the playable area, 0xRRGGBB (design/fog-barrier.md). */
+  barrier_color: number;
 }
 
 export type Precip = "None" | "Rain" | "Snow";
@@ -243,6 +254,8 @@ export interface MapData {
   layers: Layer[];
   areas: Area[];
   area_cells: [ChunkCoord, (AreaId | null)[]][];
+  /** Playable cells, a bit per cell and a number per row; empty = no limit (design/fog-barrier.md). */
+  play_area: [ChunkCoord, number[]][];
 }
 
 export interface Cell {
@@ -257,17 +270,24 @@ export interface EdgeChange {
   new: EdgeWall | null;
 }
 
-/** One grass slot; type 0 = empty. */
-export interface SlotChange {
-  pos: SlotCoord;
-  old: GrassTypeId;
-  new: GrassTypeId;
+/** What grows at one place, a grass slot or a tree's cell; type 0 = nothing. */
+export interface PlantChange<P> {
+  pos: P;
+  old: PlantTypeId;
+  new: PlantTypeId;
 }
 
 export interface AreaCell {
   pos: TileCoord;
   old: AreaId | null;
   new: AreaId | null;
+}
+
+/** One cell of the playable area. */
+export interface PlayCell {
+  pos: TileCoord;
+  old: boolean;
+  new: boolean;
 }
 
 /** Undoable layer properties; visibility and lock are `LayerView`. */
@@ -286,7 +306,7 @@ export interface LayerView {
 export type Command =
   | { type: "PaintCells"; layer: LayerId; cells: Cell[] }
   | { type: "PaintEdges"; layer: LayerId; edges: EdgeChange[] }
-  | { type: "PaintGrass"; layer: LayerId; slots: SlotChange[] }
+  | { type: "PaintPlants"; layer: LayerId; grass: PlantChange<SlotCoord>[]; trees: PlantChange<TileCoord>[] }
   | { type: "AddLayer"; index: number; layer: Layer }
   | { type: "RemoveLayer"; index: number; layer: Layer }
   | { type: "ReorderLayer"; from: number; to: number }
@@ -301,13 +321,14 @@ export type Command =
   /** Add (`old: null`), change, or remove (`new: null`, also clears its cells) an area. */
   | { type: "EditArea"; old: Area | null; new: Area | null }
   | { type: "PaintAreas"; cells: AreaCell[] }
+  | { type: "PaintPlayArea"; cells: PlayCell[] }
   /** Several commands as one undo step (e.g. erasing cells and the props on them). */
   | { type: "Batch"; commands: Command[] };
 
 /** Mirrors `LibraryEntry` in library.rs. */
 export interface LibraryEntry {
   name: string;
-  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap" | "Effect" | "Grass";
+  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap" | "Effect" | "Grass" | "Tree" | "Trunk";
   file: string;
   tag: string;
   /** Terrain atlases: library id of the `<atlas>_variants` sheet (3×3 alternate full tiles). */
@@ -316,7 +337,7 @@ export interface LibraryEntry {
   variant_weights?: number[];
   /** Terrain atlases: full tiles may be mirrored horizontally. */
   flip?: boolean;
-  /** Props and grass: 0xRRGGBB shown while the image is missing. */
+  /** Props, grass and trees: 0xRRGGBB shown while the image is missing. */
   color?: number;
   /** Props: light copied onto the object when placed. */
   light?: ObjLight;
@@ -336,6 +357,8 @@ export interface LibraryEntry {
   particles?: ObjParticles;
   /** Effects: the recipe; `file` is the particle sprite. */
   effect?: EffectRecipe;
+  /** Trees: room kept around the trunk and height, in tiles; whether it narrows to a tip; the trunk's image (design/trees.md). */
+  tree?: { space: number; height: number; cone: boolean; trunk?: LibraryId };
 }
 
 /** Segment between grid vertices that blocks light and/or movement. */

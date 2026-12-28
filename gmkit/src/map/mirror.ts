@@ -1,9 +1,10 @@
-import { SLOT_SIDE, decodeGrass } from "./grass";
-import { CHUNK_SIZE, chunkKey, splitTile } from "./types";
-import type { Area, AreaId, Command, EdgeCoord, EdgeWall, GrassTypeId, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, SlotCoord, Terrain, TerrainId, Weather } from "./types";
+import { SLOT_SIDE } from "./grass";
+import { decodeSlots } from "./slots";
+import { CHUNK_SIZE, chunkKey, parseKey, splitTile } from "./types";
+import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
-export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass"> {
+export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass" | "trees"> {
   chunks: Map<string, (TerrainId | null)[]>;
   wall_types: NonNullable<Layer["wall_types"]>;
   /** Per chunk: top edges of its cells, then left edges, then corners (design/walls.md). */
@@ -11,6 +12,9 @@ export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass"> {
   grass_types: NonNullable<Layer["grass_types"]>;
   /** Per chunk: the grass type of each slot, row by row, 0 = empty (design/grass.md). */
   grassChunks: Map<string, Uint8Array>;
+  tree_types: NonNullable<Layer["tree_types"]>;
+  /** Per chunk: the tree type of each cell, row by row, 0 = none (design/trees.md). */
+  treeChunks: Map<string, Uint8Array>;
 }
 
 const CELLS = CHUNK_SIZE * CHUNK_SIZE;
@@ -34,6 +38,8 @@ export interface MirrorListener {
   edge?(layer: LayerId, edge: EdgeCoord): void;
   /** A grass slot in chunk `key` changed. */
   grass?(layer: LayerId, key: string): void;
+  /** A tree of the layer changed. */
+  tree?(layer: LayerId): void;
   /** Layers or terrains were added, removed, reordered or edited, or the map was replaced. */
   structure?(): void;
   /** A layer's name, opacity, visibility or lock changed; tiles and terrains did not. */
@@ -46,29 +52,37 @@ export interface MirrorListener {
   areaCell?(x: number, y: number): void;
   /** An area was added, changed or removed (`null` = all, e.g. on load). */
   area?(id: AreaId | null): void;
+  /** The playable area changed. */
+  playArea?(): void;
   /** A layer was shown or hidden: hidden layers cast no shadows. */
   visible?(): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
   applied?(): void;
 }
 
-const toMirror = ({ tiles, walls, wall_types, grass, grass_types, ...meta }: Layer): LayerMirror => ({
+const toMirror = ({ tiles, walls, wall_types, grass, grass_types, trees, tree_types, ...meta }: Layer): LayerMirror => ({
   ...meta,
   chunks: new Map(tiles.map(([[cx, cy], t]) => [chunkKey(cx, cy), t])),
   wall_types: wall_types ?? [],
   wallChunks: new Map((walls ?? []).map(([[cx, cy], w]) => [chunkKey(cx, cy), w])),
   grass_types: grass_types ?? [],
-  grassChunks: new Map((grass ?? []).map(([[cx, cy], g]) => [chunkKey(cx, cy), decodeGrass(g)])),
+  grassChunks: new Map((grass ?? []).map(([[cx, cy], g]) => [chunkKey(cx, cy), decodeSlots(g, SLOT_SIDE * SLOT_SIDE)])),
+  tree_types: tree_types ?? [],
+  treeChunks: new Map((trees ?? []).map(([[cx, cy], t]) => [chunkKey(cx, cy), decodeSlots(t, CELLS)])),
 });
 
 export class MapMirror {
   layers: LayerMirror[] = [];
-  settings: MapSettings = { name: "", seed: 0, variation: 1, time: 12, north: 0, custom_sky: false, sun: 0xffffff, sun_level: 0.55, ambient: 0xc8d4f0, ambient_level: 0.45, weather: NO_WEATHER };
+  settings: MapSettings = { name: "", seed: 0, variation: 1, time: 12, north: 0, custom_sky: false, sun: 0xffffff, sun_level: 0.55, ambient: 0xc8d4f0, ambient_level: 0.45, weather: NO_WEATHER, barrier_color: 0x3c4454 };
   areas: Area[] = [];
   /** Per chunk: the area of each cell (design/areas.md). */
   areaChunks = new Map<string, (AreaId | null)[]>();
   /** Bumped by anything that can move an area's outline: its cells, areas, tiles, terrains or a layer's visibility (canvas/areas.ts areaShape). */
   shapeVersion = 0;
+  /** Playable cells: a bit per cell, a number per row; empty = no limit (design/fog-barrier.md). */
+  playChunks = new Map<string, Uint32Array>();
+  /** Bumped when the playable area changes. */
+  playVersion = 0;
   private listeners = new Set<MirrorListener>();
 
   subscribe(l: MirrorListener) {
@@ -85,7 +99,10 @@ export class MapMirror {
     this.settings = map.settings;
     this.areas = map.areas;
     this.areaChunks = new Map(map.area_cells.map(([[cx, cy], a]) => [chunkKey(cx, cy), a]));
+    this.playChunks = new Map(map.play_area.map(([[cx, cy], rows]) => [chunkKey(cx, cy), Uint32Array.from(rows)]));
+    this.playVersion++;
     this.notify("structure");
+    this.listeners.forEach((s) => s.playArea?.());
     this.listeners.forEach((s) => s.object?.(null));
     this.listeners.forEach((s) => s.area?.(null));
   }
@@ -135,13 +152,13 @@ export class MapMirror {
     this.listeners.forEach((s) => s.edge?.(layer, edge));
   }
 
-  getGrass(layer: LayerId | LayerMirror, slot: SlotCoord): GrassTypeId {
+  getGrass(layer: LayerId | LayerMirror, slot: SlotCoord): PlantTypeId {
     const l = typeof layer === "number" ? this.layer(layer) : layer;
     const { key, index } = splitSlot(slot);
     return l?.grassChunks.get(key)?.[index] ?? 0;
   }
 
-  setGrass(layer: LayerId, slot: SlotCoord, type: GrassTypeId) {
+  setGrass(layer: LayerId, slot: SlotCoord, type: PlantTypeId) {
     const l = this.layer(layer);
     if (!l) return;
     const { key, index } = splitSlot(slot);
@@ -154,6 +171,27 @@ export class MapMirror {
     chunk[index] = type;
     if (type === 0 && chunk.every((t) => t === 0)) l.grassChunks.delete(key);
     this.listeners.forEach((s) => s.grass?.(layer, key));
+  }
+
+  getTree(layer: LayerId | LayerMirror, [x, y]: TileCoord): PlantTypeId {
+    const l = typeof layer === "number" ? this.layer(layer) : layer;
+    const { key, index } = splitTile(x, y);
+    return l?.treeChunks.get(key)?.[index] ?? 0;
+  }
+
+  setTree(layer: LayerId, [x, y]: TileCoord, type: PlantTypeId) {
+    const l = this.layer(layer);
+    if (!l) return;
+    const { key, index } = splitTile(x, y);
+    let chunk = l.treeChunks.get(key);
+    if (!chunk) {
+      if (type === 0) return;
+      l.treeChunks.set(key, (chunk = new Uint8Array(CELLS)));
+    }
+    if (chunk[index] === type) return;
+    chunk[index] = type;
+    if (type === 0 && chunk.every((t) => t === 0)) l.treeChunks.delete(key);
+    this.listeners.forEach((s) => s.tree?.(layer));
   }
 
   /** Saved, not undoable state from Rust's `map:layer-view` (design/layers-ui.md). */
@@ -250,6 +288,35 @@ export class MapMirror {
     this.listeners.forEach((s) => s.areaCell?.(x, y));
   }
 
+  playable(x: number, y: number): boolean {
+    const { key, index } = splitTile(x, y);
+    const rows = this.playChunks.get(key);
+    return !!rows && ((rows[Math.floor(index / CHUNK_SIZE)] >>> index % CHUNK_SIZE) & 1) === 1;
+  }
+
+  setPlayable(x: number, y: number, on: boolean) {
+    if (this.playable(x, y) === on) return;
+    const { key, index } = splitTile(x, y);
+    let rows = this.playChunks.get(key);
+    if (!rows) this.playChunks.set(key, (rows = new Uint32Array(CHUNK_SIZE)));
+    rows[Math.floor(index / CHUNK_SIZE)] ^= 1 << index % CHUNK_SIZE;
+    if (!on && rows.every((r) => r === 0)) this.playChunks.delete(key);
+    this.playVersion++;
+    this.listeners.forEach((s) => s.playArea?.());
+  }
+
+  /** Every playable cell. */
+  playCells() {
+    const cells: TileCoord[] = [];
+    for (const [key, rows] of this.playChunks) {
+      const [cx, cy] = parseKey(key);
+      rows.forEach((row, y) => {
+        for (let x = 0; x < CHUNK_SIZE; x++) if ((row >>> x) & 1) cells.push([cx * CHUNK_SIZE + x, cy * CHUNK_SIZE + y]);
+      });
+    }
+    return cells;
+  }
+
   /** Puts `area` in place of the one with its id (adding it if new), or removes area `id`. Also previews the area dialog. */
   setArea(id: AreaId, area: Area | null) {
     const i = this.areas.findIndex((a) => a.id === id);
@@ -298,8 +365,9 @@ export class MapMirror {
       case "PaintEdges":
         for (const e of cmd.edges) this.setWall(cmd.layer, e.edge, e.new);
         break;
-      case "PaintGrass":
-        for (const s of cmd.slots) this.setGrass(cmd.layer, s.pos, s.new);
+      case "PaintPlants":
+        for (const g of cmd.grass) this.setGrass(cmd.layer, g.pos, g.new);
+        for (const t of cmd.trees) this.setTree(cmd.layer, t.pos, t.new);
         break;
       case "AddLayer":
         this.layers.splice(cmd.index, 0, toMirror(cmd.layer));
@@ -342,8 +410,11 @@ export class MapMirror {
       case "PaintAreas":
         for (const c of cmd.cells) this.setAreaAt(c.pos[0], c.pos[1], c.new);
         break;
+      case "PaintPlayArea":
+        for (const c of cmd.cells) this.setPlayable(c.pos[0], c.pos[1], c.new);
+        break;
     }
-    const local = ["PaintCells", "PaintEdges", "PaintGrass", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas"];
+    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea"];
     return !local.includes(cmd.type);
   }
 
@@ -354,7 +425,7 @@ export class MapMirror {
 }
 
 /** Layer metadata without tiles, for commands where Rust fills in the contents. */
-export const layerMeta = ({ chunks: _, wallChunks: __, grassChunks: ___, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], grass: [], objects: [] });
+export const layerMeta = ({ chunks: _, wallChunks: __, grassChunks: ___, treeChunks: ____, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], grass: [], trees: [], objects: [] });
 
 /** World position of a point `offset` tiles from an object's center, after its rotation and scale. */
 export function objectPoint(o: MapObject, [dx, dy]: [number, number]): [number, number] {

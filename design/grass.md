@@ -1,6 +1,6 @@
 # Grass
 
-Built 2026-12-27. Animated grass painted with a round brush, free of the tile grid, moving with the map's wind ([weather.md](weather.md)).
+Built 2026-12-27. Animated grass painted with the plant brush ([plants.md](plants.md)), free of the tile grid, moving with the map's wind ([weather.md](weather.md)).
 
 ## Options
 
@@ -25,10 +25,8 @@ flowchart LR
 ```
 
 ```rust
-type GrassTypeId = u8;                      // unique within its layer, 0 = empty
-struct Layer { ..., grass_types: Vec<GrassType>, grass: HashMap<ChunkCoord, GrassChunk> }
-struct GrassChunk { slots: [GrassTypeId; 128 * 128] }   // saved as run-length text: a letter per type, `.` = empty
-Command::PaintGrass { layer, slots: Vec<SlotChange> }   // (pos, old, new)
+struct Layer { ..., grass_types: Vec<PlantType>, grass: HashMap<ChunkCoord, GrassChunk> }
+struct GrassChunk { slots: [PlantTypeId; 128 * 128] }
 ```
 
 | Decision | Why |
@@ -38,8 +36,7 @@ Command::PaintGrass { layer, slots: Vec<SlotChange> }   // (pos, old, new)
 | Rank = hash + soft noise, fixed per slot | Low density gives natural clumps; raising it only adds tufts, never moves them. |
 | Position hash ignores `MapSettings.seed` | Rerolling the seed must not move painted grass. |
 | At most one tuft per slot, 16 per tile | Full cover at that density, and it bounds the drawing cost. |
-| One command per stroke | Same as tiles. |
-| At most 52 types per layer | One letter each in the save file. |
+| Brush edge thins out | Patches fade into the ground instead of ending in a circle. |
 
 ## Look
 
@@ -76,18 +73,7 @@ flowchart LR
 | One instanced mesh per layer and visible chunk, tufts sorted by base y, all types in one texture | One draw call per chunk; panning and wind change only uniforms. |
 | Zoomed out below 0.25×, each chunk is a still picture | The sway is under a screen pixel there, and tuft count would explode. |
 
-Code: `canvas/grass.ts` (`GrassPass`: meshes, shader), `map/grass.ts` (slots, brush).
-
-## Editor
-
-A Grass section in the Tiles tab (T): type swatches, **Size** (radius, 0.5–5 tiles) and **Density**. Paint and Erase work as for tiles, right-drag erases every type, the picker takes the nearest tuft's type, and the pointer shows the brush circle.
-
-| Decision | Why |
-|---|---|
-| In the Tiles tab, as its own draw target like walls | It is ground painting; no seventh tab. |
-| Brush edge thins out | Patches fade into the ground instead of ending in a circle. |
-| Erasing a tile erases its grass; painting another terrain keeps it | Matches objects. |
-| No Rectangle or Bucket: their buttons are off for grass | A later "fill this terrain" action fits better. |
+Code: `canvas/grass.ts` (`GrassPass`: meshes, shader), `map/grass.ts` (slots under a brush).
 
 ## Later
 
