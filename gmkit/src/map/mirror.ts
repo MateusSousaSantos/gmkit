@@ -1,7 +1,7 @@
 import { SLOT_SIDE } from "./grass";
 import { decodeSlots } from "./slots";
 import { CHUNK_SIZE, chunkKey, parseKey, splitTile } from "./types";
-import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
+import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass" | "trees"> {
@@ -9,6 +9,7 @@ export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass" | "
   wall_types: NonNullable<Layer["wall_types"]>;
   /** Per chunk: top edges of its cells, then left edges, then corners (design/walls.md). */
   wallChunks: Map<string, (EdgeWall | null)[]>;
+  opening_types: NonNullable<Layer["opening_types"]>;
   grass_types: NonNullable<Layer["grass_types"]>;
   /** Per chunk: the grass type of each slot, row by row, 0 = empty (design/grass.md). */
   grassChunks: Map<string, Uint8Array>;
@@ -60,11 +61,12 @@ export interface MirrorListener {
   applied?(): void;
 }
 
-const toMirror = ({ tiles, walls, wall_types, grass, grass_types, trees, tree_types, ...meta }: Layer): LayerMirror => ({
+const toMirror = ({ tiles, walls, wall_types, opening_types, grass, grass_types, trees, tree_types, ...meta }: Layer): LayerMirror => ({
   ...meta,
   chunks: new Map(tiles.map(([[cx, cy], t]) => [chunkKey(cx, cy), t])),
   wall_types: wall_types ?? [],
   wallChunks: new Map((walls ?? []).map(([[cx, cy], w]) => [chunkKey(cx, cy), w])),
+  opening_types: opening_types ?? [],
   grass_types: grass_types ?? [],
   grassChunks: new Map((grass ?? []).map(([[cx, cy], g]) => [chunkKey(cx, cy), decodeSlots(g, SLOT_SIDE * SLOT_SIDE)])),
   tree_types: tree_types ?? [],
@@ -134,6 +136,18 @@ export class MapMirror {
     const l = typeof layer === "number" ? this.layer(layer) : layer;
     const { key, index } = splitEdge(edge);
     return l?.wallChunks.get(key)?.[index] ?? null;
+  }
+
+  /** The type of the door or window in a wall, if it has one. */
+  openingType(layer: LayerMirror, wall: EdgeWall | null): OpeningType | undefined {
+    return wall?.opening && layer.opening_types.find((t) => t.id === wall.opening!.ty);
+  }
+
+  /** Whether light stops at the whole edge: a wall that is solid, or whose door is shut and not glass. */
+  wallStopsLight(layer: LayerMirror, edge: EdgeCoord): boolean {
+    const wall = this.getWall(layer, edge);
+    const type = this.openingType(layer, wall);
+    return !!wall && (!type || (type.blocks_light && wall.opening!.open === 0));
   }
 
   setWall(layer: LayerId, edge: EdgeCoord, wall: EdgeWall | null) {

@@ -125,7 +125,7 @@ const HALF = TILE_SIZE / 2;
 
 /**
  * Whether light stops along the border piece of half-tile row/column `line` at half-tile `step`:
- * an edge wall on that grid line, a thick wall on either side, or a line inside a thick wall
+ * an edge wall on that grid line (not a window or an open door), a thick wall on either side, or a line inside a thick wall
  * (where an area's shape ends in one, which is where light stops).
  */
 function borderBlocks(mirror: MapMirror, horizontal: boolean, line: number, step: number) {
@@ -135,7 +135,7 @@ function borderBlocks(mirror: MapMirror, horizontal: boolean, line: number, step
   const [bx, by] = horizontal ? [s, l - 1] : [l - 1, s];
   if (blocksLightAt(mirror, x, y) || blocksLightAt(mirror, bx, by)) return true;
   const edge = { cell: [x, y] as [number, number], side: horizontal ? ("Top" as const) : ("Left" as const) };
-  return mirror.layers.some((layer) => layer.visible && mirror.getWall(layer, edge) !== null);
+  return mirror.layers.some((layer) => layer.visible && mirror.wallStopsLight(layer, edge));
 }
 
 const DASH = 5;
@@ -143,7 +143,7 @@ const GAP = HALF / 2 - DASH;
 
 /**
  * Fills every area in its color and outlines where it ends (walls included): solid where light stops,
- * dashed across openings (doorways, gaps between walls). The selected area's border is thicker and white.
+ * dashed across openings (windows, open doors, gaps between walls). The selected area's border is thicker and white.
  */
 export function drawAreaOverlay(g: Graphics, mirror: MapMirror, selected: AreaId | null, px: number) {
   g.clear();

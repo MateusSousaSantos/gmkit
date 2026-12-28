@@ -69,7 +69,9 @@ void main(void) {
   float wA = max(t * uSpread, 0.5);
   float wB = wA;
   // vSoft.z: a wall under a roof's edge ends hard, exactly where the roof's shadow starts.
-  float tip = vSoft.z > 0.5 ? step(t, len + 0.5) : clamp((len - t) / max(len * uTip, 1.0), 0.0, 1.0);
+  // Half a pixel past that line, measured square to the wall, or a slanted sun leaves lit specks along it.
+  float square = abs(ab.x * uD.y - ab.y * uD.x) / (length(ab) * len);
+  float tip = vSoft.z > 0.5 ? step(t, len + 0.5 / max(square, 0.25)) : clamp((len - t) / max(len * uTip, 1.0), 0.0, 1.0);
   float seam = 1.0;
 ${sides}
   float c = a * b * tip;
@@ -245,8 +247,10 @@ export function setDirectional(mesh: Mesh<Geometry, Shader>, segs: Segment[], dx
       // Widened across by the penumbra (sides stay parallel to the sun); the shader ends the tip.
       const m = spread * dl + 2;
       const [nx, ny] = [px * m, py * m];
-      const [tx, ty] = [vx * 2, vy * 2];
-      const [bkx, bky] = [vx * 2, vy * 2];
+      // Widening square to a slanted sun tilts the two ends off the wall's direction: reach past them, the shader cuts.
+      const past = 2 + Math.min(dl, (m * Math.abs(ex * vx + ey * vy)) / Math.abs(ex * vy - ey * vx));
+      const [tx, ty] = [vx * past, vy * past];
+      const [bkx, bky] = [tx, ty];
       pushPolygon(
         out,
         [ax - nx - bkx, ay - ny - bky, bx + nx - bkx, by + ny - bky, bx + dx + nx + tx, by + dy + ny + ty, ax + dx - nx + tx, ay + dy - ny + ty],

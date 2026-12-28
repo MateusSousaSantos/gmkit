@@ -3,12 +3,13 @@
 //! Two sources: built-in images shipped with the app (`src-tauri/library/`,
 //! read-only) and images the user imports into the app data folder (id =
 //! content hash). Built-in terrains are listed in `terrain/terrains.json`,
-//! built-in wall types in `wall/walls.json`, built-in props in `props/props.json`,
+//! built-in wall types in `wall/walls.json`, doors and windows in
+//! `openings/openings.json` (design/openings.md), built-in props in `props/props.json`,
 //! particle effect presets in `effects/effects.json` (design/particles.md),
 //! grass types in `grass/grass.json` (design/grass.md), tree types in
 //! `trees/trees.json` (design/trees.md).
 
-use crate::map::{LibraryId, LightAnim, ObjLight, ObjParticles, PlantType, Terrain, WallType, MAX_SLOT_TYPES, MAX_PARTICLE_RADIUS};
+use crate::map::{LibraryId, LightAnim, ObjLight, ObjParticles, Motion as OpeningMotion, OpeningType, PlantType, Terrain, WallType, MAX_SLOT_TYPES, MAX_PARTICLE_RADIUS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -17,10 +18,13 @@ use std::{fs, path::Path, path::PathBuf};
 const INDEX_FILE: &str = "library.ron";
 const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
 const WALL_MANIFEST: &str = "wall/walls.json";
+const OPENING_MANIFEST: &str = "openings/openings.json";
 const PROP_MANIFEST: &str = "props/props.json";
 const EFFECT_MANIFEST: &str = "effects/effects.json";
 const GRASS_MANIFEST: &str = "grass/grass.json";
 const TREE_MANIFEST: &str = "trees/trees.json";
+/// Doors and windows are rows of 32×32 cells: the frame, then for doors the shut leaf (design/openings.md).
+const OPENING_PX: u32 = 32;
 /// A grass sheet is a strip of 32×32 tuft drawings.
 const TUFT_PX: u32 = 32;
 /// Crown drawings are square, whole tiles on a side, up to this.
@@ -39,6 +43,8 @@ pub enum AssetKind {
     #[default]
     TerrainAtlas,
     WallAtlas,
+    /// A door or window: one row of its sheet (design/openings.md).
+    Opening,
     Prop,
     /// A prop image's `_n.png` (design/normal-maps.md); not listed as a prop.
     NormalMap,
@@ -113,6 +119,9 @@ pub struct LibraryEntry {
     /// Effects: the recipe the renderer runs (design/particles.md, Effects manifest).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<EffectRecipe>,
+    /// Doors and windows: their row in the sheet, 0 = top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<u32>,
     /// Trees: spacing, height and trunk (design/trees.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<TreeShape>,
@@ -310,6 +319,24 @@ struct WallDef {
     color: Option<String>,
 }
 
+/// One entry of `openings/openings.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpeningDef {
+    /// Stable slug; the library id is `builtin:openings/<id>`.
+    id: String,
+    name: String,
+    /// Sheet PNG next to the manifest; several entries share one.
+    file: String,
+    /// Row in the sheet, 0 = top.
+    row: u32,
+    motion: OpeningMotion,
+    /// False for glass.
+    blocks_light: bool,
+    /// `#rrggbb`, shown while the sheet is missing.
+    color: Option<String>,
+}
+
 /// One entry of `props/props.json`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -385,6 +412,8 @@ pub struct Library {
     terrains: Vec<Terrain>,
     /// Manifest wall types in order (bottom to top): the wall types for new layers.
     walls: Vec<WallType>,
+    /// Manifest door and window types in order: the opening types for new layers.
+    openings: Vec<OpeningType>,
     /// Manifest grass types in order: the grass types for new layers.
     grass: Vec<PlantType>,
     /// Manifest tree types in order: the tree types for new layers.
@@ -402,11 +431,12 @@ impl Library {
         let mut builtin = BTreeMap::new();
         let terrains = load_manifest(builtin_dir, &mut builtin)?;
         let walls = load_wall_manifest(builtin_dir, &mut builtin)?;
+        let openings = load_opening_manifest(builtin_dir, &mut builtin)?;
         let grass = load_grass_manifest(builtin_dir, &mut builtin)?;
         let trees = load_tree_manifest(builtin_dir, &mut builtin)?;
         load_effect_manifest(builtin_dir, &mut builtin)?;
         load_prop_manifest(builtin_dir, &mut builtin)?;
-        Ok(Self { dir, entries, builtin, terrains, walls, grass, trees })
+        Ok(Self { dir, entries, builtin, terrains, walls, openings, grass, trees })
     }
 
     pub fn default_terrains(&self) -> Vec<Terrain> {
@@ -415,6 +445,10 @@ impl Library {
 
     pub fn default_walls(&self) -> Vec<WallType> {
         self.walls.clone()
+    }
+
+    pub fn default_openings(&self) -> Vec<OpeningType> {
+        self.openings.clone()
     }
 
     pub fn default_grass(&self) -> Vec<PlantType> {
@@ -532,6 +566,32 @@ fn load_wall_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
         walls.push(WallType { id: index as u16, name: d.name, atlas: Some(id), color, tag: d.tag });
     }
     Ok(walls)
+}
+
+/// Reads the door and window manifest into library entries and the default opening types.
+/// A missing manifest means no built-in doors or windows.
+fn load_opening_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<Vec<OpeningType>, String> {
+    let path = builtin_dir.join(OPENING_MANIFEST);
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(Vec::new()) };
+    let defs: Vec<OpeningDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut openings = Vec::with_capacity(defs.len());
+    for (index, d) in defs.into_iter().enumerate() {
+        let bad = |why: &str| format!("{}: opening \"{}\" {why}", path.display(), d.id);
+        let id = builtin_id("openings", &d.id, out).map_err(&bad)?;
+        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
+        let file = path.parent().unwrap().join(&d.file);
+        let cells = if d.motion == OpeningMotion::Fixed { 1 } else { 2 };
+        // A missing sheet falls back to the color, like other art in progress.
+        if let Ok(bytes) = fs::read(&file) {
+            if !matches!(png_size(&bytes), Some((w, h)) if w == cells * OPENING_PX && h % OPENING_PX == 0 && d.row < h / OPENING_PX) {
+                return Err(bad(&format!("needs a PNG {} px wide with a row {} of 32 px", cells * OPENING_PX, d.row)));
+            }
+        }
+        let entry = LibraryEntry { name: d.name.clone(), kind: AssetKind::Opening, file: file.to_string_lossy().into_owned(), color: Some(color), row: Some(d.row), ..LibraryEntry::default() };
+        out.insert(id.clone(), entry);
+        openings.push(OpeningType { id: index as u16, name: d.name, atlas: Some(id), color, motion: d.motion, blocks_light: d.blocks_light });
+    }
+    Ok(openings)
 }
 
 /// Reads the grass manifest into library entries and the default grass types.
@@ -812,10 +872,28 @@ mod tests {
         let lib = Library::open(std::env::temp_dir().join("gmkit-test-lib-shipped"), Path::new("library")).unwrap();
         assert!(!lib.default_terrains().is_empty());
         assert!(!lib.default_walls().is_empty());
+        assert!(lib.default_openings().iter().any(|o| o.motion == OpeningMotion::Fixed));
+        assert!(lib.default_openings().iter().any(|o| o.motion == OpeningMotion::Swing));
         assert!(!lib.default_grass().is_empty());
         assert!(!lib.default_trees().is_empty());
         assert!(lib.entries().values().any(|e| e.kind == AssetKind::Prop));
         assert!(lib.entries().values().any(|e| e.kind == AssetKind::Effect));
+    }
+
+    #[test]
+    fn opening_sheets_are_checked() {
+        let root = std::env::temp_dir().join("gmkit-test-openings");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("openings")).unwrap();
+        let open = |row: u32, w: u32| {
+            let json = format!(r##"[{{ "id": "door", "name": "Door", "file": "doors.png", "row": {row}, "motion": "swing", "blocks_light": true }}]"##);
+            fs::write(root.join("openings/openings.json"), json).unwrap();
+            fs::write(root.join("openings/doors.png"), png_header(w, 64)).unwrap();
+            Library::open(root.join("lib"), &root)
+        };
+        assert_eq!(open(1, 64).unwrap().entries()["builtin:openings/door"].row, Some(1));
+        assert!(open(2, 64).is_err(), "no such row");
+        assert!(open(0, 32).is_err(), "a door needs its leaf");
     }
 
     #[test]

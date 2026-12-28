@@ -4,6 +4,8 @@ export const CHUNK_SIZE = 32;
 
 export type TerrainId = number;
 export type WallTypeId = number;
+/** A door or window type: unique within its layer. */
+export type OpeningTypeId = number;
 /** A grass or tree type: unique within its layer and kind, from 1; 0 = none. */
 export type PlantTypeId = number;
 export type LayerId = number;
@@ -38,6 +40,36 @@ export interface EdgeCoord {
 
 export interface EdgeWall {
   ty: WallTypeId;
+  /** The door or window in it (design/openings.md); edges only. */
+  opening?: Opening;
+}
+
+/** A door or window in an edge wall (design/openings.md). */
+export interface Opening {
+  ty: OpeningTypeId;
+  /** The hinges are at the edge's end (right or bottom) instead of its start; a sliding door slides that way. */
+  hinge_end: boolean;
+  /** Opens away from the cell that owns the edge: up for a top edge, left for a left edge. */
+  outward: boolean;
+  /** How far open, 0 (shut) to `MAX_OPEN`: degrees for a hinged door. */
+  open: number;
+}
+
+/** A door all the way open. */
+export const MAX_OPEN = 90;
+
+/** A look for doors or windows and how it behaves (design/openings.md). */
+export interface OpeningType {
+  id: OpeningTypeId;
+  name: string;
+  /** Library entry holding the sheet and the row in it. */
+  atlas: LibraryId | null;
+  /** 0xRRGGBB, used when there is no art. */
+  color: number;
+  /** A window; one hinged leaf; two hinged leaves; a leaf that slides into the wall. */
+  motion: "fixed" | "swing" | "double" | "slide";
+  /** False for glass: light passes even when shut. */
+  blocks_light: boolean;
 }
 
 export interface WallType {
@@ -79,6 +111,8 @@ export interface Layer {
   wall_types?: WallType[];
   /** Per chunk: top edges of its cells (row-major), then left edges, then corners. */
   walls?: [ChunkCoord, (EdgeWall | null)[]][];
+  /** Doors and windows its walls can hold. */
+  opening_types?: OpeningType[];
   grass_types?: PlantType[];
   /** Per chunk: its slots as run-length text (map/slots.ts). */
   grass?: [ChunkCoord, string][];
@@ -328,7 +362,7 @@ export type Command =
 /** Mirrors `LibraryEntry` in library.rs. */
 export interface LibraryEntry {
   name: string;
-  kind: "TerrainAtlas" | "WallAtlas" | "Prop" | "NormalMap" | "Effect" | "Grass" | "Tree" | "Trunk";
+  kind: "TerrainAtlas" | "WallAtlas" | "Opening" | "Prop" | "NormalMap" | "Effect" | "Grass" | "Tree" | "Trunk";
   file: string;
   tag: string;
   /** Terrain atlases: library id of the `<atlas>_variants` sheet (3×3 alternate full tiles). */
@@ -357,6 +391,8 @@ export interface LibraryEntry {
   particles?: ObjParticles;
   /** Effects: the recipe; `file` is the particle sprite. */
   effect?: EffectRecipe;
+  /** Doors and windows: their row in the sheet, 0 = top (design/openings.md). */
+  row?: number;
   /** Trees: room kept around the trunk and height, in tiles; whether it narrows to a tip; the trunk's image (design/trees.md). */
   tree?: { space: number; height: number; cone: boolean; trunk?: LibraryId };
 }

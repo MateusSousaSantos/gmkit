@@ -285,7 +285,7 @@ mod tests {
         for i in 1..=n {
             for e in [EdgeCoord::top(i, 1), EdgeCoord::top(i, n + 1), EdgeCoord::left(1, i), EdgeCoord::left(n + 1, i)] {
                 if !skip.contains(&e) {
-                    layer.set_wall(e, Some(EdgeWall { ty: 0 }));
+                    layer.set_wall(e, Some(EdgeWall::new(0)));
                 }
             }
         }
@@ -364,7 +364,7 @@ mod tests {
         let layer = &mut ed.map.layers[0];
         for y in 1..=6 {
             if y != 3 {
-                layer.set_wall(EdgeCoord::left(4, y), Some(EdgeWall { ty: 0 }));
+                layer.set_wall(EdgeCoord::left(4, y), Some(EdgeWall::new(0)));
             }
         }
         for y in 0..12 {
@@ -374,7 +374,7 @@ mod tests {
         }
         for i in 10..12 {
             for e in [EdgeCoord::top(i, 9), EdgeCoord::top(i, 11), EdgeCoord::left(10, i - 1), EdgeCoord::left(12, i - 1)] {
-                layer.set_wall(e, Some(EdgeWall { ty: 0 }));
+                layer.set_wall(e, Some(EdgeWall::new(0)));
             }
         }
         let groups = buildings(rooms(&ed.map));

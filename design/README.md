@@ -49,6 +49,7 @@ flowchart LR
 | [editor-tools.md](editor-tools.md) | Top bar, toolbar tools, no-tool state, sidebar layout |
 | [editor-state.md](editor-state.md) | Editor state machine: tool, draw target, tab, selections, shortcuts |
 | [walls.md](walls.md) | Thick wall terrains, edge walls and singles, blocking edges |
+| [openings.md](openings.md) | Doors and windows in edge walls: types, sheets, opening and turning them |
 | [commands.md](commands.md) | Edit pipeline, undo/redo, sync messages |
 | [layers.md](layers.md) | Layer order, visibility, GM-only layers |
 | [layers-ui.md](layers-ui.md) | Layers panel: cards, drag reorder, opacity, lock, rename |

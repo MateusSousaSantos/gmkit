@@ -119,7 +119,7 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | Shadow geometry in TS from Rust's edges, one mask texture reused light by light | Grid-free shadows, rebuilt only when a light or nearby wall changes; memory stays one screen-sized texture however many lights. |
-| Edge walls block on their grid line | That is where the wall stands; its sprite stays whole ([Shadows](#shadows)). |
+| Edge walls block on their grid line, except through windows and open doors ([openings.md](openings.md#what-it-blocks)) | That is where the wall stands; its sprite stays whole ([Shadows](#shadows)). |
 | Thick walls block half a tile inside the blocking cells (Rust erodes the blocking area by ½ tile) | The edge of rock and cliffs shows lit instead of a black cutout. |
 | A blocking strip too thin to keep a core after erosion (one cell wide) blocks along its center line | It still stops light instead of vanishing. |
 | Old shadow shapes stay on screen until the new ones arrive from Rust | Shadows don't blink on every edit. |

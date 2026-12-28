@@ -519,6 +519,18 @@ button.on {
   background-color: #2a2d33;
 }
 
+/* A door or window on a canvas filling the swatch (tabs/OpeningSwatch.tsx) */
+.opening-swatch {
+  background: #2a2d33;
+}
+
+.opening-swatch canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
 /* In the plant brush's mix while something else is painted. */
 .swatch.picked {
   outline: 1px solid #8b8f98;

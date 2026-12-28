@@ -10,6 +10,8 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
   terrain/<file>.png           #   id builtin:terrain/<manifest id>
   wall/walls.json              #   wall type manifest, see below
   wall/<file>.png              #   id builtin:wall/<manifest id>
+  openings/openings.json       #   door and window manifest (openings.md)
+  openings/<file>.png          #   sheets; id builtin:openings/<manifest id>
   grass/grass.json             #   grass manifest, see below
   grass/<file>.png             #   id builtin:grass/<manifest id>
   trees/trees.json             #   tree manifest, see below
@@ -25,7 +27,7 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 |---|---|
 | Built-in art is versioned with the code and bundled as Tauri resources | Default terrains look right on every install, and the art is saved and reviewed with the code. |
 | Built-in ids are names, not hashes | Redrawing `grass.png` updates every map that uses it. |
-| Terrains, walls, grass, trees and props each need a manifest entry | An entry carries data an image can't (name, tag, color, a prop's light). |
+| Terrains, walls, doors and windows, grass, trees and props each need a manifest entry | An entry carries data an image can't (name, tag, color, a prop's light). |
 | User import ids are the content hash | Importing the same PNG twice is a no-op, and the id is the same on every machine. |
 | `library.ron` is written to a temp file, then renamed | Same crash safety as map saves. |
 
@@ -60,6 +62,10 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 ## Wall manifest
 
 `wall/walls.json` lists the built-in wall types with the fields `id`, `name`, `file`, `tag`, `color`, under the same rules as the terrain manifest. New layers get every wall type, and saved maps gain missing ones on load. A wall atlas is 128×128 (layout in [walls.md](walls.md#atlas-16-sprites-per-wall-type)).
+
+## Door and window manifest
+
+`openings/openings.json`, described in [openings.md](openings.md#sprites). New layers get every type, and saved maps gain missing ones on load.
 
 ## Grass manifest
 

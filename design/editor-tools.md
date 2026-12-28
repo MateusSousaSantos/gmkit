@@ -1,13 +1,13 @@
 # Editor tools
 
-The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they act on (tiles, walls, plants, props, lights, areas) is chosen in the right sidebar.
+The left toolbar holds Paint, Erase, Rectangle, Bucket and the picker. What they act on (tiles, walls, doors and windows, plants, props, lights, areas) is chosen in the right sidebar.
 
 All of this is driven by one state machine: [editor-state.md](editor-state.md).
 
 | Decision | Why |
 |---|---|
 | Clicking the selected tool's button deselects it ("no tool") | A quick way to stop editing without picking another tool. Shortcut keys still only select. |
-| No tool: left click selects a prop or light and left drag moves it (any tab), right button does nothing, Alt + click still picks; pan with the middle button or Space + drag | Props are the thing most often nudged while looking around; selecting one keeps no tool, picking a terrain, wall or area selects Paint again. |
+| No tool: left click selects a prop or light and left drag moves it (any tab), right button does nothing, Alt + click still picks; pan with the middle button or Space + drag | Props are the thing most often nudged while looking around; selecting one keeps no tool. Doors open and turn the same way ([openings.md](openings.md#editing)); picking a terrain, wall or area selects Paint again. |
 | The picker button keeps toggling back to the previous tool (or to no tool) | Unchanged behaviour. |
 | The picker reads the selected layer first; where it has nothing, the topmost visible layer, and selects that layer | Picking what you see works across layers, and painting goes on where it came from. |
 | Opening a tab other than Config selects Paint | A new thing to work on starts by painting it, never by erasing it. |
@@ -28,7 +28,7 @@ Layers ...                 (not in Config)
 
 | Tab | Content | Draw tools act on |
 |---|---|---|
-| Tiles | Tileset (terrains, variants badges), Plants ([plants.md](plants.md)) and Walls | tiles, or walls or plants once one is picked |
+| Tiles | Tileset (terrains, variants badges), Plants ([plants.md](plants.md)), Walls, and Doors and windows ([openings.md](openings.md)) | tiles, or walls, openings or plants once one is picked |
 | Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)) | props and lights |
 | Lights | Light card ([lighting.md](lighting.md)) and the object inspector | props and lights |
 | Effects | Particle effect cards ([particles.md](particles.md)) and the object inspector | any object |

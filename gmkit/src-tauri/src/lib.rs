@@ -264,6 +264,7 @@ pub fn run() {
             }
             let editor = Editor::new(terrains)
                 .with_walls(library.default_walls())
+                .with_openings(library.default_openings())
                 .with_plants(library.default_grass(), library.default_trees());
             app.manage(Mutex::new(editor));
             app.manage(Mutex::new(library));

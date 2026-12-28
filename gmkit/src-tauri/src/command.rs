@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, OBJECT_SCALE, PlantType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord};
+use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, Opening, PlantType, PlantTypeId, Side, SlotCoord, Terrain, TerrainId, TileCoord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -53,7 +53,7 @@ pub struct LayerProps {
 #[serde(tag = "type")]
 pub enum Command {
     PaintCells { layer: LayerId, cells: Vec<Cell> },
-    /// Places, changes or erases edge walls and singles (design/walls.md).
+    /// Places, changes or erases edge walls and singles (design/walls.md), and the doors and windows in them (design/openings.md).
     PaintEdges { layer: LayerId, edges: Vec<EdgeChange> },
     /// Paints or erases grass and trees (design/plants.md).
     PaintPlants { layer: LayerId, grass: Vec<PlantChange<SlotCoord>>, trees: Vec<PlantChange<TileCoord>> },
@@ -149,9 +149,10 @@ impl Command {
                 }
                 let mut index: HashMap<EdgeCoord, usize> = HashMap::new();
                 let mut merged: Vec<EdgeChange> = Vec::with_capacity(edges.len());
-                for EdgeChange { edge, new, .. } in edges {
-                    if let Some(w) = new {
+                for EdgeChange { edge, mut new, .. } in edges {
+                    if let Some(w) = &mut new {
                         target.wall_type(w.ty).ok_or("unknown wall type")?;
+                        w.opening = w.opening.map(|o| clean_opening(o, edge, target)).transpose()?;
                     }
                     match index.get(&edge) {
                         Some(&i) => merged[i].new = new,
@@ -518,6 +519,20 @@ impl Command {
             },
         }
     }
+}
+
+/// Checks a door or window from a view and clears what its type doesn't use (design/openings.md).
+fn clean_opening(o: Opening, edge: EdgeCoord, layer: &Layer) -> Result<Opening, String> {
+    if edge.side == Side::Corner {
+        return Err("doors and windows only fit in a wall between two corners".into());
+    }
+    let (hinged, turns, opens) = match layer.opening_type(o.ty).ok_or("unknown door or window type")?.motion {
+        Motion::Fixed => (false, false, false),
+        Motion::Swing => (true, true, true),
+        Motion::Double => (false, true, true),
+        Motion::Slide => (true, false, true),
+    };
+    Ok(Opening { ty: o.ty, hinge_end: hinged && o.hinge_end, outward: turns && o.outward, open: if opens { o.open.min(MAX_OPEN) } else { 0 } })
 }
 
 /// Checks an object from a view and clamps its values (design/hierarchy.md).

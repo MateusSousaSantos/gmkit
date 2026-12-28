@@ -1,7 +1,7 @@
 //! Owns the map and its undo/redo history.
 
 use crate::command::Command;
-use crate::map::{MAX_SLOT_TYPES, Map, PlantType, Terrain, WallType};
+use crate::map::{MAX_SLOT_TYPES, Map, OpeningType, PlantType, Terrain, WallType};
 use crate::maps;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,8 @@ pub struct Editor {
     defaults: Vec<Terrain>,
     /// Wall types for new layers, from the built-in wall manifest.
     wall_defaults: Vec<WallType>,
+    /// Door and window types for new layers, from the built-in opening manifest.
+    opening_defaults: Vec<OpeningType>,
     /// Grass types for new layers, from the built-in grass manifest.
     grass_defaults: Vec<PlantType>,
     /// Tree types for new layers, from the built-in tree manifest.
@@ -23,7 +25,7 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(defaults: Vec<Terrain>) -> Self {
-        Self { map: Map::new(defaults.clone()), dir: None, defaults, wall_defaults: Vec::new(), grass_defaults: Vec::new(), tree_defaults: Vec::new(), undo: Vec::new(), redo: Vec::new() }
+        Self { map: Map::new(defaults.clone()), dir: None, defaults, wall_defaults: Vec::new(), opening_defaults: Vec::new(), grass_defaults: Vec::new(), tree_defaults: Vec::new(), undo: Vec::new(), redo: Vec::new() }
     }
 
     /// Sets the wall types for new layers and gives them to the starting map.
@@ -34,6 +36,17 @@ impl Editor {
             }
         }
         self.wall_defaults = walls;
+        self
+    }
+
+    /// Sets the door and window types for new layers and gives them to the starting map.
+    pub fn with_openings(mut self, openings: Vec<OpeningType>) -> Self {
+        for layer in &mut self.map.layers {
+            if layer.opening_types.is_empty() {
+                layer.opening_types = openings.clone();
+            }
+        }
+        self.opening_defaults = openings;
         self
     }
 
@@ -60,6 +73,9 @@ impl Editor {
             }
             if layer.wall_types.is_empty() {
                 layer.wall_types = self.wall_defaults.clone();
+            }
+            if layer.opening_types.is_empty() {
+                layer.opening_types = self.opening_defaults.clone();
             }
             if layer.grass_types.is_empty() {
                 layer.grass_types = self.grass_defaults.clone();
@@ -113,6 +129,7 @@ impl Editor {
         }
         let mut fresh = Editor::new(std::mem::take(&mut self.defaults))
             .with_walls(std::mem::take(&mut self.wall_defaults))
+            .with_openings(std::mem::take(&mut self.opening_defaults))
             .with_plants(std::mem::take(&mut self.grass_defaults), std::mem::take(&mut self.tree_defaults));
         fresh.map.settings.name = name.into();
         let dir = maps::free_dir(root, name, None);
@@ -123,7 +140,7 @@ impl Editor {
     }
 
     /// Replaces the map with `<dir>/map.ron` and clears history. Terrains added to
-    /// the manifest since the map was saved are appended to each layer's stack; same for wall, grass and tree types.
+    /// the manifest since the map was saved are appended to each layer's stack; same for wall, door and window, grass and tree types.
     pub fn load(&mut self, dir: &Path) -> Result<(), String> {
         let mut map = maps::read(dir)?;
         for layer in &mut map.layers {
@@ -141,6 +158,13 @@ impl Editor {
                 let id = layer.wall_types.iter().map(|have| have.id + 1).max().unwrap_or(0);
                 layer.wall_types.push(WallType { id, ..w.clone() });
             }
+            for o in &self.opening_defaults {
+                if o.atlas.is_none() || layer.opening_types.iter().any(|have| have.atlas == o.atlas) {
+                    continue;
+                }
+                let id = layer.opening_types.iter().map(|have| have.id + 1).max().unwrap_or(0);
+                layer.opening_types.push(OpeningType { id, ..o.clone() });
+            }
             add_new_plants(&mut layer.grass_types, &self.grass_defaults);
             add_new_plants(&mut layer.tree_types, &self.tree_defaults);
         }
@@ -149,6 +173,7 @@ impl Editor {
             dir: Some(dir.to_path_buf()),
             defaults: std::mem::take(&mut self.defaults),
             wall_defaults: std::mem::take(&mut self.wall_defaults),
+            opening_defaults: std::mem::take(&mut self.opening_defaults),
             grass_defaults: std::mem::take(&mut self.grass_defaults),
             tree_defaults: std::mem::take(&mut self.tree_defaults),
             undo: Vec::new(),
@@ -291,7 +316,7 @@ mod tests {
         use crate::map::{EdgeCoord, EdgeWall};
         let mut ed = Editor::new(crate::map::test_terrains());
         ed.map.layers[0].wall_types = crate::map::test_wall_types();
-        let (stone, wood) = (EdgeWall { ty: 0 }, EdgeWall { ty: 1 });
+        let (stone, wood) = (EdgeWall::new(0), EdgeWall::new(1));
         let set = |edge, new| EdgeChange { edge, old: None, new };
         let a = EdgeCoord::top(-3, 2);
         let b = EdgeCoord::left(-3, 2);
@@ -316,7 +341,7 @@ mod tests {
         assert_eq!((at(&ed, a), at(&ed, b), at(&ed, c)), (None, None, None));
         assert!(ed.map.layers[0].walls.is_empty());
         assert!(ed.apply(Command::PaintEdges { layer: 1, edges: vec![set(a, None)] }).unwrap().is_none(), "no-op");
-        let bad = EdgeWall { ty: 9 };
+        let bad = EdgeWall::new(9);
         assert!(ed.apply(Command::PaintEdges { layer: 1, edges: vec![set(a, Some(bad))] }).is_err(), "unknown wall type");
     }
 
@@ -355,7 +380,7 @@ mod tests {
         let mut ed = Editor::new(crate::map::test_terrains());
         ed.map.layers[0].wall_types = crate::map::test_wall_types();
         let edge = EdgeCoord::top(0, 0);
-        let wall = Some(EdgeWall { ty: 0 });
+        let wall = Some(EdgeWall::new(0));
         ed.apply(paint(0, 1)).unwrap();
         ed.apply(Command::PaintEdges { layer: 1, edges: vec![EdgeChange { edge, old: None, new: wall }] }).unwrap();
         let erase = |new_cell: Option<u16>| Command::Batch {
@@ -528,5 +553,32 @@ mod tests {
         assert!(ed.map.play_area.is_empty());
         ed.undo();
         assert_eq!(loaded.map.play_area, ed.map.play_area);
+    }
+
+    #[test]
+    fn doors_need_a_wall_and_undo() {
+        use crate::command::EdgeChange;
+        use crate::map::{EdgeCoord, EdgeWall, Opening};
+        let mut ed = Editor::new(crate::map::test_terrains()).with_walls(crate::map::test_wall_types()).with_openings(crate::map::test_opening_types());
+        let set = |edge, o: Opening| Command::PaintEdges { layer: 1, edges: vec![EdgeChange { edge, old: None, new: Some(EdgeWall { ty: 0, opening: Some(o) }) }] };
+        let edge = EdgeCoord::top(2, 2);
+        let door = Opening { ty: 0, hinge_end: true, outward: true, open: 200 };
+        let get = |ed: &Editor| ed.map.layers[0].wall(edge).unwrap().opening;
+        ed.apply(Command::PaintEdges { layer: 1, edges: vec![EdgeChange { edge, old: None, new: Some(EdgeWall::new(0)) }] }).unwrap();
+        ed.apply(set(edge, door)).unwrap();
+        assert_eq!(get(&ed), Some(Opening { open: 90, ..door }), "opening is clamped");
+        ed.apply(set(edge, Opening { ty: 1, ..door })).unwrap();
+        assert_eq!(get(&ed), Some(Opening { ty: 1, hinge_end: false, outward: false, open: 0 }), "a window has no hinges");
+        ed.undo();
+        assert_eq!(get(&ed).unwrap().ty, 0);
+        ed.undo();
+        assert_eq!(get(&ed), None, "back to a solid wall");
+        assert!(ed.apply(set(EdgeCoord::corner(2, 2), door)).is_err());
+        assert!(ed.apply(set(edge, Opening { ty: 99, ..door })).is_err());
+        ed.apply(set(edge, door)).unwrap();
+        let dir = std::env::temp_dir().join("gmkit-test-doors");
+        ed.save(&dir).unwrap();
+        ed.load(&dir).unwrap();
+        assert_eq!(get(&ed).unwrap().open, 90, "saved");
     }
 }

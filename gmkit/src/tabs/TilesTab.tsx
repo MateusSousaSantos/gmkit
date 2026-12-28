@@ -1,10 +1,11 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../map/api";
 import type { MapMirror, LayerMirror } from "../map/mirror";
-import type { Plant, Terrain, TerrainId, WallTypeId } from "../map/types";
+import type { OpeningTypeId, Plant, Terrain, TerrainId, WallTypeId } from "../map/types";
 import type { TilesTarget } from "../editor/state";
 import { samePlant } from "../map/plants";
 import type { PlantBrush } from "../map/plants";
+import { OpeningSwatch } from "./OpeningSwatch";
 import { PlantSwatch } from "./PlantSwatch";
 import { TerrainSwatch } from "./TerrainSwatch";
 import { WallSwatch } from "./WallSwatch";
@@ -16,20 +17,22 @@ interface Props {
   layer: LayerMirror | undefined;
   terrain: TerrainId;
   wallType: WallTypeId;
+  openingType: OpeningTypeId;
   /** What Paint currently paints, to highlight its swatch; null with no tool, while erasing or in another tab's mode. */
   painting: TilesTarget | null;
   plants: PlantBrush;
   onPickTerrain(id: TerrainId): void;
   onPickWall(id: WallTypeId): void;
+  onPickOpening(id: OpeningTypeId): void;
   /** `add`: puts it in or takes it out of the brush's mix, instead of being the only one. */
   onPickPlant(plant: Plant, add: boolean): void;
   onPlantBrush(brush: { size?: number; density?: number }): void;
   run(p: Promise<unknown>): void;
 }
 
-/** Tiles tab: the selected layer's tileset (terrains with variants get a variants badge), plants and walls (design/editor-tools.md, Sidebar tabs). */
+/** Tiles tab: the selected layer's tileset (terrains with variants get a variants badge), plants, walls, doors and windows (design/editor-tools.md, Sidebar tabs). */
 export function TilesTab(props: Props) {
-  const { mirror, layer, terrain, wallType, painting, plants, onPickTerrain, onPickWall, onPickPlant, onPlantBrush, run } = props;
+  const { mirror, layer, terrain, wallType, openingType, painting, plants, onPickTerrain, onPickWall, onPickOpening, onPickPlant, onPlantBrush, run } = props;
   /** Asks for a 128×128 PNG, adds it to the shared library and assigns it to the terrain. */
   const importAtlas = async (t: Terrain) => {
     const path = await open({ filters: [{ name: "Terrain atlas (4×4 tiles of 32px)", extensions: ["png"] }] });
@@ -107,6 +110,20 @@ export function TilesTab(props: Props) {
             <div className="swatches">
               {walls!.map((w) => (
                 <WallSwatch key={w.id} wall={w} selected={painting === "walls" && wallType === w.id} onSelect={() => onPickWall(w.id)} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section className="openings">
+        <h2>Doors and windows</h2>
+        {Object.entries(Object.groupBy(layer?.opening_types ?? [], (o) => (o.motion === "fixed" ? "windows" : "doors"))).map(([tag, types]) => (
+          <div key={tag}>
+            <span className="tag">{tag}</span>
+            <div className="swatches">
+              {types!.map((o) => (
+                <OpeningSwatch key={o.id} type={o} selected={painting === "openings" && openingType === o.id} onSelect={() => onPickOpening(o.id)} />
               ))}
             </div>
           </div>

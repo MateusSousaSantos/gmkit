@@ -1,6 +1,6 @@
 // Editor state machine (design/editor-state.md): tool, draw target, open tab, selections.
 // A pure reducer: components and shortcuts send events, map edits happen outside.
-import type { AreaId, LayerId, ObjectDraft, ObjectId, Plant, TerrainId, WallTypeId } from "../map/types";
+import type { AreaId, LayerId, ObjectDraft, ObjectId, OpeningTypeId, Plant, TerrainId, WallTypeId } from "../map/types";
 import { samePlant } from "../map/plants";
 import type { PlantBrush } from "../map/plants";
 
@@ -14,7 +14,7 @@ export type Tool =
   | { kind: "draw"; shape: Shape }
   | { kind: "pick"; back: Shape | null }; // `back`: where the picker returns
 /** What the draw tools act on. Props, lights and effects all select and move any object. */
-export type Target = "tiles" | "walls" | "plants" | "props" | "lights" | "effects" | "areas" | "barrier";
+export type Target = "tiles" | "walls" | "openings" | "plants" | "props" | "lights" | "effects" | "areas" | "barrier";
 /** Right sidebar tabs (design/editor-tools.md, Sidebar tabs). */
 export type Tab = "tiles" | "props" | "lights" | "effects" | "areas" | "config";
 
@@ -29,6 +29,8 @@ export interface EditorState {
   layer: LayerId;
   terrain: TerrainId;
   wallType: WallTypeId;
+  /** The door or window the tools put in walls (design/openings.md). */
+  openingType: OpeningTypeId;
   /** The plant brush (design/plants.md). */
   plants: PlantBrush;
   /** Selected prop or light (design/hierarchy.md). */
@@ -47,12 +49,13 @@ export type EditorEvent =
   | { type: "drawTool"; mode: Mode; shape: Shape } // the area panel's cell tools
   | { type: "picker" } // I or the picker button
   | { type: "alt"; down: boolean }
-  | { type: "target"; target: Target } // W, T, P, L, F, A, M
+  | { type: "target"; target: Target } // W, D, T, P, L, F, A, M
   | { type: "tab"; tab: Tab }
   | { type: "layer"; id: LayerId }
   | { type: "layers"; ids: LayerId[]; added?: LayerId } // the mirror's layer list changed
   | { type: "terrain"; id: TerrainId; layer?: LayerId } // from the Tiles tab, or picked on the map
   | { type: "wall"; id: WallTypeId; layer?: LayerId }
+  | { type: "opening"; id: OpeningTypeId; layer?: LayerId }
   | { type: "plant"; plant: Plant; layer?: LayerId } // the brush holds only this one
   | { type: "plantToggle"; plant: Plant } // Ctrl + click: in or out of the mix
   | { type: "plantBrush"; brush: Partial<Pick<PlantBrush, "size" | "density">> }
@@ -79,6 +82,7 @@ export const initialState: EditorState = {
   layer: 0,
   terrain: 0,
   wallType: 0,
+  openingType: 0,
   plants: { mix: [{ kind: "grass", id: 1 }], size: 2, density: 0.6 },
   object: null,
   area: null,
@@ -92,7 +96,7 @@ export type ObjectTarget = "props" | "lights" | "effects";
 export const isObjectTarget = (t: Target): t is ObjectTarget => t === "props" || t === "lights" || t === "effects";
 
 /** Targets painted from the Tiles tab. */
-const TILES_TARGETS = ["tiles", "walls", "plants"] as const;
+const TILES_TARGETS = ["tiles", "walls", "openings", "plants"] as const;
 export type TilesTarget = (typeof TILES_TARGETS)[number];
 const isTilesTarget = (t: Target): t is TilesTarget => (TILES_TARGETS as readonly Target[]).includes(t);
 
@@ -108,9 +112,9 @@ export function activeButton(s: EditorState): ToolButton | null {
   return s.tool.shape === "free" ? s.mode : s.tool.shape;
 }
 
-/** Walls have no bucket paint, the playable area no bucket at all; plants have only the free brush. */
+/** Walls have no bucket paint, the playable area no bucket at all; plants, doors and windows have only the free brush. */
 export const shapeAllowed = ({ target, mode }: EditorState, shape: Shape | ToolButton) =>
-  !((shape === "fill" && ((target === "walls" && mode === "paint") || target === "barrier")) || ((shape === "fill" || shape === "rect") && target === "plants"));
+  !((shape === "fill" && ((target === "walls" && mode === "paint") || target === "barrier")) || ((shape === "fill" || shape === "rect") && (target === "plants" || target === "openings")));
 
 /** B / E: on Rectangle or Bucket switch the mode first; once it matches, go to the free brush. */
 function selectTool(s: EditorState, b: ToolButton): EditorState {
@@ -169,6 +173,8 @@ function step(s: EditorState, e: EditorEvent): EditorState {
       return paintWith(enter({ ...s, terrain: e.id, layer: e.layer ?? s.layer }, "tiles"));
     case "wall":
       return paintWith(enter({ ...s, wallType: e.id, layer: e.layer ?? s.layer }, "walls"));
+    case "opening":
+      return paintWith(enter({ ...s, openingType: e.id, layer: e.layer ?? s.layer }, "openings"));
     case "plant":
       return paintWith(enter({ ...s, plants: { ...s.plants, mix: [e.plant] }, layer: e.layer ?? s.layer }, "plants"));
     case "plantToggle": {

@@ -269,7 +269,7 @@ export class SunPass {
   }
 
   /**
-   * Pushes a wall segment (tiles, on grid lines) as px runs, split where it starts or stops being a
+   * Pushes a wall segment (tiles) as px runs, split where it starts or stops being a
    * covered area's outline: those runs end hard, where the roof's shadow takes over.
    */
   private splitAtRoofs(a: [number, number], b: [number, number], segs: Segment[], hardTip: boolean[]) {
@@ -284,8 +284,14 @@ export class SunPass {
       segs.push(horizontal ? [s * TILE_SIZE, line * TILE_SIZE, e * TILE_SIZE, line * TILE_SIZE] : [line * TILE_SIZE, s * TILE_SIZE, line * TILE_SIZE, e * TILE_SIZE]);
       hardTip.push(hard);
     };
-    // Non-integer ends (thin cut-offs) are pushed whole.
-    if (!Number.isInteger(from) || !Number.isInteger(to) || !Number.isInteger(line)) return push(from, to, false);
+    // Wall ends beside a door or window are within one cell; leaves standing open can point any way (design/openings.md).
+    const straight = a[0] === b[0] || a[1] === b[1];
+    if (!straight) {
+      segs.push([a[0] * TILE_SIZE, a[1] * TILE_SIZE, b[0] * TILE_SIZE, b[1] * TILE_SIZE]);
+      return void hardTip.push(false);
+    }
+    if (!Number.isInteger(line)) return push(from, to, false);
+    if (!Number.isInteger(from) || !Number.isInteger(to)) return push(from, to, onRoof(Math.floor(from)));
     let start = from;
     let flag = onRoof(from);
     for (let k = from + 1; k <= to; k++) {

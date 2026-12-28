@@ -1,7 +1,7 @@
 //! Blocking edges from wall terrains and edge walls. See design/walls.md;
-//! light edges for shadows: design/lighting.md.
+//! light edges for shadows: design/lighting.md; doors and windows: design/openings.md.
 
-use crate::map::{CHUNK_SIZE, ChunkCoord, EdgeCoord, Map, TileCoord};
+use crate::map::{CHUNK_SIZE, ChunkCoord, EdgeCoord, EdgeWall, Layer, MAX_OPEN, Map, Motion, Opening, OpeningType, TileCoord};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -25,8 +25,61 @@ fn blocking(map: &Map, pos: TileCoord) -> (bool, bool) {
 }
 
 /// (blocks_light, blocks_move) from edge walls on that edge: any layer counts, but hidden layers don't stop light.
+/// An open door blocks neither along the edge, a window or a shut glass door only movement.
 fn wall_blocking(map: &Map, edge: EdgeCoord) -> (bool, bool) {
-    map.layers.iter().filter(|l| l.wall(edge).is_some()).fold((false, false), |(light, _), l| (light || l.visible, true))
+    map.layers.iter().fold((false, false), |(light, mv), l| {
+        let Some(wall) = l.wall(edge) else { return (light, mv) };
+        let (stops_light, stops_move) = match opening_of(l, wall) {
+            Some((o, t)) => (t.blocks_light && o.open == 0, o.open == 0),
+            None => (true, true),
+        };
+        (light || (l.visible && stops_light), mv || stops_move)
+    })
+}
+
+fn opening_of(layer: &Layer, wall: EdgeWall) -> Option<(Opening, &OpeningType)> {
+    let o = wall.opening?;
+    Some((o, layer.opening_type(o.ty)?))
+}
+
+/// What still stops light where a door or window of a visible layer lets it through, in the chunk at (x0, y0):
+/// the leaves of an open solid door.
+fn opening_segs(map: &Map, x0: i32, y0: i32, out: &mut Vec<Seg>) {
+    let chunk = ChunkCoord(x0.div_euclid(CHUNK_SIZE), y0.div_euclid(CHUNK_SIZE));
+    for layer in map.layers.iter().filter(|l| l.visible && l.walls.contains_key(&chunk)) {
+        for i in 0..CHUNK_SIZE * CHUNK_SIZE {
+            let (x, y) = (x0 + i % CHUNK_SIZE, y0 + i / CHUNK_SIZE);
+            for (edge, along, inward) in [(EdgeCoord::top(x, y), (1.0, 0.0), (0.0, 1.0)), (EdgeCoord::left(x, y), (0.0, 1.0), (1.0, 0.0))] {
+                let Some((o, ty)) = layer.wall(edge).and_then(|w| opening_of(layer, w)) else { continue };
+                if !ty.blocks_light || o.open == 0 {
+                    continue; // glass, or a whole wall, in the merged runs
+                }
+                // `s` tiles along the edge, `d` tiles to the owning cell's side.
+                let at = |s: f32, d: f32| (x as f32 + along.0 * s + inward.0 * d, y as f32 + along.1 * s + inward.1 * d);
+                let side = if o.outward { -1.0 } else { 1.0 };
+                let (sin, cos) = (o.open as f32).to_radians().sin_cos();
+                let mut leaf = |end: bool, len: f32| {
+                    let (hinge, dir) = if end { (1.0, -1.0) } else { (0.0, 1.0) };
+                    out.push(Seg { a: at(hinge, 0.0), b: at(hinge + dir * cos * len, side * sin * len) });
+                };
+                match ty.motion {
+                    Motion::Fixed => {}
+                    Motion::Swing => leaf(o.hinge_end, 1.0),
+                    Motion::Double => {
+                        leaf(false, 0.5);
+                        leaf(true, 0.5);
+                    }
+                    // The part not yet inside the wall it slides into.
+                    Motion::Slide if o.open < MAX_OPEN => {
+                        let left = 1.0 - o.open as f32 / MAX_OPEN as f32;
+                        let (s, e) = if o.hinge_end { (1.0 - left, 1.0) } else { (0.0, left) };
+                        out.push(Seg { a: at(s, 0.0), b: at(e, 0.0) });
+                    }
+                    Motion::Slide => {}
+                }
+            }
+        }
+    }
 }
 
 /// Edges owned by chunks in `min..=max`, merged into straight runs.
@@ -61,7 +114,7 @@ pub struct Seg {
 }
 
 /// Light edges of chunks in `min..=max`, grouped by owning chunk; chunks without any are left out.
-/// Edge walls block on their grid line. Light-blocking terrain blocks half a tile inside its
+/// Edge walls block on their grid line, except where a door or window lets light through. Light-blocking terrain blocks half a tile inside its
 /// cells, so the rim of a thick wall is lit (design/lighting.md).
 pub fn light_edges(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<(ChunkCoord, Vec<Seg>)> {
     owning_chunks(map, min, max)
@@ -90,11 +143,12 @@ pub fn sun_shadows(map: &Map, min: ChunkCoord, max: ChunkCoord) -> Vec<(ChunkCoo
             let (x0, y0) = (cx * CHUNK_SIZE, cy * CHUNK_SIZE);
             let mut edges = Vec::new();
             chunk_edges(map, x0, y0, &mut edges);
-            let segs: Vec<Seg> = edges
+            let mut segs: Vec<Seg> = edges
                 .into_iter()
                 .filter(|e| e.blocks_light)
                 .map(|e| Seg { a: (e.a.0 as f32, e.a.1 as f32), b: (e.b.0 as f32, e.b.1 as f32) })
                 .collect();
+            opening_segs(map, x0, y0, &mut segs);
             let mut solid = Vec::new();
             runs(CHUNK_SIZE, |y, x| blocking(map, TileCoord(x0 + x, y0 + y)).0, |y, a, b| solid.push((y0 + y, x0 + a, x0 + b)));
             (!segs.is_empty() || !solid.is_empty()).then_some((ChunkCoord(cx, cy), SunShadows { segs, solid }))
@@ -183,6 +237,7 @@ fn chunk_light_edges(map: &Map, x0: i32, y0: i32) -> Vec<Seg> {
         |line, step| wall(EdgeCoord::left(x0 + line, y0 + step)),
         |line, a, b| out.push(seg((x0 + line, y0 + a), (x0 + line, y0 + b), 1.0)),
     );
+    opening_segs(map, x0, y0, &mut out);
     out
 }
 
@@ -311,25 +366,23 @@ mod tests {
 
     #[test]
     fn edge_walls_block_light_on_the_grid_line() {
-        use crate::map::EdgeWall;
         let mut map = Map::new(crate::map::test_terrains());
         let layer = map.layer_mut(1).unwrap();
         layer.wall_types = crate::map::test_wall_types();
-        layer.set_wall(EdgeCoord::top(3, 3), Some(EdgeWall { ty: 0 }));
-        layer.set_wall(EdgeCoord::top(4, 3), Some(EdgeWall { ty: 1 }));
-        layer.set_wall(EdgeCoord::corner(8, 8), Some(EdgeWall { ty: 0 }));
+        layer.set_wall(EdgeCoord::top(3, 3), Some(EdgeWall::new(0)));
+        layer.set_wall(EdgeCoord::top(4, 3), Some(EdgeWall::new(1)));
+        layer.set_wall(EdgeCoord::corner(8, 8), Some(EdgeWall::new(0)));
         let segs: Vec<Seg> = light_edges(&map, ChunkCoord(0, 0), ChunkCoord(0, 0)).into_iter().flat_map(|c| c.1).collect();
         assert_eq!(segs, vec![Seg { a: (3.0, 3.0), b: (5.0, 3.0) }], "singles block nothing");
     }
 
     #[test]
     fn hidden_layers_stop_movement_but_not_light() {
-        use crate::map::EdgeWall;
         let mut map = Map::new(crate::map::test_terrains());
         let layer = map.layer_mut(1).unwrap();
         layer.wall_types = crate::map::test_wall_types();
         layer.set(TileCoord(2, 3), Some(WALL));
-        layer.set_wall(EdgeCoord::top(8, 8), Some(EdgeWall { ty: 0 }));
+        layer.set_wall(EdgeCoord::top(8, 8), Some(EdgeWall::new(0)));
         layer.visible = false;
         let (min, max) = (ChunkCoord(-1, -1), ChunkCoord(1, 1));
         assert!(light_edges(&map, min, max).is_empty());
@@ -341,11 +394,10 @@ mod tests {
 
     #[test]
     fn edge_walls_block() {
-        use crate::map::EdgeWall;
         let mut map = Map::new(crate::map::test_terrains());
         let layer = map.layer_mut(1).unwrap();
         layer.wall_types = crate::map::test_wall_types();
-        let w = |ty| Some(EdgeWall { ty });
+        let w = |ty| Some(EdgeWall::new(ty));
         // An L of two wall types, plus a single corner piece that blocks nothing.
         layer.set_wall(EdgeCoord::top(40, 3), w(0));
         layer.set_wall(EdgeCoord::top(41, 3), w(1));
@@ -356,6 +408,52 @@ mod tests {
         edges.sort_by_key(|e| (e.a, e.b));
         let e = |a, b| Edge { a, b, blocks_light: true, blocks_move: true };
         assert_eq!(edges, vec![e((40, 3), (40, 5)), e((40, 3), (42, 3))], "runs merge across wall types");
+    }
+
+    /// One wall on the top edge of (3, 3) with an opening of type `ty`.
+    fn with_opening(ty: u16, hinge_end: bool, outward: bool, open: u8) -> Map {
+        let mut map = Map::new(crate::map::test_terrains());
+        let layer = map.layer_mut(1).unwrap();
+        layer.wall_types = crate::map::test_wall_types();
+        layer.opening_types = crate::map::test_opening_types();
+        layer.set_wall(EdgeCoord::top(3, 3), Some(EdgeWall { ty: 0, opening: Some(Opening { ty, hinge_end, outward, open }) }));
+        map
+    }
+
+    fn light_of(map: &Map) -> Vec<Seg> {
+        light_edges(map, ChunkCoord(0, 0), ChunkCoord(0, 0)).into_iter().flat_map(|c| c.1).collect()
+    }
+
+    #[test]
+    fn shut_doors_and_windows_block_what_they_should() {
+        let c = ChunkCoord(0, 0);
+        // (light, move) along the edge
+        for (ty, open, expect) in [(0, 0, Some((true, true))), (0, 90, None), (1, 0, Some((false, true))), (4, 0, Some((false, true))), (3, 15, None)] {
+            let edges = blocking_edges(&with_opening(ty, false, false, open), c, c);
+            assert_eq!(edges.first().map(|e| (e.blocks_light, e.blocks_move)), expect, "type {ty} open {open}");
+        }
+        assert_eq!(light_of(&with_opening(0, false, false, 0)), vec![Seg { a: (3.0, 3.0), b: (4.0, 3.0) }], "a shut door is a wall");
+        for (ty, open, why) in [(1, 0, "a window lets light through its whole tile"), (4, 90, "a glass leaf casts nothing"), (3, 90, "a sliding door is gone into the wall")] {
+            assert_eq!(light_of(&with_opening(ty, false, false, open)), vec![], "{why}");
+        }
+        assert!(sun_shadows(&with_opening(1, false, false, 0), c, c).iter().all(|s| s.1.segs.is_empty()));
+    }
+
+    #[test]
+    fn open_leaves_block_light_where_they_stand() {
+        let near = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() < 1e-4 && (p.1 - q.1).abs() < 1e-4;
+        let leaf = |hinge_end, outward| light_of(&with_opening(0, hinge_end, outward, 90))[0];
+        for (hinge_end, outward, a, b) in [
+            (false, false, (3.0, 3.0), (3.0, 4.0)),
+            (false, true, (3.0, 3.0), (3.0, 2.0)),
+            (true, false, (4.0, 3.0), (4.0, 4.0)),
+        ] {
+            let s = leaf(hinge_end, outward);
+            assert!(near(s.a, a) && near(s.b, b), "{s:?}");
+        }
+        assert_eq!(light_of(&with_opening(2, false, false, 90)).len(), 2, "two leaves");
+        let half = light_of(&with_opening(3, true, false, 45))[0];
+        assert!(near(half.a, (3.5, 3.0)) && near(half.b, (4.0, 3.0)), "{half:?}");
     }
 
     #[test]

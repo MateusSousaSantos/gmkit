@@ -20,12 +20,30 @@ const maskOrigin = (mask: number): [number, number] => {
   return [(cell % COLS) * TILE_SIZE, Math.floor(cell / COLS) * TILE_SIZE];
 };
 
-/** A wall type's 16 vertex textures, indexed by mask. */
-export type WallTextures = Texture[];
+/** A wall type's 16 vertex textures, indexed by mask; with a cut (`vertexParts`), the piece without that half. */
+export type WallTextures = (mask: number, cut?: number) => Texture;
 
 /** Splits a 128×128 wall atlas. */
-export const sliceWallAtlas = (atlas: Texture): WallTextures =>
-  Array.from({ length: 16 }, (_, mask) => new Texture({ source: atlas.source, frame: new Rectangle(...maskOrigin(mask), TILE_SIZE, TILE_SIZE) }));
+export function sliceWallAtlas(atlas: Texture): WallTextures {
+  const pieces = new Map<number, Texture>();
+  return (mask, cut = 0) => {
+    const key = cut * 16 + mask;
+    let piece = pieces.get(key);
+    if (!piece) {
+      const [x, y] = maskOrigin(mask);
+      const half = TILE_SIZE / 2;
+      const [x0, y0] = [cut & 8 ? half : 0, cut & 1 ? half : 0];
+      const [w, h] = [(cut & 2 ? half : TILE_SIZE) - x0, (cut & 4 ? half : TILE_SIZE) - y0];
+      // `trim` keeps what is left where it was in the whole piece.
+      const frame = new Rectangle(x + x0, y + y0, w, h);
+      pieces.set(key, (piece = new Texture({ source: atlas.source, frame, orig: new Rectangle(0, 0, TILE_SIZE, TILE_SIZE), trim: new Rectangle(x0, y0, w, h) })));
+    }
+    return piece;
+  };
+}
+
+/** One wall type's piece at a vertex: its priority, its mask, and the arms (same bits) on whose side it is cut off. */
+export type VertexPart = [priority: number, mask: number, cut: number];
 
 /** The 4 edges meeting at vertex (x, y), in mask bit order N E S W. */
 export const vertexEdges = (x: number, y: number): EdgeCoord[] => [
@@ -40,19 +58,28 @@ export const edgeVertices = ({ cell: [x, y], side }: EdgeCoord): [number, number
   side === "Top" ? [[x, y], [x + 1, y]] : side === "Left" ? [[x, y], [x, y + 1]] : [[x, y], [x, y]];
 
 /**
- * Sprites for a vertex from the walls on its edges (N E S W) and its corner
- * piece: one [priority, mask] per wall type, bottom to top. A corner piece of a
- * type with no edges here draws the single sprite (mask 0).
+ * Sprites for a vertex from the walls on its edges (N E S W), which of them hold a
+ * door, and its corner piece, bottom to top. A corner piece of a type with no edges here draws the
+ * single sprite (mask 0). A straight wall is cut off where a door starts, as it
+ * fills its whole tile; where walls meet at an angle the piece stays whole. Windows
+ * lie on the wall and change nothing here (design/openings.md).
  */
-export function vertexParts(walls: (EdgeWall | null)[], corner: EdgeWall | null, priority: Map<number, number>): [number, number][] {
+export function vertexParts(walls: (EdgeWall | null)[], doors: boolean[], corner: EdgeWall | null, priority: Map<number, number>): VertexPart[] {
   const masks = new Map<number, number>();
   walls.forEach((w, bit) => {
     const p = w ? priority.get(w.ty) : undefined;
-    if (p !== undefined) masks.set(p, (masks.get(p) ?? 0) | (1 << bit));
+    // A wall with a door has no arm here.
+    if (p !== undefined) masks.set(p, (masks.get(p) ?? 0) | (doors[bit] ? 0 : 1 << bit));
   });
   const p = corner ? priority.get(corner.ty) : undefined;
   if (p !== undefined && !masks.has(p)) masks.set(p, 0);
-  return [...masks].sort((a, b) => a[0] - b[0]);
+  const [n, e, s, w] = walls;
+  let cut = 0;
+  if (!n && !s) cut = (doors[1] ? 2 : 0) | (doors[3] ? 8 : 0);
+  if (!e && !w) cut = (doors[0] ? 1 : 0) | (doors[2] ? 4 : 0);
+  // Cut on both sides: two doors touch, with nothing between.
+  if (cut === 10 || cut === 5) return [];
+  return [...masks].sort((a, b) => a[0] - b[0]).map(([p, mask]) => [p, mask, cut]);
 }
 
 /** Placeholder wall atlas in a flat color: 8 px thick arms, a square single piece. */

@@ -43,7 +43,7 @@ import type { ObjectDraft, ObjectId } from "./map/types";
 import "./App.css";
 
 const TABS = [
-  ["tiles", Grid2x2, "Tiles", "Terrains, plants and walls"],
+  ["tiles", Grid2x2, "Tiles", "Terrains, plants, walls, doors and windows"],
   ["props", Armchair, "Props", "Props (P)"],
   ["lights", Flame, "Lights", "Lights (L)"],
   ["effects", Sparkles, "Effects", "Particle effects (F)"],
@@ -62,7 +62,7 @@ function App({ onHome }: Props) {
   const [layers, setLayers] = useState<LayerMirror[]>([]);
   // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
   const [state, dispatch] = useReducer(reduce, initialState);
-  const { mode, target, tab, terrain, wallType, plants, snap, placing, view } = state;
+  const { mode, target, tab, terrain, wallType, openingType, plants, snap, placing, view } = state;
   const layerId = state.layer;
   const selectedObject = state.object;
   const selectedArea = state.area;
@@ -182,6 +182,7 @@ function App({ onHome }: Props) {
           shape: brushShape(state),
           target,
           wall: mode === "paint" ? { ty: wallType } : null,
+          opening: openingType,
           plants,
           snap,
           area: selectedArea,
@@ -214,6 +215,7 @@ function App({ onHome }: Props) {
         }}
         onPick={(layer, t) => dispatch({ type: "terrain", id: t, layer })}
         onPickWall={(layer, w) => dispatch({ type: "wall", id: w.ty, layer })}
+        onPickOpening={(layer, id) => dispatch({ type: "opening", id, layer })}
         onPickPlant={(layer, plant) => dispatch({ type: "plant", plant, layer })}
       />
 
@@ -224,6 +226,15 @@ function App({ onHome }: Props) {
             : selectedArea !== null
               ? `Painting ${mirror.area(selectedArea)?.name ?? "area"}: the bucket adds a closed room to it`
               : "Bucket inside a closed room to make an area, or select one to paint it"}
+        </div>
+      )}
+      {target === "openings" && state.tool.kind !== "none" && (
+        <div className="canvas-hint">
+          {mode === "erase"
+            ? "Click a door or window to take it out; the wall closes"
+            : active?.opening_types.find((o) => o.id === openingType)?.motion === "fixed"
+              ? "Click a wall to put a window in it, or drag along the wall for several"
+              : "Click a wall to put a door in it. Click a door to open or shut it, drag it to set how far, X moves its hinges"}
         </div>
       )}
       {target === "barrier" && state.tool.kind !== "none" && (
@@ -322,9 +333,11 @@ function App({ onHome }: Props) {
               layer={active}
               terrain={terrain}
               wallType={wallType}
+              openingType={openingType}
               painting={paintingTarget(state)}
               onPickTerrain={(id) => dispatch({ type: "terrain", id })}
               onPickWall={(id) => dispatch({ type: "wall", id })}
+              onPickOpening={(id) => dispatch({ type: "opening", id })}
               plants={plants}
               onPickPlant={(plant, add) => dispatch({ type: add ? "plantToggle" : "plant", plant })}
               onPlantBrush={(brush) => dispatch({ type: "plantBrush", brush })}

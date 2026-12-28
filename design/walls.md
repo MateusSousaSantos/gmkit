@@ -29,7 +29,7 @@ A wall sits on the edge between two cells. Edges are axis-aligned and one tile l
 type WallTypeId = u16;                                   // unique within its layer
 enum Side        { Top, Left, Corner }                   // Corner = the cell's top-left vertex
 struct EdgeCoord { cell: TileCoord, side: Side }
-struct EdgeWall  { ty: WallTypeId }
+struct EdgeWall  { ty: WallTypeId, opening: Option<Opening> }   // openings.md
 struct WallChunk([Option<EdgeWall>; 3 * 32 * 32])        // tops, then lefts, then corners
 struct WallType  { id: WallTypeId, name, atlas: Option<LibraryId>, color: u32, tag }
 struct Layer     { ..., walls: HashMap<ChunkCoord, WallChunk>, wall_types: Vec<WallType> }
@@ -40,8 +40,8 @@ struct Layer     { ..., walls: HashMap<ChunkCoord, WallChunk>, wall_types: Vec<W
 | Cell `(x,y)` owns its top edge, left edge and top-left corner | Every piece has exactly one owner and one chunk, the same rule `edges.rs` uses. Chunks stay 32×32. |
 | Store pieces, derive vertex sprites at render time | Same as terrains: undo, save, and sync never touch neighbors. |
 | Axis-aligned only, no diagonals | Diagonals would need 8 directions per vertex (up to 256 cases). Diagonal rock can be a thick-wall terrain. |
-| Every edge wall blocks light and movement; singles block nothing | A single is a point with no length. Pillars that block can come with the lighting work. |
-| No doors or windows yet | Deferred to be designed with more care. |
+| Every solid edge wall blocks light and movement; singles block nothing | A single is a point with no length. Pillars that block can come with the lighting work. |
+| Doors and windows are part of the wall piece ([openings.md](openings.md)) | They can only exist in a wall. |
 | `wall_types` per layer, order = draw priority | Same rule as terrain stacks. A secret wall can live on a `gm_only` layer. |
 
 ### Sprites
@@ -59,6 +59,7 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | A single only shows when its type has no edges at that vertex | Once walls connect, the connected piece already covers the corner. |
+| A wall with a door has no arm at its vertices, and a straight wall is cut off there; windows change nothing | A door fills its whole tile, a window lies on the wall ([openings.md](openings.md#sprites)). |
 | A vertex with nothing draws nothing | Empty floor. |
 | Straight pieces (masks 5 and 10) may use a `_variants` sheet later | Long walls repeat those two the most, same idea as [tile-variety.md](tile-variety.md). |
 
@@ -125,8 +126,8 @@ flowchart LR
   M --> V[Move check Rust]
 ```
 
-Edge walls are already grid edges, so they join the terrain outline in `chunk_edges` with no geometry work.
+Doors and windows change what their edge blocks ([openings.md](openings.md#what-it-blocks)). Edge walls are already grid edges, so they join the terrain outline in `chunk_edges` with no geometry work.
 
 ## Later
 
-Doors and windows; per-wall heights for sun shadows.
+Per-wall heights for sun shadows.

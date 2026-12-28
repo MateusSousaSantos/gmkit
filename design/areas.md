@@ -40,7 +40,7 @@ An area's drawn shape is its cells plus the near half of each thick-wall cell be
 | Decision | Why |
 |---|---|
 | The outline follows the light edge, not the cell edge (Mateus 2026-12-21) | What the editor shows is what the light does: the inner face of a thick wall is indoors, lit by the base light and lamps, not by the sky. |
-| The outline is solid where light stops (edge wall, thick wall) and dashed across openings: doorways, gaps between walls (Mateus 2026-12-21) | The outline reads like the world: you see at a glance where light and sun get in. |
+| The outline is solid where light stops (edge wall, thick wall) and dashed across openings: windows, open doors, gaps between walls (Mateus 2026-12-21) | The outline reads like the world: you see at a glance where light and sun get in. |
 | Derived when drawn, never stored | Painting or erasing a wall moves the outline at once; the saved cells don't change. |
 
 ## Rooms
@@ -93,7 +93,7 @@ flowchart LR
 | On demand only (bucket, Detect rooms) | Live detection would overwrite hand edits every time a wall moves. |
 | Runs in Rust, on blocking edges of all layers | Rust owns walls and terrains; same blocking rules as light ([walls.md](walls.md)). |
 | Not enclosed = the flood reaches outside the bounding box of all tiles and walls (+1 cell) | Deterministic and cheap on an infinite map. |
-| Gaps of up to 2 edges between two wall ends on the same line count as closed | Doorways (no doors yet) would otherwise leak every building. Detection only: light and movement still pass. |
+| Gaps of up to 2 edges between two wall ends on the same line count as closed | Doorways left without a door would otherwise leak every building. Doors and windows always count as wall. Detection only: light and movement still pass. |
 | Blocking-terrain cells are never part of a detected area | Thick walls stay outdoors; the room is the floor inside them. |
 | Detect rooms skips cells already in an area and spaces with no tiles | Running it twice adds nothing; the void outside the map is not a room. |
 | Detected spaces that touch across a wall become rooms of one new building; a lone space is a plain area | A house with several rooms comes out ready to reveal room by room. Row houses sharing a wall merge; split them by hand. |

@@ -10,6 +10,8 @@ const CHUNK_CELLS: usize = (CHUNK_SIZE * CHUNK_SIZE) as usize;
 pub type TerrainId = u16;
 /// Unique within its layer.
 pub type WallTypeId = u16;
+/// A door or window type: unique within its layer.
+pub type OpeningTypeId = u16;
 /// A grass or tree type: unique within its layer and kind, from 1; 0 = none.
 pub type PlantTypeId = u8;
 pub type LayerId = u32;
@@ -113,10 +115,63 @@ impl EdgeCoord {
     }
 }
 
-/// A wall piece. Doors and windows are deferred (design/walls.md).
+/// A wall piece, with the door or window in it if there is one (design/openings.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeWall {
     pub ty: WallTypeId,
+    /// Edges only: a corner piece has no room for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening: Option<Opening>,
+}
+
+impl EdgeWall {
+    /// A solid wall piece.
+    pub fn new(ty: WallTypeId) -> Self {
+        Self { ty, opening: None }
+    }
+}
+
+/// A door or window in an edge wall (design/openings.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opening {
+    pub ty: OpeningTypeId,
+    /// The hinges are at the edge's end (right or bottom) instead of its start; a sliding door slides that way.
+    pub hinge_end: bool,
+    /// Opens away from the cell that owns the edge: up for a top edge, left for a left edge.
+    pub outward: bool,
+    /// How far open, 0 (shut) to `MAX_OPEN`: degrees for a hinged door.
+    pub open: u8,
+}
+
+/// A door all the way open.
+pub const MAX_OPEN: u8 = 90;
+
+/// How a door or window moves (design/openings.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    /// Never opens: a window.
+    Fixed,
+    /// One leaf turns on hinges at one end.
+    Swing,
+    /// Two leaves turn on hinges at both ends.
+    Double,
+    /// Slides into the wall beside it.
+    Slide,
+}
+
+/// A look for doors or windows and how it behaves (design/openings.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpeningType {
+    pub id: OpeningTypeId,
+    pub name: String,
+    /// Library entry holding the sheet and the row in it.
+    pub atlas: Option<LibraryId>,
+    /// Fallback look when there is no art, 0xRRGGBB.
+    pub color: u32,
+    pub motion: Motion,
+    /// False for glass: light passes even when shut.
+    pub blocks_light: bool,
 }
 
 /// Wall pieces of one chunk: the top edges of its cells, then the left edges, then the corners.
@@ -290,6 +345,9 @@ pub struct Layer {
     pub wall_types: Vec<WallType>,
     #[serde(default, with = "chunk_list")]
     pub walls: HashMap<ChunkCoord, WallChunk>,
+    /// Doors and windows its walls can hold (design/openings.md).
+    #[serde(default)]
+    pub opening_types: Vec<OpeningType>,
     #[serde(default)]
     pub grass_types: Vec<PlantType>,
     /// Painted grass, drawn above the tiles and below the walls (design/grass.md).
@@ -317,6 +375,7 @@ impl Layer {
             tiles: HashMap::new(),
             wall_types: Vec::new(),
             walls: HashMap::new(),
+            opening_types: Vec::new(),
             grass_types: Vec::new(),
             grass: HashMap::new(),
             tree_types: Vec::new(),
@@ -359,6 +418,10 @@ impl Layer {
 
     pub fn wall_type(&self, id: WallTypeId) -> Option<&WallType> {
         self.wall_types.iter().find(|t| t.id == id)
+    }
+
+    pub fn opening_type(&self, id: OpeningTypeId) -> Option<&OpeningType> {
+        self.opening_types.iter().find(|t| t.id == id)
     }
 
     /// Sets an edge, creating the wall chunk on first use and dropping it once empty.
@@ -850,6 +913,16 @@ pub fn test_wall_types() -> Vec<WallType> {
     (0..2).map(|id| WallType { id, name: format!("w{id}"), atlas: None, color: 0, tag: String::new() }).collect()
 }
 
+/// Opening types for tests: 0 a wooden door, 1 a window, 2 a wooden double door, 3 a wooden sliding door, 4 a glass door.
+#[cfg(test)]
+pub fn test_opening_types() -> Vec<OpeningType> {
+    [(Motion::Swing, true), (Motion::Fixed, false), (Motion::Double, true), (Motion::Slide, true), (Motion::Swing, false)]
+        .into_iter()
+        .enumerate()
+        .map(|(id, (motion, blocks_light))| OpeningType { id: id as u16, name: format!("o{id}"), atlas: None, color: 0, motion, blocks_light })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -872,13 +945,13 @@ mod tests {
     #[test]
     fn edge_walls_set_and_drop() {
         let mut layer = Layer::new(1, "a", test_terrains());
-        let wall = EdgeWall { ty: 0 };
+        let wall = EdgeWall::new(0);
         layer.set_wall(EdgeCoord::top(-1, 0), Some(wall));
-        layer.set_wall(EdgeCoord::left(-1, 0), Some(EdgeWall { ty: 1 }));
+        layer.set_wall(EdgeCoord::left(-1, 0), Some(EdgeWall::new(1)));
         layer.set_wall(EdgeCoord::corner(-1, 0), Some(wall));
         assert_eq!(layer.walls.len(), 1, "edges and corner live in the owning cell's chunk");
         assert_eq!(layer.wall(EdgeCoord::corner(-1, 0)), Some(wall));
-        assert_eq!(layer.wall(EdgeCoord::left(-1, 0)), Some(EdgeWall { ty: 1 }));
+        assert_eq!(layer.wall(EdgeCoord::left(-1, 0)), Some(EdgeWall::new(1)));
         assert_eq!(layer.wall(EdgeCoord::top(-1, 0)), Some(wall));
         assert_eq!(layer.wall(EdgeCoord::top(-1, 1)), None);
         assert_eq!(EdgeCoord::left(-1, 0).vertices(), ((-1, 0), (-1, 1)));

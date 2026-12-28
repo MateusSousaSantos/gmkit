@@ -5,10 +5,13 @@ import { MapView } from "./MapView";
 import { api } from "../map/api";
 import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, Plant, PlayCell, TerrainId } from "../map/types";
+import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, Opening, OpeningType, OpeningTypeId, Plant, PlayCell, TerrainId } from "../map/types";
 import { PlantEdits, PlantStroke, plantAt } from "../map/plants";
 import type { PlantBrush } from "../map/plants";
 import { isTyping } from "../editor/useEditorKeys";
+import { MAX_OPEN } from "../map/types";
+import { dragOpening, newOpening, openingAt, wallEdgeAt } from "./openings";
+import type { OpeningHit } from "./openings";
 import { cellPieces, connectedWalls, edgeKey, nearestEdge, rectOutline, samplePath, vertexPath, wallAt } from "./walls";
 
 export interface Brush {
@@ -20,11 +23,13 @@ export interface Brush {
   shape: "free" | "rect" | "fill" | "pick" | "none";
   /** Paint cells, draw edge walls along grid lines (design/walls.md), brush grass and trees (design/plants.md), or select and edit props and lights
    * (design/hierarchy.md); both of those act on any object. Barrier paints the playable area (design/fog-barrier.md). */
-  target: "tiles" | "walls" | "plants" | "props" | "lights" | "effects" | "areas" | "barrier";
+  target: "tiles" | "walls" | "openings" | "plants" | "props" | "lights" | "effects" | "areas" | "barrier";
   /** Wall placed by the left button in walls mode (a click places a single on a corner, a drag places walls);
    * `null` erases. Erasing works on cells in both modes and removes only their tiles (and the props on them);
    * an erase (freehand, rectangle or bucket) that starts on a wall or single removes only wall pieces. */
   wall: EdgeWall | null;
+  /** The door or window put into walls in openings mode (design/openings.md). */
+  opening: OpeningTypeId;
   plants: PlantBrush;
   /** Objects snap to the grid and radii to whole tiles; otherwise they move freely. */
   snap: boolean;
@@ -58,6 +63,8 @@ interface Props {
   onPick(layer: LayerId, terrain: TerrainId): void;
   /** The picker hit a wall piece on `layer` while drawing walls. */
   onPickWall(layer: LayerId, wall: EdgeWall): void;
+  /** The picker hit a door or window on `layer` while placing them. */
+  onPickOpening(layer: LayerId, id: OpeningTypeId): void;
   /** The picker hit a tree or tuft on `layer` while painting plants. */
   onPickPlant(layer: LayerId, plant: Plant): void;
   /** Area overlay toggle (design/areas.md). */
@@ -157,6 +164,7 @@ export function MapCanvas(props: Props) {
           () => brushRef.current,
           (l, t) => onPickRef.current(l, t),
           (l, w) => onPickWallRef.current(l, w),
+          (l, o) => areaCallbacks.current.onPickOpening(l, o),
           (l, p) => areaCallbacks.current.onPickPlant(l, p),
           () => selectedRef.current,
           (id) => onSelectObjectRef.current(id),
@@ -246,6 +254,7 @@ function attachInput(
   getBrush: () => Brush,
   onPick: (layer: LayerId, terrain: TerrainId) => void,
   onPickWall: (layer: LayerId, wall: EdgeWall) => void,
+  onPickOpening: (layer: LayerId, id: OpeningTypeId) => void,
   onPickPlant: (layer: LayerId, plant: Plant) => void,
   getSelected: () => ObjectId | null,
   onSelectObject: (id: ObjectId | null) => void,
@@ -282,6 +291,18 @@ function attachInput(
   /** An erase that started on a wall: removes only wall pieces. Freehand takes those it passes over;
    * a rectangle (`rect` = start cell) takes those on the cells it covers. */
   let wallErase: { layer: LayerId; edges: Map<string, EdgeChange>; last: [number, number]; rect?: [number, number] } | null = null;
+  /** A press on a door (it opens or shuts, or follows the drag), on a wall (a new one goes in), or a drag that
+   * puts windows in or takes openings out along a wall (design/openings.md). */
+  let openingStroke: {
+    layer: LayerId;
+    edges: Map<string, EdgeChange>;
+    last: [number, number];
+    /** The pressed door: as it was, where it was pressed, and whether it was there before the press. */
+    door?: { hit: OpeningHit; motion: OpeningType["motion"]; at: [number, number]; existed: boolean; moved: boolean };
+    erase: boolean;
+  } | null = null;
+  /** Last pointer position over the map, for the X key. */
+  let pointer: [number, number] | null = null;
   let plantStroke: PlantStroke | null = null;
   /** Painting or erasing area cells (design/areas.md); `value` is the area painted, `null` erases. */
   let areaStroke: {
@@ -492,6 +513,15 @@ function attachInput(
     }
   };
 
+  /** The active layer's door or window at the point if there is one, else the topmost visible layer's. */
+  const pickOpeningAt = (at: [number, number]) => {
+    const active = mirror.layer(getBrush().layer);
+    for (const l of [active, ...[...mirror.layers].reverse().filter((l) => l.visible)]) {
+      const hit = l && openingUnder(l, at);
+      if (hit) return onPickOpening(l!.id, hit.wall.opening.ty);
+    }
+  };
+
   /** The active layer's plant at the point if there is one, else the topmost visible layer's. */
   const pickPlantAt = (x: number, y: number) => {
     const active = mirror.layer(getBrush().layer);
@@ -515,15 +545,16 @@ function attachInput(
   // Optimistic, like `paint`.
   const paintEdge = (edge: EdgeCoord, wall: EdgeWall | null, s: { layer: LayerId; edges: Map<string, EdgeChange> } = wallStroke!) => {
     const key = edgeKey(edge);
+    // Painting over a wall changes its look and keeps its door or window.
+    if (wall && s === wallStroke) wall = { ...wall, opening: mirror.getWall(s.layer, edge)?.opening };
     const change = s.edges.get(key);
     if (change) change.new = wall;
     else s.edges.set(key, { edge, old: mirror.getWall(s.layer, edge), new: wall });
     mirror.setWall(s.layer, edge, wall);
   };
 
-  const commitWalls = () => {
-    const s = wallStroke ?? wallErase;
-    wallStroke = wallErase = null;
+  const commitWalls = (s: { layer: LayerId; edges: Map<string, EdgeChange> } | null = wallStroke ?? wallErase) => {
+    wallStroke = wallErase = openingStroke = null;
     if (!s || s.edges.size === 0) return;
     const { layer, edges } = s;
     const list = [...edges.values()];
@@ -584,6 +615,127 @@ function attachInput(
       onStatus(String(err));
       for (const c of cells) mirror.setPlayable(c.pos[0], c.pos[1], c.old);
     });
+  };
+
+  // Doors and windows (design/openings.md).
+  const openingUnder = (layer: LayerMirror, at: [number, number]) =>
+    openingAt((e) => mirror.getWall(layer, e), (ty) => layer.opening_types.find((t) => t.id === ty)?.motion, at);
+
+  /** The topmost door (not a window) under a position on a visible layer that isn't locked. */
+  const doorUnder = (at: [number, number]) => {
+    for (const layer of [...mirror.layers].reverse()) {
+      if (!layer.visible || layer.locked) continue;
+      const hit = openingUnder(layer, at);
+      const motion = hit && mirror.openingType(layer, hit.wall)?.motion;
+      if (hit && motion && motion !== "fixed") return { layer, hit, motion };
+    }
+    return null;
+  };
+
+  const setOpening = ({ edge, wall }: OpeningHit, opening: Opening | undefined) => paintEdge(edge, { ty: wall.ty, opening }, openingStroke!);
+
+  /** Without a tool, the left button opens and drags doors too. */
+  const doorDown = (at: [number, number]) => {
+    const found = doorUnder(at);
+    if (!found) return false;
+    openingStroke = { layer: found.layer.id, edges: new Map(), last: at, erase: false, door: { hit: found.hit, motion: found.motion, at, existed: true, moved: false } };
+    return true;
+  };
+
+  /** What pressing here in openings mode would act on: a door or window already there, else the wall for a new one. */
+  const openingTarget = (layer: LayerMirror, at: [number, number], type: OpeningType | undefined): { hit: OpeningHit; existed: boolean } | null => {
+    const hit = openingUnder(layer, at);
+    if (hit && type && hit.wall.opening.ty !== type.id) {
+      // Another type takes its place and hangs the same way.
+      const { hinge_end, outward } = newOpening(hit.edge, type, at);
+      const old = hit.wall.opening;
+      const keeps = mirror.openingType(layer, hit.wall)?.motion === type.motion;
+      const opening = keeps ? { ...old, ty: type.id } : { ty: type.id, hinge_end, outward, open: 0 };
+      return { hit: { edge: hit.edge, wall: { ...hit.wall, opening } }, existed: false };
+    }
+    if (hit) return { hit, existed: true };
+    const edge = type && wallEdgeAt((e) => mirror.getWall(layer, e), at);
+    return edge ? { hit: { edge, wall: { ty: mirror.getWall(layer, edge)!.ty, opening: newOpening(edge, type, at) } }, existed: false } : null;
+  };
+
+  const brushOpening = (layer: LayerMirror) => layer.opening_types.find((t) => t.id === getBrush().opening);
+
+  const openingDown = (e: PointerEvent, layer: LayerMirror) => {
+    const at = view.screenToWorld(e.offsetX, e.offsetY);
+    if (e.button === 2 || getBrush().erase) {
+      openingStroke = { layer: layer.id, edges: new Map(), last: at, erase: true };
+      const hit = openingUnder(layer, at);
+      if (hit) setOpening(hit, undefined);
+      return view.setHoverEdges([]);
+    }
+    const type = brushOpening(layer);
+    const target = openingTarget(layer, at, type);
+    if (!target || !type) return onStatus("Doors and windows go in a wall: draw one on this layer first (W)");
+    onStatus("");
+    openingStroke = { layer: layer.id, edges: new Map(), last: at, erase: false };
+    if (type.motion !== "fixed") openingStroke.door = { ...target, motion: type.motion, at, moved: false };
+    if (!target.existed) setOpening(target.hit, target.hit.wall.opening);
+  };
+
+  const openingMove = (e: PointerEvent) => {
+    const at = view.screenToWorld(e.offsetX, e.offsetY);
+    const s = openingStroke;
+    if (!s) {
+      const layer = mirror.layer(getBrush().layer);
+      if (!layer || layer.locked) return view.setHover(null);
+      const type = getBrush().erase ? undefined : brushOpening(layer);
+      const hit = getBrush().erase ? openingUnder(layer, at) : openingTarget(layer, at, type)?.hit;
+      const motion = getBrush().erase ? "fixed" : type?.motion;
+      return hit && motion ? view.setHoverOpening(hit.edge, hit.wall.opening, motion) : view.setHover(null);
+    }
+    const layer = mirror.layer(s.layer);
+    if (!layer) return;
+    if (s.door) {
+      const { hit, motion, at: from } = s.door;
+      if (!s.door.moved && Math.hypot(at[0] - from[0], at[1] - from[1]) < 0.12) return;
+      s.door.moved = true;
+      const opening = dragOpening(hit.edge, hit.wall.opening, motion, from, at);
+      setOpening(hit, opening);
+      return view.setHoverOpening(hit.edge, opening, motion);
+    }
+    for (const p of samplePath(s.last, at)) {
+      if (s.erase) {
+        const hit = openingUnder(layer, p);
+        if (hit) setOpening(hit, undefined);
+        continue;
+      }
+      const type = brushOpening(layer);
+      // Along the wall only: cutting across a cell doesn't reach for its other walls.
+      const edge = type && wallAt((e) => (e.side === "Corner" ? null : mirror.getWall(layer, e)), p[0], p[1]);
+      const wall = edge && mirror.getWall(layer, edge);
+      if (type && edge && wall && wall.opening?.ty !== type.id) paintEdge(edge, { ty: wall.ty, opening: newOpening(edge, type, p) }, s);
+    }
+    s.last = at;
+    view.setHoverEdges([]);
+  };
+
+  const openingUp = () => {
+    const s = openingStroke!;
+    // A click on a door that was already there opens it, or shuts it from any angle.
+    if (s.door?.existed && !s.door.moved) {
+      const o = s.door.hit.wall.opening;
+      setOpening(s.door.hit, { ...o, open: o.open ? 0 : MAX_OPEN });
+    }
+    view.setHover(null);
+    commitWalls(s);
+  };
+
+  /** X: moves the hinges of the door under the pointer to its other end; a sliding one slides the other way. */
+  const flipHinges = () => {
+    const b = getBrush();
+    if (!pointer || openingStroke || (b.target !== "openings" && b.shape !== "none")) return;
+    const found = doorUnder(pointer);
+    if (!found || found.motion === "double") return;
+    const { edge, wall } = found.hit;
+    openingStroke = { layer: found.layer.id, edges: new Map(), last: pointer, erase: false };
+    setOpening(found.hit, { ...wall.opening, hinge_end: !wall.opening.hinge_end });
+    commitWalls(openingStroke);
+    view.setHoverOpening(edge, { ...wall.opening, hinge_end: !wall.opening.hinge_end }, found.motion);
   };
 
   const areaDown = (e: PointerEvent, tile: [number, number]) => {
@@ -659,12 +811,18 @@ function attachInput(
         const area = mirror.areaAt(...tile);
         if (area !== null) onPickArea(area);
       } else if (e.button === 0 && brush.target === "walls") pickWallAt(...view.screenToWorld(e.offsetX, e.offsetY));
+      else if (e.button === 0 && brush.target === "openings") pickOpeningAt(view.screenToWorld(e.offsetX, e.offsetY));
       else if (e.button === 0 && brush.target === "plants") pickPlantAt(...view.screenToWorld(e.offsetX, e.offsetY));
       else if (e.button === 0) pickAt(...tile);
       return;
     }
     // No tool: the left button selects and drags props and lights, the right button does nothing.
-    if (brush.shape === "none") return e.button === 0 ? objectDown(e) : undefined;
+    // Doors open and shut without a tool too, where no object is in the way.
+    if (brush.shape === "none") {
+      if (e.button !== 0) return;
+      if (!view.objectAt(e.offsetX, e.offsetY) && doorDown(view.screenToWorld(e.offsetX, e.offsetY))) return onSelectObject(null);
+      return objectDown(e);
+    }
     // Any object can be selected; editing checks the object's own layer.
     if (brush.target === "props" || brush.target === "lights" || brush.target === "effects") return objectDown(e);
     // Areas belong to the map too.
@@ -676,6 +834,7 @@ function attachInput(
     }
     const layer = mirror.layer(brush.layer);
     if (!layer || layer.locked) return;
+    if (brush.target === "openings") return openingDown(e, layer);
     if (brush.target === "plants") {
       plantStroke = new PlantStroke(mirror, layer, brush.plants, e.button === 2 || brush.erase, view.treeRooms(layer));
       return plantStroke.moveTo(view.screenToWorld(e.offsetX, e.offsetY));
@@ -718,10 +877,22 @@ function attachInput(
     const tile = view.screenToTile(e.offsetX, e.offsetY);
     view.setPointerTile(tile);
     const b = getBrush();
+    pointer = view.screenToWorld(e.offsetX, e.offsetY);
+    if (openingStroke || (b.target === "openings" && b.shape !== "none" && b.shape !== "pick" && !e.altKey)) {
+      updateCursor();
+      if (panning) return view.panBy(e.movementX, e.movementY);
+      return openingMove(e);
+    }
     if (b.shape === "none" && !e.altKey) {
       view.setHover(null);
       if (panning) return view.panBy(e.movementX, e.movementY);
-      if (!spaceHeld) objectMove(e);
+      if (spaceHeld) return;
+      objectMove(e);
+      const door = canvas.style.cursor === "" && doorUnder(pointer);
+      if (door) {
+        canvas.style.cursor = "pointer";
+        view.setHoverOpening(door.hit.edge, door.hit.wall.opening, door.motion);
+      }
       return;
     }
     if ((b.target === "props" || b.target === "lights" || b.target === "effects") && !stroke && !panning && !spaceHeld && b.shape !== "pick" && !e.altKey) {
@@ -807,6 +978,7 @@ function attachInput(
       view.setHoverEdges([]);
       return commitWalls();
     }
+    if (openingStroke) return openingUp();
     if (objectDrag) return objectUp();
     if (plantStroke) return commitPlants();
     if (areaStroke) {
@@ -851,6 +1023,7 @@ function attachInput(
   const onKey = (e: KeyboardEvent) => {
     // Alt alone would focus the window menu on Windows; here it holds the picker (see App).
     if (e.key === "Alt") e.preventDefault();
+    if (e.type === "keydown" && e.key.toLowerCase() === "x" && !e.repeat && !e.ctrlKey && !e.shiftKey && !isTyping(e.target)) flipHinges();
     if (e.code === "Space" && !isTyping(e.target)) {
       spaceHeld = e.type === "keydown";
       updateCursor();
@@ -865,6 +1038,7 @@ function attachInput(
       canvas,
       "pointerleave",
       () => {
+        pointer = null;
         view.setHover(null);
         view.setPointerTile(null);
       },

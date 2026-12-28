@@ -1,6 +1,6 @@
 import { Application, Container, Graphics, Rectangle, Sprite, Texture, TextureSource } from "pixi.js";
-import { CHUNK_SIZE, parseKey, splitTile, chunkKey } from "../map/types";
-import type { AreaId, EdgeCoord, LayerId, Light, MapObject, ObjectId, Terrain, WallType } from "../map/types";
+import { CHUNK_SIZE, MAX_OPEN, parseKey, splitTile, chunkKey } from "../map/types";
+import type { AreaId, EdgeCoord, LayerId, Light, MapObject, ObjectId, Opening, OpeningType, Terrain, WallType } from "../map/types";
 import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
@@ -9,8 +9,10 @@ import { SLOTS_PER_TILE, SLOT_SIDE } from "../map/grass";
 import { CORNERS, TILE_SIZE, withWeights, findVariantCells, pickTile, placeholderAtlas, sliceAtlas, tileParts, tilesTouching } from "./dualgrid";
 import type { TerrainTextures } from "./dualgrid";
 import { VariationFilter } from "./variation";
-import { edgeVertices, placeholderWallAtlas, sliceWallAtlas, vertexEdges, vertexParts } from "./walls";
-import type { WallTextures } from "./walls";
+import { framePlace, leaves, placeholderOpening, sliceOpening } from "./openings";
+import type { OpeningTextures } from "./openings";
+import { edgeKey, edgeVertices, placeholderWallAtlas, sliceWallAtlas, vertexEdges, vertexParts } from "./walls";
+import type { VertexPart, WallTextures } from "./walls";
 import { LightPass } from "./lighting";
 import { drawAreaOverlay } from "./areas";
 import { PropLayer, PropTextures, placeSprite } from "./props";
@@ -99,7 +101,8 @@ class ChunkView {
 /**
  * Edge wall sprites of one layer: one per vertex and wall type, in one
  * sub-container per wall type priority. Walls are sparse, so sprites are kept
- * per vertex instead of per chunk.
+ * per vertex instead of per chunk. Doors and windows are above the walls: frames and
+ * sliding leaves first, then hinged leaves.
  */
 class WallLayer {
   readonly container = new Container();
@@ -109,9 +112,19 @@ class WallLayer {
   /** "x,y" → sprite per priority, and its copy in `cover`. */
   private vertices = new Map<string, (Sprite | undefined)[]>();
   private copies = new Map<Sprite, Sprite>();
+  private frames = new Container();
+  private hinged = new Container();
+  /** Edge key → the sprites of its door or window, copies in `cover` included. */
+  private openings = new Map<string, Sprite[]>();
+
+  constructor() {
+    this.container.addChild(this.frames, this.hinged);
+  }
 
   clear() {
     for (const g of this.groups) g.destroy({ children: true });
+    for (const c of [this.frames, this.hinged]) c.removeChildren().forEach((s) => s.destroy());
+    this.openings.clear();
     this.cover.removeChildren().forEach((c) => c.destroy());
     this.groups = [];
     this.vertices.clear();
@@ -124,15 +137,37 @@ class WallLayer {
   }
 
   private group(priority: number) {
-    while (this.groups.length <= priority) this.groups.push(this.container.addChild(new Container()));
+    while (this.groups.length <= priority) this.groups.push(this.container.addChildAt(new Container(), this.groups.length));
     return this.groups[priority];
   }
 
-  setVertex(x: number, y: number, parts: [number, number][], textures: WallTextures[]) {
+  /** Draws the door or window of an edge, or removes it. */
+  setOpening(edge: EdgeCoord, opening: Opening | undefined, type: OpeningType | undefined, textures: OpeningTextures | undefined) {
+    const key = edgeKey(edge);
+    this.openings.get(key)?.forEach((s) => s.destroy());
+    this.openings.delete(key);
+    if (!opening || !type || !textures) return;
+    const sprites: Sprite[] = [];
+    const add = (parent: Container, texture: Texture, [x, y]: [number, number], angle: number, pivot: number) => {
+      const s = parent.addChild(new Sprite({ texture, anchor: { x: pivot, y: 0.5 }, rotation: angle }));
+      s.position.set(x * TILE_SIZE, y * TILE_SIZE);
+      sprites.push(s);
+    };
+    // Shut, it is lit like the wall it stands in; what an open door leaves is lit like the floor.
+    const parents = (c: Container) => (opening.open === 0 ? [c, this.cover] : [c]);
+    const { pos, angle } = framePlace(edge);
+    for (const p of parents(this.frames)) add(p, textures.frame, pos, angle, 0.5);
+    if (textures.leaf)
+      for (const l of leaves(edge, opening, type.motion))
+        for (const p of parents(type.motion === "slide" ? this.frames : this.hinged)) add(p, textures.leaf(l.hidden), l.hinge, l.angle, 0);
+    this.openings.set(key, sprites);
+  }
+
+  setVertex(x: number, y: number, parts: VertexPart[], textures: WallTextures[]) {
     const key = `${x},${y}`;
     const sprites = this.vertices.get(key) ?? [];
     sprites.forEach((s) => s && (s.visible = false));
-    for (const [p, mask] of parts) {
+    for (const [p, mask, cut] of parts) {
       let s = sprites[p];
       if (!s) {
         s = sprites[p] = this.group(p).addChild(new Sprite({ anchor: 0.5 }));
@@ -141,7 +176,7 @@ class WallLayer {
         copy.position.copyFrom(s.position);
         this.copies.set(s, copy);
       }
-      s.texture = textures[p][mask];
+      s.texture = textures[p](mask, cut);
       s.visible = true;
     }
     for (const s of sprites) {
@@ -178,6 +213,8 @@ interface LayerView {
   wallPriority: Map<number, number>;
   /** Per priority, the wall type's sprites. */
   wallTextures: WallTextures[];
+  /** Per door or window type id, its sprites. */
+  openingTextures: Map<number, OpeningTextures>;
   chunks: Map<string, ChunkView>;
   /** Terrain id → priority (index in the layer's terrain stack). */
   priority: Map<number, number>;
@@ -246,6 +283,8 @@ export class MapView {
   private atlases = new Map<string, TerrainTextures>();
   /** Wall sprites per library atlas id or `color:<rgb>` placeholder. */
   private wallAtlases = new Map<string, WallTextures>();
+  /** Door and window sprites per library id or `color:<rgb>:<motion>` placeholder. */
+  private openingAtlases = new Map<string, OpeningTextures>();
   /** Code-only switch for the noise tint on every layer (no UI yet). */
   private variationEnabled = true;
   private loading = new Set<string>();
@@ -395,7 +434,8 @@ export class MapView {
       textures.tiles[0].source.destroy();
       textures.variants[0]?.source.destroy();
     }
-    for (const textures of this.wallAtlases.values()) textures[0].source.destroy();
+    for (const textures of this.wallAtlases.values()) textures(0).source.destroy();
+    for (const textures of this.openingAtlases.values()) textures.frame.source.destroy();
     for (const chunk of this.roofChunks.values()) chunk.container.destroy({ children: true });
     for (const view of this.layers.values()) view.variation.destroy();
     this.lightPass.destroy();
@@ -480,6 +520,30 @@ export class MapView {
       else g.moveTo(ax * TILE_SIZE, ay * TILE_SIZE).lineTo(bx * TILE_SIZE, by * TILE_SIZE);
     }
     g.stroke({ color: 0xffffff, alpha: 0.8, width: 3 });
+  }
+
+  /** Outlines a door or window: its edge, its leaves, and for a hinged one the way they swing, from the hinges (design/openings.md). */
+  setHoverOpening(edge: EdgeCoord, opening: Opening, motion: OpeningType["motion"]) {
+    this.setHoverEdges([edge]);
+    const px = 1 / this.world.scale.x;
+    const g = this.hover;
+    const at = ([x, y]: [number, number]): [number, number] => [x * TILE_SIZE, y * TILE_SIZE];
+    const now = leaves(edge, opening, motion);
+    if (motion === "swing" || motion === "double") {
+      const shut = leaves(edge, { ...opening, open: 0 }, motion);
+      const wide = leaves(edge, { ...opening, open: MAX_OPEN }, motion);
+      shut.forEach((s, i) => {
+        const [hx, hy] = at(s.hinge);
+        const r = Math.hypot(s.tip[0] - s.hinge[0], s.tip[1] - s.hinge[1]) * TILE_SIZE;
+        // The short way round from shut to open.
+        const turn = Math.atan2(Math.sin(wide[i].angle - s.angle), Math.cos(wide[i].angle - s.angle));
+        g.moveTo(...at(s.tip)).arc(hx, hy, r, s.angle, s.angle + turn, turn < 0);
+      });
+      g.stroke({ color: 0xffffff, alpha: 0.6, width: 1.5 * px });
+    }
+    for (const l of now) g.moveTo(...at(l.hinge)).lineTo(...at(l.tip));
+    g.stroke({ color: 0xffd040, alpha: 0.9, width: 2 * px });
+    if (motion !== "slide") for (const l of now) g.circle(...at(l.hinge), 4 * px).fill({ color: 0xffd040 }).stroke({ color: 0x000000, width: px });
   }
 
   /** Data cells on screen, inclusive. */
@@ -863,6 +927,32 @@ export class MapView {
     }
   }
 
+  /** A door or window type's sprites: its row of the sheet once loaded, a color placeholder until then. */
+  private openingTexturesFor(o: OpeningType): OpeningTextures {
+    if (o.atlas) {
+      const ready = this.openingAtlases.get(o.atlas);
+      if (ready) return ready;
+      if (!this.loading.has(o.atlas)) {
+        this.loading.add(o.atlas);
+        void this.loadOpening(o.atlas);
+      }
+    }
+    const placeholder = `color:${o.color}:${o.motion}`;
+    let textures = this.openingAtlases.get(placeholder);
+    if (!textures) this.openingAtlases.set(placeholder, (textures = sliceOpening(placeholderOpening(o.color, o.motion), 0)));
+    return textures;
+  }
+
+  private async loadOpening(id: LibraryId) {
+    try {
+      const [bitmap, library] = await Promise.all([libraryImage(id).then(createImageBitmap), api.library()]);
+      this.openingAtlases.set(id, sliceOpening(Texture.from(bitmap, true), library[id]?.row ?? 0));
+      this.syncLayers();
+    } catch (err) {
+      console.warn(`door or window ${id} unavailable, using its color:`, err);
+    }
+  }
+
   // Layers & chunks -----------------------------------------------------------
 
   private syncLayers() {
@@ -891,7 +981,7 @@ export class MapView {
         const { trunks, crowns } = this.trees.containers(l.id);
         // Crowns are over everything on the layer (design/trees.md, Rendering).
         container.addChild(tiles, trunks, walls.container, props.container, fx, crowns);
-        view = { container, tiles, terrain, walls, props, fx, wallPriority: new Map(), wallTextures: [], chunks: new Map(), priority: new Map(), textures: [], variation };
+        view = { container, tiles, terrain, walls, props, fx, wallPriority: new Map(), wallTextures: [], openingTextures: new Map(), chunks: new Map(), priority: new Map(), textures: [], variation };
         this.layers.set(l.id, view);
       }
       // Rebuild chunks: terrains, atlases or contents may have changed.
@@ -901,6 +991,7 @@ export class MapView {
       view.textures = l.terrains.map((t) => withWeights(this.texturesFor(t), t.variant_weights));
       view.wallPriority = new Map(l.wall_types.map((w, p) => [w.id, p]));
       view.wallTextures = l.wall_types.map((w) => this.wallTexturesFor(w));
+      view.openingTextures = new Map(l.opening_types.map((o) => [o.id, this.openingTexturesFor(o)]));
       this.drawWalls(l, view);
       this.grass.touchAll(l.id);
       this.trees.touch(l.id);
@@ -966,15 +1057,23 @@ export class MapView {
           side: (["Top", "Left", "Corner"] as const)[Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE))],
         };
         for (const v of edgeVertices(edge)) vertices.set(`${v[0]},${v[1]}`, v);
+        if (w.opening) this.drawOpening(layer, view, edge);
       });
     }
     for (const [x, y] of vertices.values()) this.drawVertex(layer, view, x, y);
   }
 
+  private drawOpening(layer: LayerMirror, view: LayerView, edge: EdgeCoord) {
+    const wall = this.mirror.getWall(layer, edge);
+    const type = this.mirror.openingType(layer, wall);
+    view.walls.setOpening(edge, wall?.opening, type, type && view.openingTextures.get(type.id));
+  }
+
   private drawVertex(layer: LayerMirror, view: LayerView, x: number, y: number) {
     const walls = vertexEdges(x, y).map((e) => this.mirror.getWall(layer, e));
+    const doors = walls.map((w) => (this.mirror.openingType(layer, w)?.motion ?? "fixed") !== "fixed");
     const corner = this.mirror.getWall(layer, { cell: [x, y], side: "Corner" });
-    view.walls.setVertex(x, y, vertexParts(walls, corner, view.wallPriority), view.wallTextures);
+    view.walls.setVertex(x, y, vertexParts(walls, doors, corner, view.wallPriority), view.wallTextures);
   }
 
   private onEdge(layerId: LayerId, edge: EdgeCoord) {
@@ -982,6 +1081,7 @@ export class MapView {
     const view = this.layers.get(layerId);
     if (!layer || !view) return;
     for (const [x, y] of edgeVertices(edge)) this.drawVertex(layer, view, x, y);
+    this.drawOpening(layer, view, edge);
     this.edgesDirty = true;
   }
 

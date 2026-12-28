@@ -1,0 +1,12 @@
+[
+  { "id": "wood_door", "name": "Wood Door", "file": "doors.png", "row": 0, "motion": "swing", "blocks_light": true, "color": "#8a5a32" },
+  { "id": "metal_door", "name": "Metal Door", "file": "doors.png", "row": 1, "motion": "swing", "blocks_light": true, "color": "#6f7c88" },
+  { "id": "glass_door", "name": "Glass Door", "file": "doors.png", "row": 2, "motion": "swing", "blocks_light": false, "color": "#8cc4d8" },
+  { "id": "double_door", "name": "Double Door", "file": "doors.png", "row": 3, "motion": "double", "blocks_light": true, "color": "#7a4a2a" },
+  { "id": "sliding_door", "name": "Sliding Glass Door", "file": "doors.png", "row": 4, "motion": "slide", "blocks_light": false, "color": "#8cc4d8" },
+  { "id": "sliding_metal_door", "name": "Sliding Metal Door", "file": "doors.png", "row": 5, "motion": "slide", "blocks_light": true, "color": "#9aa4ae" },
+  { "id": "window", "name": "Window", "file": "windows.png", "row": 0, "motion": "fixed", "blocks_light": false, "color": "#a8d8e8" },
+  { "id": "wood_window", "name": "Wood Window", "file": "windows.png", "row": 1, "motion": "fixed", "blocks_light": false, "color": "#8a5a32" },
+  { "id": "shop_window", "name": "Shop Window", "file": "windows.png", "row": 2, "motion": "fixed", "blocks_light": false, "color": "#3a4048" },
+  { "id": "barred_window", "name": "Barred Window", "file": "windows.png", "row": 3, "motion": "fixed", "blocks_light": false, "color": "#6f7c88" }
+]
