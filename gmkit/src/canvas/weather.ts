@@ -91,7 +91,8 @@ void main(void) {
   vec2 p = (world - uDrift) / 256.0;
   float n = fbm(p) * 0.65 + fbm(p * 1.7 + uDrift / 900.0 + uTime * 0.02) * 0.35;
   float a = clamp(uFog * (0.35 + 1.1 * n) - 0.05, 0.0, 0.9);
-  float level = floor(a * 4.0 + bayer8(world)) / 4.0;
+  // Zoomed out the pattern can't be sampled evenly: use its average (design/lighting.md "Look").
+  float level = uFragToWorld.x < 1.01 ? floor(a * 4.0 + bayer8(world)) / 4.0 : a;
   finalColor = vec4(vec3(0.82, 0.85, 0.88) * level, level);
 }
 `;

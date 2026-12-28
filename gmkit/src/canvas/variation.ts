@@ -35,6 +35,7 @@ out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform vec3 uCamera;    // world container x, y, scale
 uniform float uStrength; // 0..1
+uniform float uPixelScale; // screen pixels per art pixel
 uniform vec2 uSeed;
 
 float hash(vec2 p) {
@@ -71,7 +72,8 @@ void main(void) {
   float n = 0.65 * valueNoise(p / 320.0) + 0.35 * valueNoise(p / 96.0);
   float v = clamp((n - 0.5) * 2.5 + 0.5, 0.0, 1.0);
   // 4 brightness steps, dithered: reads as pixel-art shading, not a blur.
-  float level = clamp(floor(v * 3.0 + bayer4(px)), 0.0, 3.0) / 3.0;
+  // Zoomed out the pattern can't be sampled evenly: use its average (design/lighting.md "Look").
+  float level = uPixelScale < 0.99 ? v : clamp(floor(v * 3.0 + bayer4(px)), 0.0, 3.0) / 3.0;
   float shade = (level * 2.0 - 1.0) * uStrength;
 
   // Scaling r, g, b equally changes only HSV value: hue and saturation stay as painted.
@@ -95,6 +97,7 @@ export class VariationFilter extends Filter {
         variation: {
           uCamera: { value: new Float32Array([0, 0, 1]), type: "vec3<f32>" },
           uStrength: { value: 1, type: "f32" },
+          uPixelScale: { value: 1, type: "f32" },
           uSeed: { value: new Float32Array(2), type: "vec2<f32>" },
         },
       },
@@ -116,11 +119,12 @@ export class VariationFilter extends Filter {
     this.uniforms.uStrength = s;
   }
 
-  /** Call when the camera moves. */
-  setCamera(world: Container) {
+  /** Call when the camera moves. `resolution`: screen pixels per CSS px. */
+  setCamera(world: Container, resolution: number) {
     const cam = this.uniforms.uCamera as Float32Array;
     cam[0] = world.x;
     cam[1] = world.y;
     cam[2] = world.scale.x;
+    this.uniforms.uPixelScale = world.scale.x * resolution;
   }
 }

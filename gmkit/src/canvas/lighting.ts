@@ -91,8 +91,17 @@ void main(void) {
   // Shift each pixel by a Bayer threshold across the whole band, so each band dithers evenly
   // into the next and the falloff reads as a gradient, not rings.
   float t = b + 0.5 / 64.0 - 0.5;
-  float band = clamp(ceil(x + t), 0.0, STEPS + 1.0);
-  float level = band > STEPS ? 1.0 : STEP * band;
+  float level;
+  // Zoomed out, screen pixels would skip parts of the pattern and show false squares or rings:
+  // use the average the dither stands for (design/lighting.md "Look").
+  bool dithered = uFragToWorld.x < 1.01;
+  if (dithered) {
+    float band = clamp(ceil(x + t), 0.0, STEPS + 1.0);
+    level = band > STEPS ? 1.0 : STEP * band;
+  } else {
+    float y = clamp(x + 0.5, 0.0, STEPS + 1.0);
+    level = y <= STEPS ? STEP * y : mix(STEP * STEPS, 1.0, y - STEPS);
+  }
   if (uShade > 0.5) {
     vec3 n = vec3(texture(uNormals, gl_FragCoord.xy / uScreen).rg * 2.0 - 1.0, 0.0);
     n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
@@ -100,7 +109,7 @@ void main(void) {
     if (length(n.xy) > 0.02) {
       vec3 l = normalize(vec3(q - p, LIGHT_HEIGHT));
       float k = clamp(dot(normalize(n), l) / l.z, 0.0, MAX_BOOST);
-      level = clamp(floor(level * k / STEP + 0.5 + t) * STEP, 0.0, 1.0);
+      level = clamp(dithered ? floor(level * k / STEP + 0.5 + t) * STEP : level * k, 0.0, 1.0);
     }
   }
   float m = 0.0;

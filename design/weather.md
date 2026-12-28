@@ -41,7 +41,7 @@ struct Weather {
 | Rain and snow are world-anchored particles, only in the view | Panning moves past them like the ground; the count follows the visible area, so it costs the same at any map size. |
 | At most 2,500 drops or flakes | Zoomed far out they thin instead of costing more. (A scrolling texture for low zoom was planned; not needed so far.) |
 | Fog, rain and snow are drawn into one screen texture, then shown with their color times the light texture | Rain is invisible in the dark and glints under a lamp; fog glows around torches and is black at midnight. Without the lighting preview, weather shows unlit. |
-| Fog is a shader quad, not particles: drifting noise in 4 Bayer-dithered levels on art pixels | One quad hides the whole view evenly and matches the banded light; local fog banks are the Mist preset. |
+| Fog is a shader quad, not particles: drifting noise in 4 Bayer-dithered levels on art pixels | One quad hides the whole view evenly and matches the banded light, smooth when zoomed out like it ([lighting.md](lighting.md#look)); local fog banks are the Mist preset. |
 | Storm flash brightens the sky in the light pass, not the art | Shadows and lights stay readable during a flash; the scene goes bright, not washed out. Only visible with lighting on (always in the player view). |
 
 ## Indoors

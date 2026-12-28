@@ -29,7 +29,7 @@ flowchart LR
 | A Pixi `Filter` on each layer container, not a per-sprite shader | Sprites keep batching per atlas. Cost is per layer, not per tile. |
 | Noise sampled at `floor(world px)` via the inverse camera matrix | Anchored to the map, so it doesn't swim when panning, and each art pixel gets one value, so pixel art stays sharp at any zoom. |
 | Two octaves of value noise: ~10-tile patches + ~3-tile detail | Large patches kill the grid look; the small octave stops patches looking like blobs. |
-| Output quantized to 4 steps with a 4×4 Bayer dither (arithmetic form, compiles as GLSL ES 1 and 3) | Smooth gradients look wrong on pixel art; dithered steps read as hand-painted shading. |
+| Output quantized to 4 steps with a 4×4 Bayer dither (arithmetic form, compiles as GLSL ES 1 and 3) | Smooth gradients look wrong on pixel art; dithered steps read as hand-painted shading. Zoomed out it is smooth ([lighting.md](lighting.md#look)). |
 | Tint = value ±10% only (r, g, b scaled equally); hue and saturation unchanged | The art's painted colours stay exact. Mateus chose this over a warm/cool hue shift and over a value+saturation ramp (2026-12-09). |
 | Strength is one map-wide value (`MapSettings.variation`, default 1), edited in [map-settings.md](map-settings.md) | A map reads as one place; per-layer strength was a knob nobody needed. |
 | Terrain layers only; tokens, props and UI are never tinted | Agreed with Mateus. Every tiled layer is a terrain layer. |

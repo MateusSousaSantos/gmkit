@@ -406,7 +406,7 @@ export class MapView {
       this.cull();
       this.syncGrass();
       this.syncTrees();
-      for (const view of this.layers.values()) view.variation.setCamera(this.world);
+      for (const view of this.layers.values()) view.variation.setCamera(this.world, this.app.renderer.resolution);
       canvas = this.app.renderer.extract.canvas({ target: this.app.stage, frame }) as HTMLCanvasElement;
     } finally {
       overlays.forEach((c, i) => (c.visible = shown[i]));
@@ -997,7 +997,7 @@ export class MapView {
       this.trees.touch(l.id);
       view.props.sync(l.objects, this.propTextures);
       view.variation.seed = this.mirror.settings.seed;
-      view.variation.setCamera(this.world);
+      view.variation.setCamera(this.world, this.app.renderer.resolution);
       this.applyProps(l, view);
       this.layerRoot.addChildAt(view.container, i);
       this.lightPass.walls.addChildAt(view.walls.cover, i);
@@ -1186,7 +1186,7 @@ export class MapView {
       this.cull();
       this.drawGrid();
       this.grassDirty = this.treesDirty = true;
-      for (const view of this.layers.values()) view.variation.setCamera(this.world);
+      for (const view of this.layers.values()) view.variation.setCamera(this.world, this.app.renderer.resolution);
       this.edgesDirty = true;
       this.gizmosDirty = true;
       // Roofs follow the visible chunks; the overlay's line width follows the zoom.

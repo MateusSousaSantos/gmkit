@@ -48,7 +48,7 @@ const TABS = [
   ["lights", Flame, "Lights", "Lights (L)"],
   ["effects", Sparkles, "Effects", "Particle effects (F)"],
   ["areas", LandPlot, "Areas", "Areas (A)"],
-  ["config", Settings, "Config", "Map settings"],
+  ["config", Settings, "Map", "Map settings"],
 ] as const;
 
 interface Props {
@@ -62,7 +62,18 @@ function App({ onHome }: Props) {
   const [layers, setLayers] = useState<LayerMirror[]>([]);
   // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
   const [state, dispatch] = useReducer(reduce, initialState);
-  const { mode, target, tab, terrain, wallType, openingType, plants, snap, placing, view } = state;
+  const {
+    mode,
+    target,
+    tab,
+    terrain,
+    wallType,
+    openingType,
+    plants,
+    snap,
+    placing,
+    view,
+  } = state;
   const layerId = state.layer;
   const selectedObject = state.object;
   const selectedArea = state.area;
@@ -216,7 +227,9 @@ function App({ onHome }: Props) {
         onPick={(layer, t) => dispatch({ type: "terrain", id: t, layer })}
         onPickWall={(layer, w) => dispatch({ type: "wall", id: w.ty, layer })}
         onPickOpening={(layer, id) => dispatch({ type: "opening", id, layer })}
-        onPickPlant={(layer, plant) => dispatch({ type: "plant", plant, layer })}
+        onPickPlant={(layer, plant) =>
+          dispatch({ type: "plant", plant, layer })
+        }
       />
 
       {target === "areas" && state.tool.kind !== "none" && (
@@ -232,7 +245,8 @@ function App({ onHome }: Props) {
         <div className="canvas-hint">
           {mode === "erase"
             ? "Click a door or window to take it out; the wall closes"
-            : active?.opening_types.find((o) => o.id === openingType)?.motion === "fixed"
+            : active?.opening_types.find((o) => o.id === openingType)
+                  ?.motion === "fixed"
               ? "Click a wall to put a window in it, or drag along the wall for several"
               : "Click a wall to put a door in it. Click a door to open or shut it, drag it to set how far, X moves its hinges"}
         </div>
@@ -244,14 +258,13 @@ function App({ onHome }: Props) {
             : "Paint where the game happens; everything else is under fog"}
         </div>
       )}
-      {isObjectTarget(target) &&
-        (selectedObject !== null || placing) && (
-          <div className="canvas-hint">
-            {snap
-              ? "Snap mode: press S to move freely"
-              : "Press S to snap to the grid"}
-          </div>
-        )}
+      {isObjectTarget(target) && (selectedObject !== null || placing) && (
+        <div className="canvas-hint">
+          {snap
+            ? "Snap mode: press S to move freely"
+            : "Press S to snap to the grid"}
+        </div>
+      )}
 
       <aside className="sidebar panels">
         <div className="map-options">
@@ -307,25 +320,23 @@ function App({ onHome }: Props) {
           onSelectObject={onSelectObject}
           run={run}
         />
-
+        <nav className="tabs" role="tablist">
+          {TABS.map(([t, Icon, label, title]) => (
+            <button
+              key={t}
+              role="tab"
+              aria-selected={tab === t}
+              className={tab === t ? "on" : ""}
+              onClick={() => dispatch({ type: "tab", tab: t })}
+              title={title}
+            >
+              <Icon size={16} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
         {/* The tabs scroll on their own, under the layers list's resizable box. */}
         <div className="sidebar-scroll">
-          <nav className="tabs" role="tablist">
-            {TABS.map(([t, Icon, label, title]) => (
-              <button
-                key={t}
-                role="tab"
-                aria-selected={tab === t}
-                className={tab === t ? "on" : ""}
-                onClick={() => dispatch({ type: "tab", tab: t })}
-                title={title}
-              >
-                <Icon size={16} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
-
           {/* Tabs stay mounted when hidden, so scroll and open sections survive switching. */}
           <div className="tab tiles-tab" hidden={tab !== "tiles"}>
             <TilesTab
@@ -339,7 +350,9 @@ function App({ onHome }: Props) {
               onPickWall={(id) => dispatch({ type: "wall", id })}
               onPickOpening={(id) => dispatch({ type: "opening", id })}
               plants={plants}
-              onPickPlant={(plant, add) => dispatch({ type: add ? "plantToggle" : "plant", plant })}
+              onPickPlant={(plant, add) =>
+                dispatch({ type: add ? "plantToggle" : "plant", plant })
+              }
               onPlantBrush={(brush) => dispatch({ type: "plantBrush", brush })}
               run={run}
             />

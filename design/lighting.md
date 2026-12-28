@@ -36,6 +36,7 @@ Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (
 |---|---|
 | 8 bands (full + 7 steps of 10 %), fixed in the shader | Keeps the step at `bright` so bright vs dim stays readable; blending across the whole band hides the rings that dithering only the band edges showed (Mateus 2026-12-17, over 5 % steps or one fade from 100 %). A setting later is one uniform. |
 | Bayer dither across each whole band, anchored to world pixels | Hides the steps in a pixel-art way; the pattern stays put when panning or flickering. |
+| Below one screen pixel per art pixel, the dither's exact average (a smooth falloff) instead; the noise tint and weather fog do the same (Mateus 2026-12-28) | Zoomed out, the screen skips parts of the pattern and it shows as large false squares, or as rings at 50 %. Same brightness and size; only turning the dither off would leave rings. |
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
 | Props with a normal map are shaded by light direction ([normal-maps.md](normal-maps.md)) | Relief on props without touching the flat look of everything else. |
