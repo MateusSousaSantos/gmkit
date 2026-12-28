@@ -2,7 +2,20 @@
 // fog, then rain or snow, then covered cells without a shown roof are erased. A screen quad then
 // draws that texture with its color multiplied by the light texture, so weather is dark at night and
 // glints under lamps.
-import { Container, Geometry, Graphics, Mesh, MeshGeometry, Particle, ParticleContainer, Rectangle, RenderTexture, Shader, Texture, UniformGroup } from "pixi.js";
+import {
+  Container,
+  Geometry,
+  Graphics,
+  Mesh,
+  MeshGeometry,
+  Particle,
+  ParticleContainer,
+  Rectangle,
+  RenderTexture,
+  Shader,
+  Texture,
+  UniformGroup,
+} from "pixi.js";
 import type { Application } from "pixi.js";
 import type { MapMirror } from "../map/mirror";
 import { areaShape } from "./areas";
@@ -119,15 +132,30 @@ function precipSheet() {
   g.globalAlpha = 0.85;
   g.fillRect(0, 2, 1, 6); // streak, brighter at the bottom
   g.globalAlpha = 0.7;
-  for (const [x, y] of [[3, 2], [4, 2], [5, 2], [2, 3], [6, 3], [3, 4], [4, 4], [5, 4]]) g.fillRect(x, y, 1, 1); // splash ring
+  for (const [x, y] of [
+    [3, 2],
+    [4, 2],
+    [5, 2],
+    [2, 3],
+    [6, 3],
+    [3, 4],
+    [4, 4],
+    [5, 4],
+  ])
+    g.fillRect(x, y, 1, 1); // splash ring
   g.globalAlpha = 1;
   g.fillRect(10, 3, 2, 2); // flake
   g.fillRect(14, 2, 1, 3);
   g.fillRect(13, 3, 3, 1); // flake, plus shape
   const source = Texture.from(c).source;
   source.scaleMode = "nearest";
-  const cut = (x: number, y: number, w: number, h: number) => new Texture({ source, frame: new Rectangle(x, y, w, h) });
-  return { streak: cut(0, 0, 1, 8), ring: cut(2, 2, 5, 3), flakes: [cut(10, 3, 2, 2), cut(13, 2, 3, 3)] };
+  const cut = (x: number, y: number, w: number, h: number) =>
+    new Texture({ source, frame: new Rectangle(x, y, w, h) });
+  return {
+    streak: cut(0, 0, 1, 8),
+    ring: cut(2, 2, 5, 3),
+    flakes: [cut(10, 3, 2, 2), cut(13, 2, 3, 3)],
+  };
 }
 
 export class WeatherPass {
@@ -137,7 +165,15 @@ export class WeatherPass {
   private root = new Container();
   /** Carries the camera transform. */
   private inner = new Container();
-  private precip = new ParticleContainer({ dynamicProperties: { position: true, rotation: true, vertex: true, color: true, uvs: true } });
+  private precip = new ParticleContainer({
+    dynamicProperties: {
+      position: true,
+      rotation: true,
+      vertex: true,
+      color: true,
+      uvs: true,
+    },
+  });
   private drops: Drop[] = [];
   /** Covered cells without a shown roof: weather is erased there. */
   private eraser = new Graphics();
@@ -161,18 +197,35 @@ export class WeatherPass {
     private mirror: MapMirror,
   ) {
     const geometry = new Geometry({
-      attributes: { aPosition: { buffer: new Float32Array(8), format: "float32x2" } },
+      attributes: {
+        aPosition: { buffer: new Float32Array(8), format: "float32x2" },
+      },
       indexBuffer: new Uint32Array([0, 1, 2, 0, 2, 3]),
     });
-    const shader = Shader.from({ gl: { vertex, fragment: fogFragment, name: "fog" }, resources: { view: this.view } });
+    const shader = Shader.from({
+      gl: { vertex, fragment: fogFragment, name: "fog" },
+      resources: { view: this.view },
+    });
     this.fog = new Mesh({ geometry, shader });
     this.eraser.blendMode = "erase";
     this.inner.addChild(this.precip, this.eraser);
     this.root.addChild(this.fog, this.inner);
-    const quad = new MeshGeometry({ positions: new Float32Array(8), uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) });
+    const quad = new MeshGeometry({
+      positions: new Float32Array(8),
+      uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    });
     const composeShader = Shader.from({
-      gl: { vertex: composeVertex, fragment: composeFragment, name: "weather-compose" },
-      resources: { uWeather: this.texture.source, uLight: this.texture.source, compose: this.compose },
+      gl: {
+        vertex: composeVertex,
+        fragment: composeFragment,
+        name: "weather-compose",
+      },
+      resources: {
+        uWeather: this.texture.source,
+        uLight: this.texture.source,
+        compose: this.compose,
+      },
     });
     this.sprite = new Mesh({ geometry: quad, shader: composeShader });
     this.sprite.visible = false;
@@ -201,10 +254,17 @@ export class WeatherPass {
    * `lightTexture`: the light pass output, or null when lighting is off. Returns the storm flash
    * strength (0–1) for the light pass.
    */
-  update(world: Container, dt: number, time: number, roofsShown: boolean, lightTexture: Texture | null): number {
+  update(
+    world: Container,
+    dt: number,
+    time: number,
+    roofsShown: boolean,
+    lightTexture: Texture | null,
+  ): number {
     const w = this.mirror.settings.weather;
     const rain = w.precip === "Rain";
-    const active = this.enabled && ((w.precip !== "None" && w.amount > 0) || w.fog > 0);
+    const active =
+      this.enabled && ((w.precip !== "None" && w.amount > 0) || w.fog > 0);
     this.sprite.visible = active;
     if (!active) {
       if (this.drops.length) this.clearDrops();
@@ -214,13 +274,32 @@ export class WeatherPass {
     const { width, height } = this.app.screen;
     const resolution = this.app.renderer.resolution;
     const t = this.texture;
-    if (t.width !== width || t.height !== height || t.source.resolution !== resolution) t.resize(width, height, resolution);
+    if (
+      t.width !== width ||
+      t.height !== height ||
+      t.source.resolution !== resolution
+    )
+      t.resize(width, height, resolution);
     const s = world.scale.x;
     this.inner.position.copyFrom(world.position);
     this.inner.scale.copyFrom(world.scale);
-    const view = { x0: -world.x / s, y0: -world.y / s, x1: (width - world.x) / s, y1: (height - world.y) / s };
+    const view = {
+      x0: -world.x / s,
+      y0: -world.y / s,
+      x1: (width - world.x) / s,
+      y1: (height - world.y) / s,
+    };
     // The output quad covers the screen, in world px since it sits in the world container.
-    this.sprite.geometry.positions = new Float32Array([view.x0, view.y0, view.x1, view.y0, view.x1, view.y1, view.x0, view.y1]);
+    this.sprite.geometry.positions = new Float32Array([
+      view.x0,
+      view.y0,
+      view.x1,
+      view.y0,
+      view.x1,
+      view.y1,
+      view.x0,
+      view.y1,
+    ]);
 
     const wind = windVelocity(this.mirror);
     this.drift[0] += wind[0] * 0.6 * dt;
@@ -234,14 +313,29 @@ export class WeatherPass {
     this.view.uniforms.uFog = w.fog;
     this.view.uniforms.uTime = time;
     this.fog.visible = w.fog > 0;
-    this.fog.geometry.getBuffer("aPosition").data = new Float32Array([0, 0, width, 0, width, height, 0, height]);
+    this.fog.geometry.getBuffer("aPosition").data = new Float32Array([
+      0,
+      0,
+      width,
+      0,
+      width,
+      height,
+      0,
+      height,
+    ]);
 
     this.stepPrecip(w.precip, w.amount, view, wind, dt);
     this.drawEraser(roofsShown, view);
     this.compose.uniforms.uUseLight = lightTexture ? 1 : 0;
     const lightSource = (lightTexture ?? this.texture).source;
-    if (this.sprite.shader!.resources.uLight !== lightSource) this.sprite.shader!.resources.uLight = lightSource;
-    this.app.renderer.render({ container: this.root, target: this.texture, clear: true, clearColor: [0, 0, 0, 0] });
+    if (this.sprite.shader!.resources.uLight !== lightSource)
+      this.sprite.shader!.resources.uLight = lightSource;
+    this.app.renderer.render({
+      container: this.root,
+      target: this.texture,
+      clear: true,
+      clearColor: [0, 0, 0, 0],
+    });
     return rain && w.storm ? this.flash(time) : 0;
   }
 
@@ -249,21 +343,33 @@ export class WeatherPass {
   private flash(time: number) {
     if (time >= this.nextFlash) {
       this.flashAt = time;
-      this.nextFlash = time + FLASH_GAP[0] + Math.random() * (FLASH_GAP[1] - FLASH_GAP[0]);
+      this.nextFlash =
+        time + FLASH_GAP[0] + Math.random() * (FLASH_GAP[1] - FLASH_GAP[0]);
     }
     const t = time - this.flashAt;
-    const pulse = (at: number, len: number) => (t >= at && t < at + len ? 1 - (t - at) / len : 0);
+    const pulse = (at: number, len: number) =>
+      t >= at && t < at + len ? 1 - (t - at) / len : 0;
     return Math.max(pulse(0, 0.12) * 0.8, pulse(0.2, 0.35));
   }
 
-  private stepPrecip(kind: "None" | "Rain" | "Snow", amount: number, view: { x0: number; y0: number; x1: number; y1: number }, wind: [number, number], dt: number) {
-    const tiles = ((view.x1 - view.x0) * (view.y1 - view.y0)) / (TILE_SIZE * TILE_SIZE);
-    const per = kind === "Rain" ? RAIN_PER_TILE : kind === "Snow" ? SNOW_PER_TILE : 0;
+  private stepPrecip(
+    kind: "None" | "Rain" | "Snow",
+    amount: number,
+    view: { x0: number; y0: number; x1: number; y1: number },
+    wind: [number, number],
+    dt: number,
+  ) {
+    const tiles =
+      ((view.x1 - view.x0) * (view.y1 - view.y0)) / (TILE_SIZE * TILE_SIZE);
+    const per =
+      kind === "Rain" ? RAIN_PER_TILE : kind === "Snow" ? SNOW_PER_TILE : 0;
     const want = Math.min(MAX_PRECIP, Math.round(tiles * per * amount));
     const rain = kind === "Rain";
     // Falling speed in world px/s: rain fast and slanted by wind, snow slow and swaying.
     const fall = (rain ? 14 + 8 * amount : 1.2 + 1.5 * amount) * TILE_SIZE;
-    const [vx, vy] = rain ? [wind[0] * 2.5, fall + wind[1] * 2.5] : [wind[0] * 1.3, fall + wind[1] * 1.3];
+    const [vx, vy] = rain
+      ? [wind[0] * 2.5, fall + wind[1] * 2.5]
+      : [wind[0] * 1.3, fall + wind[1] * 1.3];
     const angle = Math.atan2(vx, vy);
     const margin = 2 * TILE_SIZE;
     const spawn = (d: Drop) => {
@@ -272,12 +378,26 @@ export class WeatherPass {
       d.age = 0;
       d.life = rain ? 0.25 + Math.random() * 0.35 : 3 + Math.random() * 4;
       d.splash = false;
-      d.p.texture = rain ? this.sheet.streak : this.sheet.flakes[Math.random() < 0.7 ? 0 : 1];
+      d.p.texture = rain
+        ? this.sheet.streak
+        : this.sheet.flakes[Math.random() < 0.7 ? 0 : 1];
     };
     while (this.drops.length > want) this.drops.pop();
     let changed = false;
     while (this.drops.length < want) {
-      const d: Drop = { p: new Particle({ texture: this.sheet.streak, anchorX: 0.5, anchorY: 1 }), x: 0, y: 0, age: 0, life: 1, phase: Math.random() * 6.3, splash: false };
+      const d: Drop = {
+        p: new Particle({
+          texture: this.sheet.streak,
+          anchorX: 0.5,
+          anchorY: 1,
+        }),
+        x: 0,
+        y: 0,
+        age: 0,
+        life: 1,
+        phase: Math.random() * 6.3,
+        splash: false,
+      };
       spawn(d);
       // Start part way through life so a fresh shower isn't in step.
       d.age = Math.random() * d.life;
@@ -319,7 +439,8 @@ export class WeatherPass {
         // Fade in and out so flakes don't pop.
         p.alpha = Math.min(1, k * 5, (1 - k) * 5) * 0.9;
       }
-      const sway = rain || d.splash ? 0 : Math.sin(d.age * 2 + d.phase) * TILE_SIZE * 0.3;
+      const sway =
+        rain || d.splash ? 0 : Math.sin(d.age * 2 + d.phase) * TILE_SIZE * 0.3;
       p.x = Math.round(d.x + sway);
       p.y = Math.round(d.y);
     }
@@ -331,16 +452,25 @@ export class WeatherPass {
 
   /** Covered cells where the roof is not drawn (roofs off, no roof, or open) keep weather out, unless
    * the area lets weather in. */
-  private drawEraser(roofsShown: boolean, view: { x0: number; y0: number; x1: number; y1: number }) {
+  private drawEraser(
+    roofsShown: boolean,
+    view: { x0: number; y0: number; x1: number; y1: number },
+  ) {
     const t = TILE_SIZE;
-    const [x0, y0, x1, y1] = [view.x0 / t - 1, view.y0 / t - 1, view.x1 / t + 1, view.y1 / t + 1].map(Math.floor);
+    const [x0, y0, x1, y1] = [
+      view.x0 / t - 1,
+      view.y0 / t - 1,
+      view.x1 / t + 1,
+      view.y1 / t + 1,
+    ].map(Math.floor);
     const key = `${this.mirror.shapeVersion},${roofsShown},${x0},${y0},${x1},${y1}`;
     if (key === this.eraserKey) return;
     this.eraserKey = key;
     const g = this.eraser.clear();
     const h = t / 2;
     for (const [hx, hy, w, a] of areaShape(this.mirror).runs) {
-      if (hy < 2 * y0 || hy > 2 * y1 + 1 || hx + w < 2 * x0 || hx > 2 * x1 + 1) continue;
+      if (hy < 2 * y0 || hy > 2 * y1 + 1 || hx + w < 2 * x0 || hx > 2 * x1 + 1)
+        continue;
       const root = this.mirror.rootArea(a);
       if (!root?.covered || root.weather_inside) continue;
       if (roofsShown && root.roof && !this.mirror.isOpen(a)) continue;
