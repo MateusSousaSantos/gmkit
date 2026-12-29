@@ -1,0 +1,13 @@
+{
+  "category": "furniture",
+  "group": "Decor",
+  "groupColor": "#c4b5fd",
+  "theme": "indoor",
+  "tags": ["furniture"],
+  "castsShadows": false,
+  "props": [
+    {"id": "fancy_rug", "name": "Fancy Rug", "file": "fancy_rug.png", "width": 49, "height": 96},
+    {"id": "rug", "name": "Rug", "file": "rug.png", "width": 54, "height": 87},
+    {"id":"christmas_tree", "name": "Christimas Tree", "file":"christmas_tree.png","width":64,"height":64}
+  ]
+}

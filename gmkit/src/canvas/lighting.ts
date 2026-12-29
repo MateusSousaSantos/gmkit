@@ -4,14 +4,14 @@
 import { Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite, UniformGroup } from "pixi.js";
 import type { Application } from "pixi.js";
 import { CHUNK_SIZE, chunkKey } from "../map/types";
-import type { AreaId, Light, ObjectId, Seg } from "../map/types";
+import type { AreaId, Light, MapSettings, ObjectId, Seg } from "../map/types";
 import type { MapMirror } from "../map/mirror";
 import { api } from "../map/api";
 import { TILE_SIZE } from "./dualgrid";
 import { NormalPass } from "./normals";
 import { inside, propOutline, propShaded } from "./props";
 import type { PropOccluder, PropTextures } from "./props";
-import { areaShape, drawAreaAmbient, drawCellsMask } from "./areas";
+import { addLight, areaShape, drawAreaAir, drawAreaAmbient, drawCellsMask, drawRoofedAreas } from "./areas";
 import { SunPass, clearProp } from "./sun";
 import { setPoint, shadowMesh } from "./shadows";
 import type { Segment } from "./shadows";
@@ -51,6 +51,8 @@ out vec4 finalColor;
 uniform vec4 uFragToWorld;
 uniform vec2 uScreen;
 uniform float uShade;
+// 1 while drawing the light that falls on weather: nothing of the sprites below shows in it (design/weather.md).
+uniform float uAir;
 // Props' normals, rg = n.xy * 0.5 + 0.5, x right, y down; b marks blocking props (design/normal-maps.md).
 uniform sampler2D uNormals;
 
@@ -102,7 +104,7 @@ void main(void) {
     float y = clamp(x + 0.5, 0.0, STEPS + 1.0);
     level = y <= STEPS ? STEP * y : mix(STEP * STEPS, 1.0, y - STEPS);
   }
-  if (uShade > 0.5) {
+  if (uShade > 0.5 && uAir < 0.5) {
     vec3 n = vec3(texture(uNormals, gl_FragCoord.xy / uScreen).rg * 2.0 - 1.0, 0.0);
     n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
     // Flat pixels keep today's look exactly; the rest are shaded and cut back into 10 % steps.
@@ -117,13 +119,19 @@ void main(void) {
     vec2 uv = gl_FragCoord.xy / uScreen;
     vec3 s = texture(uMask, uv).rgb;
     bool prop = uShade > 0.5 && texture(uNormals, uv).b > 0.5;
-    m = prop ? s.b : texture(uWalls, uv).a > 0.5 ? s.g : s.r;
+    m = uAir > 0.5 ? s.r : prop ? s.b : texture(uWalls, uv).a > 0.5 ? s.g : s.r;
   }
   float k = uMaskMode > 1.5 ? m : 1.0 - m;
   // Alpha 0: additive blending leaves the target's alpha at 1.
   finalColor = vec4(uLightColor * level * uIntensity * k, 0.0);
 }
 `;
+
+/** Sky (or sun) color × level as 0xRRGGBB. */
+const scaled = (color: number, level: number) => [16, 8, 0].reduce((c, s) => c | (Math.round(((color >> s) & 255) * level) << s), 0);
+
+/** Light out in the open, nothing in its way: sky + sun, 0xRRGGBB. */
+export const openLight = ({ ambient, ambient_level, sun, sun_level }: MapSettings) => addLight(scaled(ambient, ambient_level), scaled(sun, sun_level));
 
 interface Occluder extends PropOccluder {
   id: ObjectId;
@@ -194,6 +202,19 @@ export class LightPass {
   /** Carries the camera transform; holds the sun and area ambient (lights render one by one after). */
   private inner = new Container();
   private texture = RenderTexture.create({ width: 1, height: 1 });
+  /** Light that falls on weather, drawn only while there is some (design/weather.md, Light on weather). */
+  private air = RenderTexture.create({ width: 1, height: 1 });
+  private airRoot = new Container();
+  /** Carries the camera transform. */
+  private airInner = new Container();
+  private airAreas = new Graphics();
+  private airAreasKey = "";
+  /** Drawn after the lights: roofs hide them from the weather above. */
+  private roofRoot = new Container();
+  /** Carries the camera transform. */
+  private roofInner = new Container();
+  private roofs = new Graphics();
+  private roofsKey = "";
   /** Edge wall pixels (alpha) on screen, from a copy of the wall sprites; MapView fills `walls`. */
   private wallTexture = RenderTexture.create({ width: 1, height: 1 });
   private wallRoot = new Container();
@@ -213,6 +234,8 @@ export class LightPass {
     uScreen: { value: new Float32Array(2), type: "vec2<f32>" },
     /** 1 when the normal buffer was drawn this frame (design/normal-maps.md). */
     uShade: { value: 0, type: "f32" },
+    /** 1 while drawing into `air`. */
+    uAir: { value: 0, type: "f32" },
   });
   /** Props' normals, read by every light mesh. */
   private normals: NormalPass;
@@ -252,6 +275,10 @@ export class LightPass {
     this.root.addChild(this.inner);
     // Base light replaces the sky on area cells first; the sun then adds on top (patches through doorways).
     this.inner.addChild(this.areaAmbient, this.sun.quad);
+    this.airRoot.addChild(this.airInner);
+    this.airInner.addChild(this.airAreas);
+    this.roofRoot.addChild(this.roofInner);
+    this.roofInner.addChild(this.roofs);
     this.sprite.texture = this.texture;
     this.sprite.blendMode = "multiply";
     this.sprite.visible = false;
@@ -268,7 +295,10 @@ export class LightPass {
     for (const m of this.meshes.values()) this.destroyLight(m);
     this.sun.destroy();
     this.areaAmbient.destroy();
+    this.airRoot.destroy({ children: true });
+    this.roofRoot.destroy({ children: true });
     this.texture.destroy(true);
+    this.air.destroy(true);
     this.mask.destroy(true);
     this.wallInner.removeChild(this.trees.wallTops);
     this.wallRoot.destroy();
@@ -280,9 +310,9 @@ export class LightPass {
     return this.enabled;
   }
 
-  /** The light texture, when it is drawn this frame; null when the map is unlit. */
-  get output() {
-    return this.sprite.visible ? this.texture : null;
+  /** The light that falls on weather, when `update` drew it this frame; null when the map is unlit. */
+  get weatherLight() {
+    return this.sprite.visible ? this.air : null;
   }
 
   /** Storm flash, 0–1: the sky brightens toward white for a moment (design/weather.md). */
@@ -293,8 +323,8 @@ export class LightPass {
     if (!on) this.sprite.visible = false;
   }
 
-  /** Re-renders the light texture for the current camera. */
-  update(world: Container, time: number) {
+  /** Re-renders the light texture for the current camera; with `weather`, also the light on it. `roofsShown`: roofs are drawn. */
+  update(world: Container, time: number, weather: boolean, roofsShown: boolean) {
     const { ambient, ambient_level } = this.mirror.settings;
     const daylight = ambient === 0xffffff && ambient_level >= 1 && this.mirror.areas.length === 0;
     this.sprite.visible = this.enabled && !daylight;
@@ -302,7 +332,7 @@ export class LightPass {
 
     const { width, height } = this.app.screen;
     const resolution = this.app.renderer.resolution;
-    for (const t of [this.texture, this.mask, this.wallTexture]) {
+    for (const t of [this.texture, this.mask, this.wallTexture, ...(weather ? [this.air] : [])]) {
       if (t.width !== width || t.height !== height || t.source.resolution !== resolution) t.resize(width, height, resolution);
     }
     // The sprite sits in the world container, so undo the camera to cover the screen.
@@ -311,8 +341,10 @@ export class LightPass {
     this.sprite.scale.set(1 / s);
     this.inner.position.copyFrom(world.position);
     this.inner.scale.copyFrom(world.scale);
-    this.wallInner.position.copyFrom(world.position);
-    this.wallInner.scale.copyFrom(world.scale);
+    for (const c of [this.wallInner, this.airInner, this.roofInner]) {
+      c.position.copyFrom(world.position);
+      c.scale.copyFrom(world.scale);
+    }
     // Render textures aren't flipped: gl_FragCoord's origin is the screen's top left.
     const f = this.view.uniforms.uFragToWorld;
     f[0] = f[1] = 1 / (resolution * s);
@@ -338,11 +370,48 @@ export class LightPass {
     renderer.render({ container: this.wallRoot, target: this.wallTexture, clear: true, clearColor: [0, 0, 0, 0] });
     const sky = rgb.map((c) => c + (1 - c) * this.flash * 0.7);
     renderer.render({ container: this.root, target: this.texture, clear: true, clearColor: [...sky, 1] });
+    if (weather) this.startAir(roofsShown);
     // Each light after its own shadow mask; the mask texture is shared, so one at a time.
     for (const m of this.active) {
       if (m.shadows) renderer.render({ container: m.maskRoot, target: this.mask, clear: true, clearColor: [0, 0, 0, 0] });
       renderer.render({ container: m.root, target: this.texture, clear: false });
+      if (weather) this.lightAir(m);
     }
+    if (weather) renderer.render({ container: this.roofRoot, target: this.air, clear: false });
+  }
+
+  /** Begins the light on weather: the open sky and sun everywhere, except where weather falls inside an area. */
+  private startAir(roofsShown: boolean) {
+    const { settings, shapeVersion } = this.mirror;
+    const [sky, sun] = [scaled(settings.ambient, settings.ambient_level), scaled(settings.sun, settings.sun_level)];
+    const areasKey = `${shapeVersion},${sky},${sun}`;
+    if (areasKey !== this.airAreasKey) {
+      this.airAreasKey = areasKey;
+      drawAreaAir(this.airAreas, this.mirror, sky, sun);
+    }
+    const roofsKey = `${shapeVersion},${roofsShown}`;
+    if (roofsKey !== this.roofsKey) {
+      this.roofsKey = roofsKey;
+      drawRoofedAreas(this.roofs, this.mirror, roofsShown);
+    }
+    // A storm flash brightens the sky part, as on the ground.
+    const flash = [16, 8, 0].reduce((c, s) => c | (Math.round((255 - ((sky >> s) & 255)) * this.flash * 0.7) << s), 0);
+    const open = addLight(openLight(settings), flash);
+    this.roofs.tint = open;
+    this.app.renderer.render({ container: this.airRoot, target: this.air, clear: true, clearColor: open });
+  }
+
+  /** Adds a light to the light on weather, held back by walls only: props are too low to shade it. */
+  private lightAir(m: LightMeshes) {
+    const renderer = this.app.renderer;
+    if (m.shadows && m.propShadows.visible) {
+      m.propShadows.visible = false;
+      renderer.render({ container: m.maskRoot, target: this.mask, clear: true, clearColor: [0, 0, 0, 0] });
+      m.propShadows.visible = true;
+    }
+    this.view.uniforms.uAir = 1;
+    renderer.render({ container: m.root, target: this.air, clear: false });
+    this.view.uniforms.uAir = 0;
   }
 
   private syncOccluders() {

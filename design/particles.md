@@ -71,7 +71,7 @@ First set of presets:
 | Mist | ambient | no | big soft puffs: a local fog bank |
 | Magic motes | magic | yes | swirl and fade; tintable |
 
-A prop entry in `props.json` may give a default `particles` (`effect` slug, `offset`, optional `radius` and `density`, else the preset's), copied on placement like its default `light`. The brazier ships with embers.
+A prop entry in its category's `props.json` may give a default `particles` (`effect` slug, `offset`, optional `radius` and `density`, else the preset's), copied on placement like its default `light`.
 
 Other recipe fields: `burst` (particles per spawn), `drag`, `motion` (`straight`, `wander`, `sway`), `spin`, `flicker`, `frames`, and `radius` / `density` (defaults for a new emitter). Rust rejects a recipe with bad ranges or colors, and a prop that names an unknown effect. The art is placeholder, drawn in code style: white or gray sprites colored by the ramp.
 

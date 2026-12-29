@@ -4,7 +4,7 @@
 //! read-only) and images the user imports into the app data folder (id =
 //! content hash). Built-in terrains are listed in `terrain/terrains.json`,
 //! built-in wall types in `wall/walls.json`, doors and windows in
-//! `openings/openings.json` (design/openings.md), built-in props in `props/props.json`,
+//! `openings/openings.json` (design/openings.md), built-in props in `props/<category>/props.json`,
 //! particle effect presets in `effects/effects.json` (design/particles.md),
 //! grass types in `grass/grass.json` (design/grass.md), tree types in
 //! `trees/trees.json` (design/trees.md).
@@ -19,7 +19,12 @@ const INDEX_FILE: &str = "library.ron";
 const TERRAIN_MANIFEST: &str = "terrain/terrains.json";
 const WALL_MANIFEST: &str = "wall/walls.json";
 const OPENING_MANIFEST: &str = "openings/openings.json";
-const PROP_MANIFEST: &str = "props/props.json";
+/// One folder per prop category, each with its own manifest.
+const PROPS_DIR: &str = "props";
+const PROP_MANIFEST: &str = "props.json";
+/// Prop sizes are given in px; this many are one tile.
+const TILE_PX: f32 = 32.0;
+const MAX_PROP_PX: u32 = 2048;
 const EFFECT_MANIFEST: &str = "effects/effects.json";
 const GRASS_MANIFEST: &str = "grass/grass.json";
 const TREE_MANIFEST: &str = "trees/trees.json";
@@ -98,6 +103,13 @@ pub struct LibraryEntry {
     /// Props: `blocks_light` copied onto the object when it is placed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocks_light: bool,
+    /// Built-in props: their manifest's `category`, `theme` and `tags`, for filtering (design/library.md, Prop manifests).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub theme: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Props: library id of the image's `_n.png` normal map, if there is one (design/normal-maps.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal: Option<LibraryId>,
@@ -337,26 +349,41 @@ struct OpeningDef {
     color: Option<String>,
 }
 
-/// One entry of `props/props.json`.
+/// A category's `props/<category>/props.json`: what its props share, then the props.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PropManifest {
+    /// Heading in the Props tab.
+    group: String,
+    /// `#rrggbb`, shown while an image is missing.
+    group_color: Option<String>,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    theme: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    /// Placed objects cast a shadow (design/hierarchy.md, Prop shadows).
+    #[serde(default = "yes")]
+    casts_shadows: bool,
+    props: Vec<PropDef>,
+}
+
+/// One entry of a prop manifest.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct PropDef {
-    /// Stable slug; the library id is `builtin:props/<id>`.
+    /// Stable slug, unique across categories; the library id is `builtin:props/<id>`.
     id: String,
     name: String,
-    /// PNG next to the manifest; its size is the prop's size (32 px = 1 tile) unless `size` is given.
-    /// Exactly one of `file` and `variants`.
+    /// PNG next to the manifest. Exactly one of `file` (with its size) and `variants`.
     file: Option<String>,
-    #[serde(default)]
-    tag: String,
-    /// `#rrggbb`, shown while the image is missing.
-    color: Option<String>,
-    /// `[w, h]` in tiles the image is scaled to.
-    size: Option<(f32, f32)>,
+    /// Size on the map in px, 32 = 1 tile.
+    width: Option<u32>,
+    height: Option<u32>,
     light: Option<PropLightDef>,
-    /// Placed objects cast a shadow (design/hierarchy.md, Prop shadows).
-    #[serde(default)]
-    blocks_light: bool,
+    /// Default: the category's.
+    casts_shadows: Option<bool>,
     /// Looks of the prop, first = default (design/library.md, Prop manifest).
     #[serde(default)]
     variants: Vec<PropVariantDef>,
@@ -371,8 +398,8 @@ struct PropVariantDef {
     id: String,
     name: String,
     file: String,
-    /// `#rrggbb` swatch in the picker; default the prop's color.
-    color: Option<String>,
+    width: u32,
+    height: u32,
 }
 
 /// A prop's default light.
@@ -435,7 +462,7 @@ impl Library {
         let grass = load_grass_manifest(builtin_dir, &mut builtin)?;
         let trees = load_tree_manifest(builtin_dir, &mut builtin)?;
         load_effect_manifest(builtin_dir, &mut builtin)?;
-        load_prop_manifest(builtin_dir, &mut builtin)?;
+        load_prop_manifests(builtin_dir, &mut builtin)?;
         Ok(Self { dir, entries, builtin, terrains, walls, openings, grass, trees })
     }
 
@@ -673,15 +700,21 @@ fn load_tree_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
     Ok(trees)
 }
 
-/// Reads the prop manifest into library entries. A missing manifest means no built-in props.
-fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<(), String> {
-    let path = builtin_dir.join(PROP_MANIFEST);
-    let Ok(text) = fs::read_to_string(&path) else { return Ok(()) };
-    let defs: Vec<PropDef> = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    for d in defs {
+/// Reads every category folder's prop manifest into library entries. Folders without one are skipped.
+fn load_prop_manifests(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<(), String> {
+    let Ok(dirs) = fs::read_dir(builtin_dir.join(PROPS_DIR)) else { return Ok(()) };
+    let mut paths: Vec<PathBuf> = dirs.flatten().map(|d| d.path().join(PROP_MANIFEST)).filter(|p| p.is_file()).collect();
+    paths.sort(); // the same error every run when several are bad
+    paths.iter().try_for_each(|p| load_prop_manifest(p, out))
+}
+
+fn load_prop_manifest(path: &Path, out: &mut BTreeMap<LibraryId, LibraryEntry>) -> Result<(), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let m: PropManifest = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let color = parse_color(m.group_color.as_deref()).map_err(|e| format!("{}: groupColor {e}", path.display()))?;
+    for d in m.props {
         let bad = |why: &str| format!("{}: prop \"{}\" {why}", path.display(), d.id);
         let id = builtin_id("props", &d.id, out).map_err(&bad)?;
-        let color = parse_color(d.color.as_deref()).map_err(&bad)?;
         let light = match d.light {
             Some(l) => {
                 if !(0.0 <= l.bright && l.bright <= l.dim && l.dim <= crate::map::MAX_LIGHT_RADIUS) {
@@ -695,11 +728,12 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
             }
             None => None,
         };
-        if let Some((w, h)) = d.size {
-            if !(w > 0.0 && h > 0.0 && w <= 64.0 && h <= 64.0) {
-                return Err(bad("has a bad size (0 < w, h ≤ 64 tiles)"));
+        let size_of = |w: u32, h: u32| {
+            if !(1..=MAX_PROP_PX).contains(&w) || !(1..=MAX_PROP_PX).contains(&h) {
+                return Err(bad(&format!("has a bad width or height (1 to {MAX_PROP_PX} px)")));
             }
-        }
+            Ok(Some((w as f32 / TILE_PX, h as f32 / TILE_PX)))
+        };
         let particles = match d.particles {
             Some(p) => {
                 let effect = format!("builtin:effects/{}", p.effect);
@@ -714,10 +748,22 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
         };
         let dir = path.parent().unwrap();
         let file_of = |f: &str| dir.join(f).to_string_lossy().into_owned();
-        let base = LibraryEntry { name: d.name.clone(), kind: AssetKind::Prop, tag: d.tag.clone(), color: Some(color), light, blocks_light: d.blocks_light, size: d.size, particles, ..LibraryEntry::default() };
-        let entry = match (d.file, d.variants.is_empty()) {
-            (Some(file), true) => LibraryEntry { normal: prop_normal(&id, &file_of(&file), out), file: file_of(&file), ..base },
-            (None, false) => {
+        let base = LibraryEntry {
+            name: d.name.clone(),
+            kind: AssetKind::Prop,
+            tag: m.group.clone(),
+            category: m.category.clone(),
+            theme: m.theme.clone(),
+            tags: m.tags.clone(),
+            color: Some(color),
+            light,
+            blocks_light: d.casts_shadows.unwrap_or(m.casts_shadows),
+            particles,
+            ..LibraryEntry::default()
+        };
+        let entry = match (&d.file, d.width, d.height, d.variants.is_empty()) {
+            (Some(file), Some(w), Some(h), true) => LibraryEntry { size: size_of(w, h)?, normal: prop_normal(&id, &file_of(file), out), file: file_of(file), ..base },
+            (None, None, None, false) => {
                 let mut ids = Vec::new();
                 for v in &d.variants {
                     if !builtin_slug_ok(&v.id) {
@@ -727,14 +773,10 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
                     if out.contains_key(&vid) {
                         return Err(bad(&format!("lists variant \"{}\" twice", v.id)));
                     }
-                    let vcolor = match &v.color {
-                        Some(c) => parse_color(Some(c)).map_err(&bad)?,
-                        None => color,
-                    };
                     let ventry = LibraryEntry {
                         normal: prop_normal(&vid, &file_of(&v.file), out),
                         file: file_of(&v.file),
-                        color: Some(vcolor),
+                        size: size_of(v.width, v.height)?,
                         variant_of: Some(id.clone()),
                         variant: Some(v.name.clone()),
                         ..base.clone()
@@ -743,10 +785,10 @@ fn load_prop_manifest(builtin_dir: &Path, out: &mut BTreeMap<LibraryId, LibraryE
                     ids.push(vid);
                 }
                 // The prop itself shows its first look wherever one image is needed.
-                let normal = out[&ids[0]].normal.clone();
-                LibraryEntry { file: file_of(&d.variants[0].file), normal, prop_variants: ids, ..base }
+                let first = &out[&ids[0]];
+                LibraryEntry { file: first.file.clone(), size: first.size, normal: first.normal.clone(), prop_variants: ids, ..base }
             }
-            _ => return Err(bad("needs exactly one of \"file\" and \"variants\"")),
+            _ => return Err(bad("needs either \"file\", \"width\" and \"height\", or \"variants\"")),
         };
         out.insert(id, entry);
     }
@@ -867,6 +909,13 @@ mod tests {
         b
     }
 
+    /// Writes `props/<category>/props.json` with the given `props` list.
+    fn write_props(root: &Path, category: &str, props: &str) {
+        let dir = root.join("props").join(category);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("props.json"), format!(r##"{{ "group": "Group {category}", "groupColor": "#8a6a40", "props": {props} }}"##)).unwrap();
+    }
+
     #[test]
     fn shipped_manifest_is_valid() {
         let lib = Library::open(std::env::temp_dir().join("gmkit-test-lib-shipped"), Path::new("library")).unwrap();
@@ -900,9 +949,8 @@ mod tests {
     fn bad_prop_light_is_rejected() {
         let root = std::env::temp_dir().join("gmkit-test-bad-prop");
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("props")).unwrap();
-        let props = r##"[{ "id": "lamp", "name": "Lamp", "file": "lamp.png", "light": { "bright": 6, "dim": 3 } }]"##;
-        fs::write(root.join("props/props.json"), props).unwrap();
+        let props = r##"[{ "id": "lamp", "name": "Lamp", "file": "lamp.png", "width": 32, "height": 32, "light": { "bright": 6, "dim": 3 } }]"##;
+        write_props(&root, "misc", props);
         assert!(Library::open(root.join("lib"), &root).is_err());
     }
 
@@ -910,17 +958,16 @@ mod tests {
     fn prop_normal_maps_are_found_by_name() {
         let root = std::env::temp_dir().join("gmkit-test-prop-normals");
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("props")).unwrap();
         let props = r##"[
-            { "id": "crate", "name": "Crate", "file": "crate.png" },
-            { "id": "rug", "name": "Rug", "file": "rug.png" },
-            { "id": "bad", "name": "Bad", "file": "bad.png" },
-            { "id": "bed", "name": "Bed", "variants": [{ "id": "blue", "name": "Blue", "file": "Bed - Blue.png" }] }
+            { "id": "crate", "name": "Crate", "file": "crate.png", "width": 32, "height": 32 },
+            { "id": "rug", "name": "Rug", "file": "rug.png", "width": 32, "height": 32 },
+            { "id": "bad", "name": "Bad", "file": "bad.png", "width": 32, "height": 32 },
+            { "id": "bed", "name": "Bed", "variants": [{ "id": "blue", "name": "Blue", "file": "Bed - Blue.png", "width": 32, "height": 32 }] }
         ]"##;
-        fs::write(root.join("props/props.json"), props).unwrap();
-        fs::create_dir_all(root.join("props/normals")).unwrap();
+        write_props(&root, "misc", props);
+        fs::create_dir_all(root.join("props/misc/normals")).unwrap();
         for (f, w) in [("crate.png", 32), ("normals/crate_n.png", 32), ("rug.png", 32), ("rug_n.png", 32), ("bad.png", 32), ("normals/bad_n.png", 64), ("Bed - Blue.png", 32), ("normals/Bed - Blue_n.png", 32)] {
-            fs::write(root.join("props").join(f), png_header(w, 32)).unwrap();
+            fs::write(root.join("props/misc").join(f), png_header(w, 32)).unwrap();
         }
         let e = Library::open(root.join("lib"), &root).unwrap().entries();
         assert_eq!(e["builtin:props/crate"].normal.as_deref(), Some("builtin:props/crate_n"));
@@ -935,40 +982,66 @@ mod tests {
     fn prop_variants_become_entries() {
         let root = std::env::temp_dir().join("gmkit-test-prop-variants");
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("props")).unwrap();
-        let props = r##"[{ "id": "bed", "name": "Bed", "tag": "bedroom", "size": [1, 2], "variants": [
-            { "id": "blue", "name": "Blue", "file": "bed-blue.png", "color": "#0000ff" },
-            { "id": "red", "name": "Red", "file": "bed-red.png" }
+        let props = r##"[{ "id": "bed", "name": "Bed", "variants": [
+            { "id": "blue", "name": "Blue", "file": "bed-blue.png", "width": 32, "height": 64 },
+            { "id": "red", "name": "Red", "file": "bed-red.png", "width": 48, "height": 64 }
         ] }]"##;
-        fs::write(root.join("props/props.json"), props).unwrap();
+        write_props(&root, "misc", props);
         let e = Library::open(root.join("lib"), &root).unwrap().entries();
-        assert_eq!(e["builtin:props/bed"].prop_variants, ["builtin:props/bed/blue", "builtin:props/bed/red"]);
+        let bed = &e["builtin:props/bed"];
+        assert_eq!(bed.prop_variants, ["builtin:props/bed/blue", "builtin:props/bed/red"]);
+        assert_eq!(bed.size, Some((1.0, 2.0)), "the first look's");
         let (blue, red) = (&e["builtin:props/bed/blue"], &e["builtin:props/bed/red"]);
-        assert_eq!((blue.variant.as_deref(), blue.color, blue.size), (Some("Blue"), Some(0x0000ff), Some((1.0, 2.0))));
-        assert_eq!((red.variant_of.as_deref(), red.color, red.name.as_str()), (Some("builtin:props/bed"), Some(0x808080), "Bed"));
+        assert_eq!((blue.variant.as_deref(), blue.size), (Some("Blue"), Some((1.0, 2.0))));
+        assert_eq!((red.variant_of.as_deref(), red.size, red.name.as_str()), (Some("builtin:props/bed"), Some((1.5, 2.0)), "Bed"));
 
         for bad in [
             r##"[{ "id": "bed", "name": "Bed" }]"##,
-            r##"[{ "id": "bed", "name": "Bed", "file": "b.png", "variants": [{ "id": "a", "name": "A", "file": "a.png" }] }]"##,
-            r##"[{ "id": "bed", "name": "Bed", "variants": [{ "id": "a", "name": "A", "file": "a.png" }, { "id": "a", "name": "A", "file": "a.png" }] }]"##,
-            r##"[{ "id": "bed", "name": "Bed", "file": "b.png", "size": [0, 2] }]"##,
+            r##"[{ "id": "bed", "name": "Bed", "file": "b.png" }]"##,
+            r##"[{ "id": "bed", "name": "Bed", "file": "b.png", "width": 32, "height": 32, "variants": [{ "id": "a", "name": "A", "file": "a.png", "width": 32, "height": 32 }] }]"##,
+            r##"[{ "id": "bed", "name": "Bed", "variants": [{ "id": "a", "name": "A", "file": "a.png", "width": 32, "height": 32 }, { "id": "a", "name": "A", "file": "a.png", "width": 32, "height": 32 }] }]"##,
+            r##"[{ "id": "bed", "name": "Bed", "file": "b.png", "width": 0, "height": 32 }]"##,
         ] {
-            fs::write(root.join("props/props.json"), bad).unwrap();
+            write_props(&root, "misc", bad);
             assert!(Library::open(root.join("lib"), &root).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn prop_categories_have_their_own_manifests() {
+        let root = std::env::temp_dir().join("gmkit-test-prop-categories");
+        let _ = fs::remove_dir_all(&root);
+        let prop = |id: &str| format!(r##"[{{ "id": "{id}", "name": "Prop", "file": "p.png", "width": 32, "height": 32 }}]"##);
+        write_props(&root, "tables", &prop("table"));
+        fs::create_dir_all(root.join("props/decor")).unwrap();
+        let decor = format!(
+            r##"{{ "category": "furniture", "group": "Decor", "groupColor": "#c4b5fd", "theme": "indoor", "tags": ["furniture"], "castsShadows": false, "props": {} }}"##,
+            prop("rug")
+        );
+        fs::write(root.join("props/decor/props.json"), decor).unwrap();
+        fs::create_dir_all(root.join("props/unfinished")).unwrap();
+        let e = Library::open(root.join("lib"), &root).unwrap().entries();
+        assert_eq!(e.len(), 2, "a folder without a manifest is skipped");
+        let (table, rug) = (&e["builtin:props/table"], &e["builtin:props/rug"]);
+        assert_eq!((table.tag.as_str(), table.color, table.blocks_light), ("Group tables", Some(0x8a6a40), true));
+        assert_eq!((rug.tag.as_str(), rug.color, rug.blocks_light), ("Decor", Some(0xc4b5fd), false));
+        assert_eq!((rug.category.as_str(), rug.theme.as_str(), rug.tags.as_slice()), ("furniture", "indoor", ["furniture".to_string()].as_slice()));
+        assert!(Path::new(&rug.file).ends_with("props/decor/p.png"));
+
+        write_props(&root, "tables", &prop("rug"));
+        assert!(Library::open(root.join("lib"), &root).is_err(), "ids are unique across categories");
     }
 
     #[test]
     fn effects_load_and_props_reference_them() {
         let root = std::env::temp_dir().join("gmkit-test-effects");
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("props")).unwrap();
         fs::create_dir_all(root.join("effects")).unwrap();
         let effects = r##"[{ "id": "embers", "name": "Embers", "tag": "fire", "sprite": "spark.png", "glow": true,
             "rate": 6, "life": [1, 2], "speed": [0.4, 1], "colors": ["#ffd070", "#ff602000"], "radius": 0.3 }]"##;
         fs::write(root.join("effects/effects.json"), effects).unwrap();
-        let props = r##"[{ "id": "brazier", "name": "Brazier", "file": "b.png", "particles": { "effect": "embers", "offset": [0, -0.2] } }]"##;
-        fs::write(root.join("props/props.json"), props).unwrap();
+        let props = r##"[{ "id": "brazier", "name": "Brazier", "file": "b.png", "width": 32, "height": 32, "particles": { "effect": "embers", "offset": [0, -0.2] } }]"##;
+        write_props(&root, "misc", props);
         let e = Library::open(root.join("lib"), &root).unwrap().entries();
         let fx = &e["builtin:effects/embers"];
         let r = fx.effect.as_ref().unwrap();
@@ -976,10 +1049,10 @@ mod tests {
         let p = e["builtin:props/brazier"].particles.as_ref().unwrap();
         assert_eq!((p.effect.as_str(), p.offset, p.radius, p.density, p.on), ("builtin:effects/embers", (0.0, -0.2), 0.3, 0.5, true));
 
-        let unknown = r##"[{ "id": "brazier", "name": "Brazier", "file": "b.png", "particles": { "effect": "smoke" } }]"##;
-        fs::write(root.join("props/props.json"), unknown).unwrap();
+        let unknown = r##"[{ "id": "brazier", "name": "Brazier", "file": "b.png", "width": 32, "height": 32, "particles": { "effect": "smoke" } }]"##;
+        write_props(&root, "misc", unknown);
         assert!(Library::open(root.join("lib"), &root).is_err(), "unknown effect");
-        fs::write(root.join("props/props.json"), "[]").unwrap();
+        write_props(&root, "misc", "[]");
         for bad in [
             r##"[{ "id": "a", "name": "A", "sprite": "a.png", "rate": 0, "life": [1, 2], "colors": ["#ffffff"] }]"##,
             r##"[{ "id": "a", "name": "A", "sprite": "a.png", "rate": 1, "life": [2, 1], "colors": ["#ffffff"] }]"##,
@@ -1060,12 +1133,11 @@ mod tests {
         fs::create_dir_all(root.join("builtin/wall")).unwrap();
         let walls = r##"[{ "id": "stone", "name": "Stone", "file": "stone.png", "color": "#555555" }]"##;
         fs::write(root.join("builtin/wall/walls.json"), walls).unwrap();
-        fs::create_dir_all(root.join("builtin/props")).unwrap();
         let props = r##"[
-            { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40", "blocks_light": true },
-            { "id": "torch", "name": "Torch", "file": "torch.png", "light": { "offset": [0, -0.25], "bright": 2, "dim": 5, "anim": "Flicker" } }
+            { "id": "crate", "name": "Crate", "file": "crate.png", "width": 32, "height": 32 },
+            { "id": "torch", "name": "Torch", "file": "torch.png", "width": 32, "height": 32, "castsShadows": false, "light": { "offset": [0, -0.25], "bright": 2, "dim": 5, "anim": "Flicker" } }
         ]"##;
-        fs::write(root.join("builtin/props/props.json"), props).unwrap();
+        write_props(&root.join("builtin"), "misc", props);
 
         let mut lib = Library::open(root.join("lib"), &root.join("builtin")).unwrap();
         assert_eq!(lib.read("builtin:terrain/grass").unwrap(), png_header(128, 128));
@@ -1089,7 +1161,7 @@ mod tests {
         let entries = reopened.entries();
         let (crate_, torch) = (&entries["builtin:props/crate"], &entries["builtin:props/torch"]);
         assert_eq!((crate_.kind, crate_.color, crate_.light.is_none(), crate_.blocks_light), (AssetKind::Prop, Some(0x8a6a40), true, true));
-        assert!(!torch.blocks_light, "blocks_light defaults off");
+        assert!(!torch.blocks_light, "castsShadows: false on the prop");
         let light = torch.light.as_ref().unwrap();
         assert_eq!((light.offset, light.dim, light.color, light.anim, light.shadows), ((0.0, -0.25), 5.0, 0xffb060, LightAnim::Flicker, true));
         let stone = &reopened.default_walls()[0];

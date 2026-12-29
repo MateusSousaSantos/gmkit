@@ -1,0 +1,20 @@
+{
+  "category": "furniture",
+  "group": "Beds",
+  "groupColor": "#f9a8d4",
+  "theme": "indoor",
+  "tags": ["furniture"],
+  "props": [
+    { "id": "bed", "name": "Bed", "variants": [
+        {"id": "bed_1", "name": "1", "file": "bed_1.png", "width": 26, "height": 53},
+        {"id": "bed_2", "name": "2", "file": "bed_2.png", "width": 26, "height": 53},
+        {"id": "bed_frame", "name": "Frame", "file": "bed_frame.png", "width": 29, "height": 54}
+    ] },
+    { "id": "big_bed", "name": "Big Bed", "variants": [
+        {"id": "big_bed_1", "name": "1", "file": "big_bed_1.png", "width": 42, "height": 56},
+        {"id": "big_bed_2", "name": "2", "file": "big_bed_2.png", "width": 42, "height": 56},
+        {"id": "big_bed_3", "name": "3", "file": "big_bed_3.png", "width": 42, "height": 56},
+        {"id": "big_bed_frame", "name": "Frame", "file": "big_bed_frame.png", "width": 42, "height": 56}
+    ] }
+  ]
+}

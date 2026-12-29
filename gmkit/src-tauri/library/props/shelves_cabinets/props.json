@@ -1,0 +1,24 @@
+{
+  "category": "furniture",
+  "group": "Shelves & Cabinets",
+  "groupColor": "#d6b48a",
+  "theme": "indoor",
+  "tags": ["furniture"],
+  "props": [
+    { "id": "book_shelf", "name": "Book Shelf", "variants": [
+        {"id": "book_shelf", "name": "1", "file": "book_shelf.png", "width": 79, "height": 17},
+        {"id": "book_shelf_2", "name": "2", "file": "book_shelf_2.png", "width": 83, "height": 17}
+    ] },
+    {"id": "cabinet", "name": "Cabinet", "file": "cabinet.png", "width": 55, "height": 16},
+    {"id": "filing_cabinet", "name": "Filing Cabinet", "file": "filing_cabinet.png", "width": 16, "height": 18},
+    {"id": "metal_cabinet", "name": "Metal Cabinet", "file": "metal_cabinet.png", "width": 56, "height": 31},
+    {"id": "metal_shelf", "name": "Metal Shelf", "file": "metal_shelf.png", "width": 60, "height": 22},
+    { "id": "store_shelf", "name": "Store Shelf", "variants": [
+        {"id": "store_shelf", "name": "1", "file": "store_shelf.png", "width": 91, "height": 24},
+        {"id": "store_shelf_2", "name": "2", "file": "store_shelf_2.png", "width": 92, "height": 22}
+    ] },
+    {"id": "wood_cabinet", "name": "Wood Cabinet", "file": "wood_cabinet.png", "width": 54, "height": 25},
+    {"id": "wood_shelf", "name": "Wood Shelf", "file": "wood_shelf.png", "width": 60, "height": 21},
+    {"id": "wooden_shelf", "name": "Wooden Shelf", "file": "wooden_shelf.png", "width": 62, "height": 23}
+  ]
+}

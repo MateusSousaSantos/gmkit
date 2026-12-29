@@ -13,7 +13,7 @@ import { framePlace, leaves, placeholderOpening, sliceOpening } from "./openings
 import type { OpeningTextures } from "./openings";
 import { edgeKey, edgeVertices, placeholderWallAtlas, sliceWallAtlas, vertexEdges, vertexParts } from "./walls";
 import type { VertexPart, WallTextures } from "./walls";
-import { LightPass } from "./lighting";
+import { LightPass, openLight } from "./lighting";
 import { drawAreaOverlay } from "./areas";
 import { PropLayer, PropTextures, placeSprite } from "./props";
 import { ParticlePass } from "./particles";
@@ -685,6 +685,20 @@ export class MapView {
     return { corners, top, knob };
   }
 
+  /** Screen box around an object with its handles (a bare light or effect: its icon), or null if it is gone. */
+  objectBox(id: ObjectId): { x0: number; y0: number; x1: number; y1: number } | null {
+    const o = this.mirror.object(id);
+    if (!o) return null;
+    const hs = this.handles(o);
+    const part = o.light ?? o.particles;
+    const points = hs ? [...hs.corners, hs.knob] : [part ? objectPoint(o, part.offset) : o.pos];
+    const pad = hs ? HANDLE_PX : Math.max(LIGHT_ICON_PX, EFFECT_ICON_PX);
+    const s = this.world.scale.x * TILE_SIZE;
+    const xs = points.map((p) => p[0] * s + this.world.x);
+    const ys = points.map((p) => p[1] * s + this.world.y);
+    return { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad };
+  }
+
   /** Which transform handle of the selected prop `o` is under the screen point, with the cursor it shows. */
   handleAt(sx: number, sy: number, o: MapObject): { part: "rotate" | "scale"; cursor: string } | null {
     const hs = this.handles(o);
@@ -852,11 +866,7 @@ export class MapView {
 
   /** Roofs are outside: lit by sky + sun only (no shadows on them), while the lighting preview is on. */
   private tintRoofs() {
-    const { ambient, ambient_level: a, sun, sun_level: l } = this.mirror.settings;
-    const ch = (c: number, k: number) => [(c >> 16) & 255, (c >> 8) & 255, c & 255].map((v) => v * k);
-    const [sky, src] = [ch(ambient, a), ch(sun, l)];
-    const rgb = sky.map((v, i) => Math.min(255, Math.round(v + src[i])));
-    this.roofRoot.tint = this.lightPass.isEnabled ? (rgb[0] << 16) | (rgb[1] << 8) | rgb[2] : 0xffffff;
+    this.roofRoot.tint = this.lightPass.isEnabled ? openLight(this.mirror.settings) : 0xffffff;
   }
 
   // Textures ------------------------------------------------------------------
@@ -1214,8 +1224,8 @@ export class MapView {
       const view = this.layers.get(id);
       return view && this.mirror.layer(id)?.visible ? view.fx : null;
     });
-    this.lightPass.update(this.world, time);
-    this.lightPass.flash = this.weather.update(this.world, dt, time, this.roofsOn, this.lightPass.output);
+    this.lightPass.update(this.world, time, this.weather.active, this.roofsOn);
+    this.lightPass.flash = this.weather.update(this.world, dt, time, this.roofsOn, this.lightPass.weatherLight);
     this.barrier.update(this.world, dt);
     if (this.gizmosDirty) this.drawGizmos();
     if (this.showEdges && this.edgesDirty && !this.edgesLoading) void this.drawEdges();

@@ -38,6 +38,7 @@ Banded falloff: full light inside `bright`, then 7 steps down to dark at `dim` (
 | Bayer dither across each whole band, anchored to world pixels | Hides the steps in a pixel-art way; the pattern stays put when panning or flickering. |
 | Below one screen pixel per art pixel, the dither's exact average (a smooth falloff) instead; the noise tint and weather fog do the same (Mateus 2026-12-28) | Zoomed out, the screen skips parts of the pattern and it shows as large false squares, or as rings at 50 %. Same brightness and size; only turning the dither off would leave rings. |
 | Lights add, then the sum multiplies the scene | Overlapping lights brighten; cost scales with lights, not tiles. |
+| Rain, snow and fog get their own light texture ([weather.md](weather.md#light-on-weather)) | They hang above the ground, so its shadows and props must not show in them. |
 | Flicker and Pulse change intensity from a time value | No CPU work beyond one uniform per light. |
 | Props with a normal map are shaded by light direction ([normal-maps.md](normal-maps.md)) | Relief on props without touching the flat look of everything else. |
 
@@ -157,7 +158,7 @@ Layers                         Lights
 | Drag and drop from the panel | Placing is a deliberate act, so clicks on the map only select. |
 | Locked layers: lights can be selected, not changed | Same guard as tiles and walls. |
 
-The settings panel is the object inspector, shared with the Props tab ([hierarchy.md](hierarchy.md#selection-and-tabs)); Hidden belongs to the object. Light icons always show in the editor; rings show for the selected light only. Neither is drawn in the player view. Drags and sliders preview in the mirror and commit one `EditObject` on release.
+The settings panel is the object inspector, shared with props and effects ([hierarchy.md](hierarchy.md#selection-and-tabs)); Hidden belongs to the object. Light icons always show in the editor; rings show for the selected light only. Neither is drawn in the player view. Drags and sliders preview in the mirror and commit one `EditObject` on release.
 
 ## Play mode (to be decided)
 

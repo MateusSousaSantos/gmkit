@@ -16,8 +16,9 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
   grass/<file>.png             #   id builtin:grass/<manifest id>
   trees/trees.json             #   tree manifest, see below
   trees/<file>.png             #   id builtin:trees/<manifest id>
-  props/props.json             #   prop manifest, see below
-  props/<file>.png             #   id builtin:props/<manifest id>
+  props/<category>/props.json  #   prop manifest of one category, see below
+  props/<category>/<file>.png  #   id builtin:props/<manifest id>
+  props/<category>/normals/    #   <file>_n.png normal maps (normal-maps.md)
 <app data>/library/            # user imports (Windows: %APPDATA%\com.msantos.gmkit\library)
   library.ron                  #   LibraryId → { name, kind: TerrainAtlas | WallAtlas | Prop | NormalMap, file }
   <sha256>.png                 #   id = the hex hash
@@ -84,27 +85,39 @@ gmkit/src-tauri/library/       # built-in: in the repo, bundled with the app, re
 
 A sheet is one row of square crown drawings, each as wide as the image is tall, with the trunk at the center.
 
-## Prop manifest
+## Prop manifests
 
-`props/props.json` lists the built-in props ([hierarchy.md](hierarchy.md)): `id`, `name`, `file`, `tag`, `color` under the same rules as the terrain manifest, plus an optional `size`, default `light`, `blocks_light` and `variants`.
+Built-in props ([hierarchy.md](hierarchy.md)) are sorted into category folders. Each `props/<category>/` holds its images, their normal maps in `normals/`, and a `props.json`. A new category is a new folder with a manifest; no code.
 
 ```json
-[
-  { "id": "crate", "name": "Crate", "file": "crate.png", "tag": "storage", "color": "#8a6a40", "blocks_light": true },
-  { "id": "brazier", "name": "Brazier", "file": "brazier.png", "tag": "light", "light": { "bright": 3, "dim": 7, "color": "#ffa040", "anim": "Flicker" } },
-  { "id": "edo-bed", "name": "Edo Bed", "tag": "bedroom", "size": [1, 2], "variants": [
-    { "id": "blue", "name": "Blue", "file": "Edo Bed - Blue.png", "color": "#4a6a8a" },
-    { "id": "red", "name": "Red", "file": "Edo Bed - Red.png", "color": "#8a3a3a" }
-  ] }
-]
+{
+  "category": "furniture", "group": "Beds", "groupColor": "#f9a8d4", "theme": "indoor", "tags": ["furniture"],
+  "props": [
+    { "id": "stool", "name": "Stool", "file": "stool.png", "width": 17, "height": 17 },
+    { "id": "bed", "name": "Bed", "variants": [
+      { "id": "bed_1", "name": "1", "file": "bed_1.png", "width": 26, "height": 53 },
+      { "id": "bed_frame", "name": "Frame", "file": "bed_frame.png", "width": 29, "height": 54 }
+    ] }
+  ]
+}
 ```
 
-| Field | Required | Meaning |
+| Category field | Required | Meaning |
 |---|---|---|
-| `file` | `file` or `variants` | The prop's PNG. |
-| `size` | no | `[w, h]` in tiles. Default: the PNG's size at 32 px per tile. |
-| `blocks_light` | no | Default `false`. Copied onto placed objects: the prop casts a shadow ([hierarchy.md](hierarchy.md#prop-shadows)). |
-| `variants` | `file` or `variants` | Looks of the same prop, in picker order; the first is the default. Each has `id` (slug), `name`, `file`, optional `color` (picker swatch and fallback; default the prop's). |
+| `group` | yes | Heading in the Props tab. |
+| `groupColor` | no | `#rrggbb` placeholder while an image is missing. Default gray. |
+| `category`, `theme`, `tags` | no | For filtering; passed to the UI, which doesn't use them yet. |
+| `castsShadows` | no | Default `true`. Copied onto placed objects as `blocks_light` ([hierarchy.md](hierarchy.md#prop-shadows)). |
+
+| Prop field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Slug, as for terrains, unique across all categories. Library id is `builtin:props/<id>`. |
+| `name` | yes | Shown on the card. |
+| `file`, `width`, `height` | these or `variants` | The PNG and its size on the map in px, 32 per tile, up to 2048. |
+| `variants` | these or `file` | Looks of the same prop, in picker order; the first is the default. Each has `id`, `name`, `file`, `width`, `height`. |
+| `castsShadows` | no | Overrides the category's. |
+| `light` | no | Default light, below. |
+| `particles` | no | Default particles ([particles.md](particles.md#effects-manifest)). |
 
 | `light` field | Required | Meaning |
 |---|---|---|
@@ -117,17 +130,15 @@ A sheet is one row of square crown drawings, each as wide as the image is tall, 
 
 | Decision | Why |
 |---|---|
-| Without `size`, a prop's PNG size is its size on the map, 32 px per tile, any size | A table can be 64×32; nothing to declare. |
-| `size` scales the image to whole tiles | Bought art comes at other resolutions (a 100×200 bed is 1×2 tiles). |
+| One folder and manifest per category (Mateus 2026-12-29) | A category's art and data stay together, and what its props share is written once. |
+| The category folder is not part of the id | A prop can move to another category without breaking the maps that use it. |
+| A folder without a `props.json` is skipped | Art can be dropped in before its manifest is written. |
+| `width` and `height` are the size on the map; the image is scaled to them | The size is known before the image loads. They normally equal the PNG's size. |
 | Each variant is its own library entry `builtin:props/<prop>/<variant>`, with `variant_of` = the prop's id; the prop entry lists `prop_variants` | A placed object keeps a plain sprite id, so drawing, saving and undo don't change; switching variant is an `EditObject` on `sprite`. |
-| Variants share the prop's name, tag, size and light | They are the same thing in another color or material; only the image differs. |
-| The Props tab lists manifest props by tag; Import adds a PNG to the user library as a prop | Same as terrains: shipped art by manifest, the user's own by hash. |
+| Variants share the prop's name, group, shadow and light | They are the same thing in another look; only the image and its size differ. |
+| The Props tab lists manifest props by `group`, A to Z; Import adds a PNG to the user library as a prop | Same as terrains: shipped art by manifest, the user's own by hash. |
 
-A `normals/<file>_n.png` beside a prop's or variant's image is its normal map ([normal-maps.md](normal-maps.md)).
-
-The shipped crate, barrel, table and brazier PNGs are placeholders to redraw.
-
-A prop may also give default `particles` ([particles.md](particles.md#effects-manifest)). Particle effect presets have their own manifest, `effects/effects.json`, described there.
+Particle effect presets have their own manifest, `effects/effects.json`, described there.
 
 ## Atlas format
 
@@ -141,7 +152,7 @@ sequenceDiagram
   participant R as Rust Library
   participant D as Disk
   Note over R,D: Startup
-  R->>D: Read terrains.json, walls.json, props.json (+ _variants, normals/), read library.ron
+  R->>D: Read terrains.json, walls.json, each props/<category>/props.json (+ _variants, normals/), read library.ron
   Note over UI,D: Import (right-click a terrain swatch)
   UI->>R: library_import(path, TerrainAtlas)
   R->>D: Check 128×128, hash, copy <hash>.png, update library.ron

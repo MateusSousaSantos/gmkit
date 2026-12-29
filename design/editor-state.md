@@ -60,9 +60,11 @@ stateDiagram-v2
 
 ## Selections and keys
 
+`options` says whether the selected object's options window is open ([hierarchy.md](hierarchy.md#selection-and-tabs)). The button beside the object toggles it, and it closes whenever no object is selected, including when undo removes the object.
+
 | Key | Effect |
 |---|---|
-| Esc | Clears the selected object; in Areas also the selected area |
+| Esc | Clears the selected object (closing its options window); in Areas also the selected area |
 | Delete / Backspace | In Areas, deletes the selected area; else deletes the selected object |
 | X | Moves the hinges of the door under the pointer, while placing doors or with no tool ([openings.md](openings.md#editing)) |
 | S | Snap toggle, only while the target is Props, Lights or Effects |

@@ -1,0 +1,26 @@
+{
+  "category": "industrial",
+  "group": "Industrial",
+  "groupColor": "#fdba74",
+  "theme": "industrial",
+  "tags": ["industrial"],
+  "props": [
+    { "id": "concrete_barrier", "name": "Concrete Barrier", "variants": [
+        {"id": "concrete_barrier", "name": "1", "file": "concrete_barrier.png", "width": 56, "height": 13},
+        {"id": "concrete_barrier_2", "name": "2", "file": "concrete_barrier_2.png", "width": 46, "height": 12}
+    ] },
+    {"id": "cone", "name": "Cone", "file": "cone.png", "width": 15, "height": 15},
+    { "id": "container", "name": "Container", "variants": [
+        {"id": "container_1", "name": "1", "file": "container_1.png", "width": 128, "height": 55},
+        {"id": "container_2", "name": "2", "file": "container_2.png", "width": 128, "height": 55},
+        {"id": "container_3", "name": "3", "file": "container_3.png", "width": 128, "height": 54}
+    ] },
+    {"id": "flood_lights", "name": "Flood Lights", "file": "flood_lights.png", "width": 43, "height": 29},
+    { "id": "minecart", "name": "Minecart", "variants": [
+        {"id": "minecart_empty", "name": "Empty", "file": "minecart_empty.png", "width": 28, "height": 59},
+        {"id": "minecart_full", "name": "Full", "file": "minecart_full.png", "width": 29, "height": 59}
+    ] },
+    {"id": "portable_energy_generator", "name": "Portable Energy Generator", "file": "portable_energy_generator.png", "width": 30, "height": 29},
+    {"id": "propane_tank", "name": "Propane Tank", "file": "propane_tank.png", "width": 116, "height": 42}
+  ]
+}

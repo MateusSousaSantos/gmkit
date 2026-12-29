@@ -22,6 +22,10 @@ export function* areaRuns(mirror: MapMirror): Generator<[number, number, number,
   }
 }
 
+/** Two lights added, each 0xRRGGBB, channels capped at full. */
+export const addLight = (a: number, b: number) =>
+  [16, 8, 0].reduce((sum, s) => sum | (Math.min(255, ((a >> s) & 255) + ((b >> s) & 255)) << s), 0);
+
 /** Scales a 0xRRGGBB color's channels by `f` (above 1 lightens, toward white). */
 const shade = (c: number, f: number) => {
   const ch = [(c >> 16) & 255, (c >> 8) & 255, c & 255].map((v) => Math.round(f >= 1 ? v + (255 - v) * (f - 1) : v * f));
@@ -182,6 +186,35 @@ export function baseLight(mirror: MapMirror, id: AreaId, sky: number): number | 
   const [color, level] = "Own" in a.ambient ? [a.ambient.Own.color, a.ambient.Own.level] : [sky, a.ambient.Sky.share];
   const rgb = [(color >> 16) & 255, (color >> 8) & 255, color & 255].map((c) => Math.round(c * level));
   return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+}
+
+/** What weather does over area `id` (design/weather.md, Indoors): lands on its roof, falls inside, or stays out. */
+export function weatherOver(mirror: MapMirror, id: AreaId, roofsShown: boolean): "roof" | "inside" | "none" {
+  const root = mirror.rootArea(id);
+  if (roofsShown && root?.roof && !mirror.isOpen(id)) return "roof";
+  return root?.covered && !root.weather_inside ? "none" : "inside";
+}
+
+/**
+ * Replaces the open-air light in the weather's light (design/weather.md, Light on weather) on every area
+ * the weather falls inside: its base light, plus the sun unless the area is covered. `sky`, `sun` = color × level.
+ */
+export function drawAreaAir(g: Graphics, mirror: MapMirror, sky: number, sun: number) {
+  g.clear();
+  for (const [hx, hy, w, a] of areaShape(mirror).runs) {
+    const base = baseLight(mirror, a, sky);
+    if (base === null) continue;
+    const color = mirror.rootArea(a)?.covered ? base : addLight(base, sun);
+    g.rect(hx * HALF, hy * HALF, w * HALF, HALF).fill({ color });
+  }
+}
+
+/** Fills the shape of every area whose roof the weather lands on. */
+export function drawRoofedAreas(g: Graphics, mirror: MapMirror, roofsShown: boolean) {
+  g.clear();
+  for (const [hx, hy, w, a] of areaShape(mirror).runs) {
+    if (weatherOver(mirror, a, roofsShown) === "roof") g.rect(hx * HALF, hy * HALF, w * HALF, HALF).fill({ color: 0xffffff });
+  }
 }
 
 /** Fills every area's shape with its base light, replacing the sky in the light pass. `sky` = sky color × level. */

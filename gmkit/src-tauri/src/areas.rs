@@ -195,7 +195,7 @@ pub fn buildings(rooms: Vec<Vec<TileCoord>>) -> Vec<Vec<Vec<TileCoord>>> {
 pub fn rooms_command(map: &Map, buildings: Vec<Vec<Vec<TileCoord>>>) -> Command {
     let mut id = map.next_area_id();
     let mut commands = Vec::new();
-    let mut paint = |commands: &mut Vec<Command>, cells: Vec<TileCoord>, area: AreaId| {
+    let paint = |commands: &mut Vec<Command>, cells: Vec<TileCoord>, area: AreaId| {
         commands.push(Command::PaintAreas { cells: cells.into_iter().map(|pos| AreaCell { pos, old: None, new: Some(area) }).collect() });
     };
     for mut rooms in buildings {

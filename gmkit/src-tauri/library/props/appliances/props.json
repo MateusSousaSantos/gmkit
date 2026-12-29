@@ -1,0 +1,14 @@
+{
+  "category": "household",
+  "group": "Appliances",
+  "groupColor": "#93c5fd",
+  "theme": "indoor",
+  "tags": ["household"],
+  "props": [
+    {"id": "cloth_washing_machine", "name": "Cloth Washing Machine", "file": "cloth_washing_machine.png", "width": 23, "height": 23},
+    {"id": "cooler", "name": "Cooler", "file": "cooler.png", "width": 26, "height": 20},
+    {"id": "stove", "name": "Stove", "file": "stove.png", "width": 29, "height": 17},
+    {"id": "washing_machine", "name": "Washing Machine", "file": "washing_machine.png", "width": 23, "height": 24},
+    {"id":"trash_can","name":"Trash Can","file":"trash_can.png","width":16,"height":18}
+  ]
+}

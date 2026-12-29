@@ -1,0 +1,27 @@
+{
+  "category": "electronics",
+  "group": "Electronics",
+  "groupColor": "#5eead4",
+  "theme": "indoor",
+  "tags": ["electronics"],
+  "props": [
+    {"id": "atm", "name": "ATM", "file": "atm.png", "width": 19, "height": 20},
+    { "id": "big_monitor", "name": "Big Monitor", "variants": [
+        {"id": "big_monitor_on", "name": "On", "file": "big_monitor_on.png", "width": 34, "height": 11},
+        {"id": "monitor_off", "name": "Off", "file": "monitor_off.png", "width": 34, "height": 9}
+    ] },
+    { "id": "small_monitor", "name": "Small Monitor", "variants": [
+        {"id": "monitor_on", "name": "On", "file": "monitor_on.png", "width": 23, "height": 10},
+        {"id": "small_monitor_off", "name": "Off", "file": "small_monitor_off.png", "width": 23, "height": 9}
+    ] },
+    {"id": "music_box", "name": "Music Box", "file": "music_box.png", "width": 48, "height": 16},
+    { "id": "technology_console", "name": "Technology Console", "variants": [
+        {"id": "technology_console", "name": "On", "file": "technology_console.png", "width": 82, "height": 24},
+        {"id": "technology_console_off", "name": "Off", "file": "technology_console_off.png", "width": 82, "height": 25}
+    ] },
+    { "id": "vending_machine", "name": "Vending Machine", "variants": [
+        {"id": "vending_machine", "name": "On", "file": "vending_machine.png", "width": 44, "height": 19},
+        {"id": "vending_machine_off", "name": "Off", "file": "vending_machine_off.png", "width": 44, "height": 19}
+    ] }
+  ]
+}

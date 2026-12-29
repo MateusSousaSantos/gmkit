@@ -1,0 +1,23 @@
+{
+  "category": "storage",
+  "group": "Crates & Barrels",
+  "groupColor": "#fcd34d",
+  "theme": "industrial",
+  "tags": ["storage"],
+  "props": [
+    {"id": "1x2_wood_crate", "name": "Wood Crate 1x2", "file": "1x2_wood_crate.png", "width": 52, "height": 27},
+    {"id": "barrel", "name": "Barrel", "file": "barrel.png", "width": 23, "height": 23},
+    {"id": "big_barrel", "name": "Big Barrel", "file": "big_barrel.png", "width": 46, "height": 45},
+    {"id": "big_metal_box", "name": "Big Metal Box", "file": "big_metal_box.png", "width": 54, "height": 52},
+    {"id": "chest", "name": "Chest", "file": "chest.png", "width": 34, "height": 26},
+    {"id": "oil_barrel", "name": "Oil Barrel", "file": "oil_barrel.png", "width": 22, "height": 21},
+    {"id": "pallet", "name": "Pallet", "file": "pallet.png", "width": 42, "height": 47},
+    {"id": "small_barrel", "name": "Small Barrel", "file": "small_barrel.png", "width": 16, "height": 16},
+    { "id": "small_box", "name": "Small Box", "variants": [
+        {"id": "small_box", "name": "1", "file": "small_box.png", "width": 18, "height": 18},
+        {"id": "small_box_2", "name": "2", "file": "small_box_2.png", "width": 19, "height": 18}
+    ] },
+    {"id": "special_crate", "name": "Special Crate", "file": "special_crate.png", "width": 23, "height": 22},
+    {"id": "tool_box", "name": "Tool Box", "file": "tool_box.png", "width": 16, "height": 11}
+  ]
+}

@@ -35,6 +35,8 @@ export interface EditorState {
   plants: PlantBrush;
   /** Selected prop or light (design/hierarchy.md). */
   object: ObjectId | null;
+  /** The selected object's options window is open. */
+  options: boolean;
   area: AreaId | null;
   /** A prop or light card is being dragged onto the map. */
   placing: ObjectDraft | null;
@@ -62,6 +64,8 @@ export type EditorEvent =
   /** `layer` is the object's layer and `target` the tab it opens (Props for a sprite, Lights for a
    * light, else Effects); without them only the selection changes. */
   | { type: "object"; id: ObjectId | null; layer?: LayerId; target?: ObjectTarget }
+  | { type: "objectsChanged"; exists: (id: ObjectId) => boolean }
+  | { type: "options" } // the button beside the selected object, or the window's close button
   /** Selected in the Areas tab or picked on the map. */
   | { type: "area"; id: AreaId; from: "tab" | "map" }
   | { type: "areaDetected"; id: AreaId } // the bucket's room: selected, the tool stays
@@ -85,13 +89,14 @@ export const initialState: EditorState = {
   openingType: 0,
   plants: { mix: [{ kind: "grass", id: 1 }], size: 2, density: 0.6 },
   object: null,
+  options: false,
   area: null,
   placing: null,
   snap: false,
   view: { lighting: false, roofs: false, edges: false, areas: false, grid: true, effects: true, barrier: true, crowns: true },
 };
 
-/** Targets that select, move and delete map objects; they share the object inspector. */
+/** Targets that select, move and delete map objects. */
 export type ObjectTarget = "props" | "lights" | "effects";
 export const isObjectTarget = (t: Target): t is ObjectTarget => t === "props" || t === "lights" || t === "effects";
 
@@ -102,6 +107,9 @@ const isTilesTarget = (t: Target): t is TilesTarget => (TILES_TARGETS as readonl
 
 /** The tab an object opens when selected from elsewhere: Props for a sprite, Lights for a light, else Effects. */
 export const objectTarget = (o: { sprite: unknown; light: unknown }): ObjectTarget => (o.sprite ? "props" : o.light ? "lights" : "effects");
+
+/** A bare light or effect shows its options in the open Lights or Effects tab; anything else in a window. */
+export const optionsInTab = (s: EditorState, o: { sprite: unknown }) => !o.sprite && (s.tab === "lights" || s.tab === "effects");
 
 const draw = (shape: Shape): Tool => ({ kind: "draw", shape });
 const NONE: Tool = { kind: "none" };
@@ -140,7 +148,9 @@ function enter(s: EditorState, target: Target): EditorState {
 }
 
 export function reduce(s: EditorState, e: EditorEvent): EditorState {
-  const next = step(s, e);
+  let next = step(s, e);
+  // The options window follows the selection and closes with it.
+  if (next.object === null && next.options) next = { ...next, options: false };
   // Whatever leads to a shape the target can't use gets the free brush.
   return next.tool.kind === "draw" && !shapeAllowed(next, next.tool.shape) ? { ...next, tool: draw("free") } : next;
 }
@@ -188,12 +198,16 @@ function step(s: EditorState, e: EditorEvent): EditorState {
       return { ...s, plants: { ...s.plants, ...e.brush } };
     case "object": {
       if (e.id === null || e.layer === undefined || !e.target) return { ...s, object: e.id };
-      // Props, Lights and Effects share the object inspector, so any of them stays open.
+      // Props, Lights and Effects act on any object, so any of them stays open.
       const target = isObjectTarget(s.target) ? s.target : e.target;
       const next = enter({ ...s, object: e.id, layer: e.layer }, target);
       // With no tool, selecting an object keeps no tool.
       return s.tool.kind === "none" ? next : paintWith(next);
     }
+    case "objectsChanged":
+      return s.object !== null && !e.exists(s.object) ? { ...s, object: null } : s;
+    case "options":
+      return { ...s, options: !s.options };
     case "area":
       // From the map the target is Areas already: its tab opens, a hidden overlay stays hidden.
       return paintWith(e.from === "tab" ? enter({ ...s, area: e.id }, "areas") : { ...s, area: e.id, tab: "areas" });

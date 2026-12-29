@@ -4,11 +4,11 @@ Built 2026-12-16. Props can carry a normal map so lights shade them by direction
 
 ## Art
 
-A prop's normal map is a PNG in a `normals/` folder beside its image, named with `_n` added: `props/barrel.png` + `props/normals/barrel_n.png`, `props/Edo Bed - Blue.png` + `props/normals/Edo Bed - Blue_n.png`. Same size as the image; RGB = normal with green pointing up the image (x right, y up, z toward the camera), the usual tangent-space format that Laigter and SpriteIlluminator export. The normal shader flips y to match the map's y-down axis.
+A prop's normal map is a PNG in a `normals/` folder beside its image, named with `_n` added: `props/beds/bed_1.png` + `props/beds/normals/bed_1_n.png`. Same size as the image; RGB = normal with green pointing up the image (x right, y up, z toward the camera), the usual tangent-space format that Laigter and SpriteIlluminator export. The normal shader flips y to match the map's y-down axis.
 
 | Decision | Why |
 |---|---|
-| Found by file name in `normals/`, no manifest field | Keeps the props folder readable (Mateus 2026-12-16); like terrain `_variants` sheets ([tile-variety.md](tile-variety.md)), adding one is dropping in a file. |
+| Found by file name in `normals/`, no manifest field | Keeps the category folders readable (Mateus 2026-12-16); like terrain `_variants` sheets ([tile-variety.md](tile-variety.md)), adding one is dropping in a file. |
 | Each variant has its own `_n.png`; a missing one means flat | Looks can differ in shape (a bed with a pillow vs without). |
 | Library entry gets `normal: Option<LibraryId>` (`<prop id>_n`), set by Rust at startup | TS loads it like any library image; placed objects don't change. |
 | Built-in props only at first; Import picks up a matching `normals/` file later | Keeps the first step small. |

@@ -29,9 +29,9 @@ Layers ...                 (not in Config)
 | Tab | Content | Draw tools act on |
 |---|---|---|
 | Tiles | Tileset (terrains, variants badges), Plants ([plants.md](plants.md)), Walls, and Doors and windows ([openings.md](openings.md)) | tiles, or walls, openings or plants once one is picked |
-| Props | Library props and the object inspector ([hierarchy.md](hierarchy.md)) | props and lights |
-| Lights | Light card ([lighting.md](lighting.md)) and the object inspector | props and lights |
-| Effects | Particle effect cards ([particles.md](particles.md)) and the object inspector | any object |
+| Props | Library props; a placed prop's options open in a window from the map ([hierarchy.md](hierarchy.md#selection-and-tabs)) | props and lights |
+| Lights | Light card ([lighting.md](lighting.md)) and the selected light's options | props and lights |
+| Effects | Particle effect cards ([particles.md](particles.md)) and the selected effect's options | any object |
 | Areas | Areas panel ([areas.md](areas.md)) and the playable area ([fog-barrier.md](fog-barrier.md)) | areas, or the playable area once its Paint button or M is pressed |
 | Config | Map settings ([map-settings.md](map-settings.md)) | unchanged |
 

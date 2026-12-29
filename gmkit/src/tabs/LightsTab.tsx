@@ -15,14 +15,15 @@ interface Props {
   mirror: MapMirror;
   /** The light card was grabbed: it follows the pointer until dropped on the map. */
   onStartPlace(draft: ObjectDraft): void;
+  /** A bare light or effect to show the options of; a prop's open in a window (ObjectWindow). */
   selected: ObjectId | null;
   onSelect(id: ObjectId | null): void;
   run(p: Promise<unknown>): void;
 }
 
 /**
- * Lights tab (design/lighting.md): a light card to drag onto the map, and the selected object's
- * inspector (shared with the Props tab). With nothing selected only the card shows.
+ * Lights tab (design/lighting.md): a light card to drag onto the map, and the selected bare
+ * light's (or effect's) inspector. With nothing selected only the card shows.
  */
 export function LightsTab({ mirror, onStartPlace, selected, onSelect, run }: Props) {
   return (

@@ -8,6 +8,7 @@ interface Props {
   mirror: MapMirror;
   /** An effect card was grabbed: it follows the pointer until dropped on the map. */
   onStartPlace(draft: ObjectDraft): void;
+  /** A bare light or effect to show the options of; a prop's open in a window (ObjectWindow). */
   selected: ObjectId | null;
   onSelect(id: ObjectId | null): void;
   run(p: Promise<unknown>): void;
@@ -41,7 +42,7 @@ export const effectEntries = (library: Record<LibraryId, LibraryEntry>) =>
 
 /**
  * Effects tab (design/particles.md): preset cards by tag, each with a small looping preview, dragged
- * onto the map to place a bare effect on the selected layer; and the selected object's inspector.
+ * onto the map to place a bare effect on the selected layer; and the selected bare effect's (or light's) inspector.
  */
 export function EffectsTab({ mirror, onStartPlace, selected, onSelect, run }: Props) {
   const library = useLibrary();

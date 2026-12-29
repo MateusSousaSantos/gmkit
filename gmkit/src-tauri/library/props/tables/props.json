@@ -1,0 +1,15 @@
+{
+  "category": "furniture",
+  "group": "Tables",
+  "groupColor": "#bef264",
+  "theme": "indoor",
+  "tags": ["furniture"],
+  "props": [
+    {"id": "boss_table", "name": "Boss Table", "file": "boss_table.png", "width": 74, "height": 22},
+    {"id": "long_table", "name": "Long Table", "file": "long_table.png", "width": 89, "height": 40},
+    {"id": "long_wood_table", "name": "Long Wood Table", "file": "long_wood_table.png", "width": 90, "height": 27},
+    {"id": "round_table", "name": "Round Table", "file": "round_table.png", "width": 52, "height": 54},
+    {"id": "small_table", "name": "Small Table", "file": "small_table.png", "width": 24, "height": 24},
+    {"id": "square_table", "name": "Square Table", "file": "square_table.png", "width": 54, "height": 54}
+  ]
+}

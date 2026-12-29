@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
+import { ObjectButton } from "./ObjectButton";
 import { api } from "../map/api";
 import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
@@ -55,6 +56,11 @@ interface Props {
   selectedObject: ObjectId | null;
   /** An object was clicked, placed, or the selection cleared. */
   onSelectObject(id: ObjectId | null): void;
+  /** The object that gets the options button beside it, if any (design/hierarchy.md). */
+  optionsFor: ObjectId | null;
+  /** Its options window is open. */
+  optionsOpen: boolean;
+  onToggleOptions(): void;
   /** An object being dragged in from a tab; dropping it on the map places it on top of the active layer. */
   placing: ObjectDraft | null;
   /** The drag from the panel ended (dropped or cancelled). */
@@ -103,7 +109,7 @@ const paintsBarrier = (b: Brush) => b.target === "barrier" && b.shape !== "none"
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
 export function MapCanvas(props: Props) {
-  const { mirror, brush, showEdges, showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs, showBarrier, crowns } = props;
+  const { mirror, brush, showEdges, showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs, showBarrier, crowns, optionsFor, optionsOpen, onToggleOptions } = props;
   const areaCallbacks = useRef(props);
   areaCallbacks.current = props;
   const host = useRef<HTMLDivElement>(null);
@@ -244,7 +250,11 @@ export function MapCanvas(props: Props) {
     };
   }, [placing]);
 
-  return <div ref={host} className="map-canvas" />;
+  return (
+    <div ref={host} className="map-canvas">
+      {optionsFor !== null && <ObjectButton view={view} id={optionsFor} open={optionsOpen} onToggle={onToggleOptions} />}
+    </div>
+  );
 }
 
 function attachInput(

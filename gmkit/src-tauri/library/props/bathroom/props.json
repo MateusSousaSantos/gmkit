@@ -1,0 +1,13 @@
+{
+  "category": "household",
+  "group": "Bathroom",
+  "groupColor": "#67e8f9",
+  "theme": "indoor",
+  "tags": ["household"],
+  "props": [
+    {"id": "big_sink", "name": "Big Sink", "file": "big_sink.png", "width": 59, "height": 18},
+    {"id": "sink", "name": "Sink", "file": "sink.png", "width": 26, "height": 17},
+    {"id": "toilet", "name": "Toilet", "file": "toilet.png", "width": 12, "height": 17},
+    {"id": "urinal", "name": "Urinal", "file": "urinal.png", "width": 18, "height": 11}
+  ]
+}

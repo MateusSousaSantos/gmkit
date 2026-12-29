@@ -48,7 +48,7 @@ flowchart TD
 
 ## Library defaults
 
-Props come from the library's prop manifest ([library.md](library.md#prop-manifest)). An entry may give a default light (`offset`, radii, color, anim, shadows); dropping the prop copies it onto the object.
+Props come from the library's prop manifests ([library.md](library.md#prop-manifests)). An entry may give a default light (`offset`, radii, color, anim, shadows); dropping the prop copies it onto the object.
 
 | Decision | Why |
 |---|---|
@@ -90,8 +90,12 @@ The editor FSM ([editor-state.md](editor-state.md)) holds one selected object.
 | Decision | Why |
 |---|---|
 | Props (P) and Lights (L) are both draw targets; in either, clicks select, drag and delete any object | One set of map gestures for everything placed. |
-| Selecting from another tab opens Props for a prop, Lights for a bare light; inside Props or Lights the tab stays | The tab follows the thing without flipping between two tabs that show the same inspector. |
-| Both tabs show the same object inspector: name, a plain readout of position, turn and scale, Hidden, Light (add or remove on a prop; offset, radii, intensity, color, anim, shadows, on) | A torch is tuned in one place; "Add light" on any prop is how a prop starts emitting light. Placement is done on the map, so the panel only reports it. |
+| Selecting from another tab opens Props for a prop, Lights for a bare light; inside Props or Lights the tab stays | The tab follows the thing without flipping while working on several. |
+| The selected object has a button beside it on the map that opens its options in a window, dragged by its title bar (Mateus 2026-12-29) | The options sit where the work is, and the Props tab keeps its room for the library. |
+| The window follows the selection and closes when nothing is selected. It starts at the map's top right and remembers where it was dragged while the app runs | Several props can be tuned in a row; a fresh selection never covers the map by itself. |
+| A bare light or effect shows its options in the Lights or Effects tab while one is open, without the button | Those tabs hold one card or a short list, so there is room. |
+| The button sits right of the handles, left where the map ends, and hides while a tool paints something else | It never covers a handle or a cell being painted. |
+| Every object has the same options (the inspector): name, a plain readout of position, turn and scale, Hidden, Light (add or remove on a prop; offset, radii, intensity, color, anim, shadows, on) | A torch is tuned in one place; "Add light" on any prop is how a prop starts emitting light. Placement is done on the map, so the options only report it. |
 | The selected prop shows handles: a knob above its top edge turns it, its corners scale it | Turning and sizing happen where the prop is, like moving it. |
 | Turning snaps to 15° (90° in snap mode), scaling to 0.25 steps; Shift drags freely | Furniture usually sits square; free values are still one key away. |
 | Lights tab drags out a bare light; Props tab drags out library props (with their default light) and imports PNGs | Placing stays deliberate. |
@@ -120,7 +124,7 @@ A prop with `blocks_light` stops light at its outline: the convex hull of its im
 | Another prop shades it as a whole, when it stands between the light and the prop's center (for the sun: when its shadow reaches the center); walls shade it pixel by pixel | One cheap ray per pair of props; wall shadows are already in the mask. |
 | Props standing on one another (a center inside the other's outline) don't shade each other, and one that doesn't block light is lit like the blocking prop it stands on | A plate on a table is as lit as the table. A rug under a bed is floor. |
 | A light ignores its own object's outline and any outline it stands inside | A brazier lights the room instead of being boxed in by itself. |
-| Default from the manifest (`blocks_light`, default off); toggled per object in the inspector (Sprite section, "Blocks light") | Most furniture sits below eye level and shouldn't darken the floor behind it; crates and barrels opt in. Each placed prop can still change it. |
+| Default from the manifest (`castsShadows`, default on, per category or prop); toggled per object in the inspector (Sprite section, "Blocks light") | Most props stand on the floor; flat ones like rugs opt out. Each placed prop can still change it. |
 | Outlines live in TS next to the textures, not in Rust's light edges | Rust doesn't decode prop images; play-mode vision may move it to Rust later. |
 | Hidden props block light in the editor too | Same as hidden lights: the editor previews the map as built. |
 | Hidden props draw see-through in the editor; a hidden light's icon is hollow | The GM sees what players won't. |

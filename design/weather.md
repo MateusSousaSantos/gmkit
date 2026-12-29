@@ -40,9 +40,25 @@ struct Weather {
 |---|---|
 | Rain and snow are world-anchored particles, only in the view | Panning moves past them like the ground; the count follows the visible area, so it costs the same at any map size. |
 | At most 2,500 drops or flakes | Zoomed far out they thin instead of costing more. (A scrolling texture for low zoom was planned; not needed so far.) |
-| Fog, rain and snow are drawn into one screen texture, then shown with their color times the light texture | Rain is invisible in the dark and glints under a lamp; fog glows around torches and is black at midnight. Without the lighting preview, weather shows unlit. |
+| Fog, rain and snow are drawn into one screen texture, then shown with their color times the light on weather ([below](#light-on-weather)) | Rain is invisible in the dark and glints under a lamp; fog glows around torches and is black at midnight. Without the lighting preview, weather shows unlit. |
 | Fog is a shader quad, not particles: drifting noise in 4 Bayer-dithered levels on art pixels | One quad hides the whole view evenly and matches the banded light, smooth when zoomed out like it ([lighting.md](lighting.md#look)); local fog banks are the Mist preset. |
 | Storm flash brightens the sky in the light pass, not the art | Shadows and lights stay readable during a flash; the scene goes bright, not washed out. Only visible with lighting on (always in the player view). |
+
+## Light on weather
+
+Weather hangs above the ground, so it has its own light texture instead of the ground's (Mateus 2026-12-28: tree shadows cut holes in the fog, and props under a roof showed in the fog above it).
+
+| Where | Light on weather |
+|---|---|
+| Outdoors | Sky + sun, no sun shadows; plus placed lights, stopped by walls only. |
+| Over a shown roof | Sky + sun, like the roof itself; no lamps from below. |
+| Inside an area | The area's base light (plus the sun if uncovered) and placed lights. |
+
+| Decision | Why |
+|---|---|
+| No shadows from the sun, trees or props, and no normal-map shading | Fog lies over them and veils them; copying them made it look painted on the ground. |
+| Walls still stop placed lights | A lamp in a room must not glow in the fog behind the wall. |
+| Each light is drawn a second time, only while there is weather | Clear maps cost nothing extra. |
 
 ## Indoors
 
@@ -74,7 +90,7 @@ flowchart TD
   subgraph W[Weather texture]
     F[Fog] --> P[Rain / snow] --> E[Erase covered cells without a shown roof]
   end
-  R --> C[Weather texture x light texture]
+  R --> C[Weather texture x light on weather]
   W --> C
   C --> Giz[Editor gizmos]
 ```

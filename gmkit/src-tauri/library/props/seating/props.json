@@ -1,0 +1,22 @@
+{
+  "category": "furniture",
+  "group": "Seating",
+  "groupColor": "#fca5a5",
+  "theme": "indoor",
+  "tags": ["furniture"],
+  "props": [
+    {"id": "bench", "name": "Bench", "file": "bench.png", "width": 54, "height": 18},
+    {"id": "booth", "name": "Booth", "file": "booth.png", "width": 60, "height": 21},
+    {"id": "metal_chair", "name": "Metal Chair", "file": "metal_chair.png", "width": 21, "height": 21},
+    {"id": "pew", "name": "Pew", "file": "pew.png", "width": 58, "height": 19},
+    {"id": "red_armchair", "name": "Red Armchair", "file": "red_armchair.png", "width": 28, "height": 35},
+    {"id": "red_couch", "name": "Red Couch", "file": "red_couch.png", "width": 54, "height": 21},
+    {"id": "stool", "name": "Stool", "file": "stool.png", "width": 17, "height": 17},
+    { "id": "swivel_chair", "name": "Swivel Chair", "variants": [
+        {"id": "swivel_chair", "name": "1", "file": "swivel_chair.png", "width": 25, "height": 22},
+        {"id": "swivel_chair_2", "name": "2", "file": "swivel_chair_2.png", "width": 26, "height": 22},
+        {"id": "swivel_chair_3", "name": "3", "file": "swivel_chair_3.png", "width": 24, "height": 21}
+    ] },
+    {"id": "wooden_chair", "name": "Wooden Chair", "file": "wooden_chair.png", "width": 21, "height": 21}
+  ]
+}

@@ -26,12 +26,14 @@ import { PlayAreaSection } from "./tabs/PlayAreaSection";
 import { ConfigTab } from "./tabs/ConfigTab";
 import { LayersPanel } from "./layers/LayersPanel";
 import { AreaPanel } from "./AreaPanel";
+import { ObjectWindow } from "./ObjectWindow";
 import { Toolbar } from "./editor/Toolbar";
 import {
   brushShape,
   initialState,
   isObjectTarget,
   objectTarget,
+  optionsInTab,
   paintingTarget,
   reduce,
 } from "./editor/state";
@@ -99,6 +101,12 @@ function App({ onHome }: Props) {
   // Keep the layers list in sync with the mirror; select a layer when it appears.
   useEffect(() => {
     let known = new Set<number>();
+    // An object removed (e.g. by undo) can't stay selected.
+    const checkObjects = () =>
+      dispatch({
+        type: "objectsChanged",
+        exists: (id) => !!mirror.object(id),
+      });
     const off = mirror.subscribe({
       structure: () => {
         const added = mirror.layers.find((l) => !known.has(l.id));
@@ -110,10 +118,14 @@ function App({ onHome }: Props) {
           added: added?.id,
         });
         setMapName(mirror.settings.name);
+        checkObjects();
       },
       props: () => setLayers([...mirror.layers]),
       // Props and lights are listed under their layer.
-      object: () => setLayers([...mirror.layers]),
+      object: () => {
+        setLayers([...mirror.layers]);
+        checkObjects();
+      },
       settings: () => setMapName(mirror.settings.name),
       // An area removed (e.g. by undo) can't stay selected.
       area: () =>
@@ -139,6 +151,11 @@ function App({ onHome }: Props) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // The selected object, and whether its options open in a window or sit in the Lights or Effects tab.
+  const object =
+    selectedObject === null ? undefined : mirror.object(selectedObject);
+  const inTab = !!object && optionsInTab(state, object);
 
   const active = layers.find((l) => l.id === layerId);
 
@@ -219,6 +236,15 @@ function App({ onHome }: Props) {
         crowns={view.crowns}
         selectedObject={selectedObject}
         onSelectObject={onSelectObject}
+        optionsFor={
+          object &&
+          !inTab &&
+          (isObjectTarget(target) || state.tool.kind === "none")
+            ? object.id
+            : null
+        }
+        optionsOpen={state.options}
+        onToggleOptions={() => dispatch({ type: "options" })}
         placing={placing}
         onPlaceEnd={(err) => {
           dispatch({ type: "placeEnd" });
@@ -359,20 +385,14 @@ function App({ onHome }: Props) {
           </div>
 
           <div className="tab" hidden={tab !== "props"}>
-            <PropsTab
-              mirror={mirror}
-              onStartPlace={onStartPlace}
-              selected={tab === "props" ? selectedObject : null}
-              onSelect={onSelectObject}
-              run={run}
-            />
+            <PropsTab onStartPlace={onStartPlace} run={run} />
           </div>
 
           <div className="tab" hidden={tab !== "lights"}>
             <LightsTab
               mirror={mirror}
               onStartPlace={onStartPlace}
-              selected={tab === "lights" ? selectedObject : null}
+              selected={tab === "lights" && inTab ? selectedObject : null}
               onSelect={onSelectObject}
               run={run}
             />
@@ -382,7 +402,7 @@ function App({ onHome }: Props) {
             <EffectsTab
               mirror={mirror}
               onStartPlace={onStartPlace}
-              selected={tab === "effects" ? selectedObject : null}
+              selected={tab === "effects" && inTab ? selectedObject : null}
               onSelect={onSelectObject}
               run={run}
             />
@@ -416,6 +436,16 @@ function App({ onHome }: Props) {
           </div>
         </div>
       </aside>
+
+      {state.options && object && !inTab && (
+        <ObjectWindow
+          mirror={mirror}
+          object={object}
+          onSelect={onSelectObject}
+          run={run}
+          onClose={() => dispatch({ type: "options" })}
+        />
+      )}
 
       {areaPanel && selectedArea !== null && tab === "areas" && (
         <AreaPanel

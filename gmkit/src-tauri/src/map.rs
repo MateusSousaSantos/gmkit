@@ -89,19 +89,19 @@ impl EdgeCoord {
     }
 
     /// Grid vertex (x, y).
-    pub fn corner(x: i32, y: i32) -> Self {
-        Self { cell: TileCoord(x, y), side: Side::Corner }
-    }
+    // pub fn corner(x: i32, y: i32) -> Self {
+    //     Self { cell: TileCoord(x, y), side: Side::Corner }
+    // }
 
-    /// The two grid vertices the edge joins; both are the vertex for a corner.
-    pub fn vertices(self) -> ((i32, i32), (i32, i32)) {
-        let TileCoord(x, y) = self.cell;
-        match self.side {
-            Side::Top => ((x, y), (x + 1, y)),
-            Side::Left => ((x, y), (x, y + 1)),
-            Side::Corner => ((x, y), (x, y)),
-        }
-    }
+    // /// The two grid vertices the edge joins; both are the vertex for a corner.
+    // pub fn vertices(self) -> ((i32, i32), (i32, i32)) {
+    //     let TileCoord(x, y) = self.cell;
+    //     match self.side {
+    //         Side::Top => ((x, y), (x + 1, y)),
+    //         Side::Left => ((x, y), (x, y + 1)),
+    //         Side::Corner => ((x, y), (x, y)),
+    //     }
+    // }
 
     /// Chunk of the owning cell and the edge's index in its `WallChunk`.
     fn split(self) -> (ChunkCoord, usize) {

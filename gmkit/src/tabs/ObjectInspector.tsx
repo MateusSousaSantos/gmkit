@@ -27,7 +27,7 @@ const round = (v: number, step = 100) => Math.round(v * step) / step;
 
 /**
  * The selected object (design/hierarchy.md): name, transform, sprite, light and particle parts.
- * Shown in the Props, Lights and Effects tabs. Edits preview in the mirror and commit one undoable
+ * Shown in the options window, or in the Lights and Effects tabs for a bare light or effect. Edits preview in the mirror and commit one undoable
  * `EditObject`; a rejected edit puts the last accepted value back.
  */
 export function ObjectInspector({ mirror, id, onSelect, run }: Props) {

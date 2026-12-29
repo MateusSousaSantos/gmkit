@@ -2,18 +2,13 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Upload } from "lucide-react";
 import { api, libraryImage } from "../map/api";
-import type { MapMirror } from "../map/mirror";
-import type { LibraryEntry, LibraryId, ObjectDraft, ObjectId } from "../map/types";
-import { ObjectInspector } from "./ObjectInspector";
+import type { LibraryEntry, LibraryId, ObjectDraft } from "../map/types";
 import { hex } from "./LightsTab";
 import { VariantsBadge, VariantsDialog } from "./Variants";
 
 interface Props {
-  mirror: MapMirror;
   /** A prop card was grabbed: it follows the pointer until dropped on the map. */
   onStartPlace(draft: ObjectDraft): void;
-  selected: ObjectId | null;
-  onSelect(id: ObjectId | null): void;
   run(p: Promise<unknown>): void;
 }
 
@@ -30,10 +25,10 @@ const propDraft = (id: LibraryId, e: LibraryEntry): ObjectDraft => ({
 });
 
 /**
- * Props tab (design/hierarchy.md): the library's props by tag, dragged onto the map to place
- * them on the selected layer, and the selected object's inspector (shared with the Lights tab).
+ * Props tab (design/hierarchy.md): the library's props by group, dragged onto the map to place
+ * them on the selected layer. A placed prop's options open in a window (ObjectWindow).
  */
-export function PropsTab({ mirror, onStartPlace, selected, onSelect, run }: Props) {
+export function PropsTab({ onStartPlace, run }: Props) {
   const [library, setLibrary] = useState<Record<LibraryId, LibraryEntry>>({});
   const load = () => api.libraryList().then(setLibrary);
   // Variants are reached through their prop's card, not listed on their own.
@@ -54,9 +49,8 @@ export function PropsTab({ mirror, onStartPlace, selected, onSelect, run }: Prop
           <Upload size={14} /> Import
         </button>
       </div>
-    {selected !== null && <ObjectInspector key={selected} mirror={mirror} id={selected} onSelect={onSelect} run={run} />}
-      {props.length === 0 && <p className="note">No props in the library: add them to library/props/props.json, or import a PNG.</p>}
-      {Object.entries(Object.groupBy(props, ([, e]) => e.tag || "other")).map(([tag, list]) => (
+      {props.length === 0 && <p className="note">No props in the library: add them to library/props/&lt;category&gt;/props.json, or import a PNG.</p>}
+      {Object.entries(Object.groupBy(props, ([, e]) => e.tag || "other")).sort(([a], [b]) => a.localeCompare(b)).map(([tag, list]) => (
         <div key={tag}>
           <span className="tag">{tag}</span>
           <div className="prop-cards">
@@ -135,7 +129,7 @@ function PropCard({ id, entry, library, onGrab }: CardProps) {
   );
 }
 
-/** A prop image fitted into a square; smooth when the art is scaled down (`size` given), crisp pixels otherwise. */
+/** A prop image fitted into a square, with crisp pixels. */
 export function PropThumb({ id, entry }: { id: LibraryId; entry: LibraryEntry }) {
   const url = useImageUrl(id);
   return (
@@ -144,7 +138,7 @@ export function PropThumb({ id, entry }: { id: LibraryId; entry: LibraryEntry })
       style={{
         backgroundColor: url ? undefined : hex(entry.color ?? 0x808080),
         backgroundImage: url && `url(${url})`,
-        imageRendering: entry.size ? "auto" : "pixelated",
+        imageRendering: "pixelated",
       }}
     />
   );

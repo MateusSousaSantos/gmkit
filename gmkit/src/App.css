@@ -977,7 +977,72 @@ button.look-button:hover:not(:disabled) {
   height: 32px;
 }
 
-/* Object inspector, in the Props and Lights tabs */
+/* The button beside the selected object; canvas/ObjectButton.tsx moves it. */
+button.object-button {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background-color: #25282e;
+  border: 1px solid #5a5f6b;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+}
+
+button.object-button:hover {
+  border-color: #8ab4ff;
+}
+
+button.object-button.on {
+  background-color: #3a4a66;
+  border-color: #8ab4ff;
+}
+
+/* The selected object's options window (ObjectWindow.tsx): at the map's top right until dragged. */
+.object-window {
+  grid-area: canvas;
+  align-self: start;
+  justify-self: end;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-height: calc(100% - 16px);
+  margin: 8px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.object-window.moved {
+  position: fixed;
+  align-self: auto;
+  justify-self: auto;
+  max-height: 85vh;
+  margin: 0;
+}
+
+.object-window header {
+  flex: none;
+  margin: 0;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid #33363d;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.object-window .body {
+  min-height: 0;
+  padding: 0 16px 16px;
+  overflow-y: auto;
+}
+
+/* Object inspector, in the options window and the Lights and Effects tabs */
 .inspector {
   margin-top: 8px;
 }

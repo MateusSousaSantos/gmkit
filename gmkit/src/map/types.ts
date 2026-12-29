@@ -377,6 +377,10 @@ export interface LibraryEntry {
   light?: ObjLight;
   /** Props: `blocks_light` copied onto the object when placed. */
   blocks_light?: boolean;
+  /** Built-in props: their manifest's `category`, `theme` and `tags`, for filtering (design/library.md). */
+  category?: string;
+  theme?: string;
+  tags?: string[];
   /** Props: library id of the image's `_n.png` normal map (design/normal-maps.md). */
   normal?: LibraryId;
   /** Props: `[w, h]` on the map in tiles; missing = the PNG's size at 32 px per tile. */

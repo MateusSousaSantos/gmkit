@@ -1,7 +1,7 @@
 // Map-wide rain, snow, fog and storm flashes (design/weather.md). Drawn into a screen-sized texture:
 // fog, then rain or snow, then covered cells without a shown roof are erased. A screen quad then
-// draws that texture with its color multiplied by the light texture, so weather is dark at night and
-// glints under lamps.
+// draws that texture with its color multiplied by the light that falls on weather (lighting.ts), so it
+// is dark at night and glints under lamps.
 import {
   Container,
   Geometry,
@@ -18,7 +18,7 @@ import {
 } from "pixi.js";
 import type { Application } from "pixi.js";
 import type { MapMirror } from "../map/mirror";
-import { areaShape } from "./areas";
+import { areaShape, weatherOver } from "./areas";
 import { TILE_SIZE } from "./dualgrid";
 import { windVelocity } from "./particles";
 
@@ -42,7 +42,7 @@ void main(void) {
 }
 `;
 
-/** Weather texture, its color times the light texture's (`uUseLight` 0: unlit). Premultiplied. */
+/** Weather texture, its color times the light on weather (`uUseLight` 0: unlit). Premultiplied. */
 const composeVertex = /* glsl */ `
 in vec2 aPosition;
 in vec2 aUV;
@@ -249,9 +249,15 @@ export class WeatherPass {
     this.precip.update();
   }
 
+  /** Whether there is weather to draw. */
+  get active() {
+    const w = this.mirror.settings.weather;
+    return this.enabled && ((w.precip !== "None" && w.amount > 0) || w.fog > 0);
+  }
+
   /**
    * Renders the weather for the current camera. `roofsShown`: roofs are drawn over closed areas;
-   * `lightTexture`: the light pass output, or null when lighting is off. Returns the storm flash
+   * `lightTexture`: the light that falls on weather, or null when lighting is off. Returns the storm flash
    * strength (0–1) for the light pass.
    */
   update(
@@ -263,8 +269,7 @@ export class WeatherPass {
   ): number {
     const w = this.mirror.settings.weather;
     const rain = w.precip === "Rain";
-    const active =
-      this.enabled && ((w.precip !== "None" && w.amount > 0) || w.fog > 0);
+    const active = this.active;
     this.sprite.visible = active;
     if (!active) {
       if (this.drops.length) this.clearDrops();
@@ -471,10 +476,8 @@ export class WeatherPass {
     for (const [hx, hy, w, a] of areaShape(this.mirror).runs) {
       if (hy < 2 * y0 || hy > 2 * y1 + 1 || hx + w < 2 * x0 || hx > 2 * x1 + 1)
         continue;
-      const root = this.mirror.rootArea(a);
-      if (!root?.covered || root.weather_inside) continue;
-      if (roofsShown && root.roof && !this.mirror.isOpen(a)) continue;
-      g.rect(hx * h, hy * h, w * h, h);
+      if (weatherOver(this.mirror, a, roofsShown) === "none")
+        g.rect(hx * h, hy * h, w * h, h);
     }
     g.fill({ color: 0xffffff });
   }
