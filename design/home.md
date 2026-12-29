@@ -11,8 +11,10 @@ Every map lives in one folder the user picks the first time the app opens.
   Old Crypt/
     map.ron
     thumb.png      # gallery picture, written on save
+    handouts/      # audio and images of its points of interest, prepare.md
   Harbor Town/
     ...
+  skills.json      # perícias shared by all maps, prepare.md
 ```
 
 | Decision | Why |

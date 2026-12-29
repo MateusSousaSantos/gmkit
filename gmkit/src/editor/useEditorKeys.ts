@@ -1,8 +1,10 @@
 // Keyboard shortcuts (design/editor-state.md, Selections and keys): keys become editor events;
-// undo, redo and deletes are map edits, run here before the event.
+// deletes are map edits, run here before the event. Save, undo and redo work in every mode (modes/useMapKeys.ts).
 import { useEffect, useRef } from "react";
 import { api } from "../map/api";
 import type { MapMirror } from "../map/mirror";
+import { VIEW_KEYS } from "../modes/ViewToggles";
+import { isTyping } from "../modes/useMapKeys";
 import type { EditorEvent, EditorState } from "./state";
 
 /** Plain-key shortcuts (no Ctrl, no Shift). */
@@ -22,20 +24,7 @@ const KEYS: Record<string, EditorEvent> = {
   m: { type: "target", target: "barrier" },
   s: { type: "snap" },
 };
-const SHIFT_KEYS: Record<string, EditorEvent> = {
-  l: { type: "view", flag: "lighting" },
-  r: { type: "view", flag: "roofs" },
-  g: { type: "view", flag: "grid" },
-  f: { type: "view", flag: "effects" },
-  m: { type: "view", flag: "barrier" },
-  t: { type: "view", flag: "crowns" },
-};
-
-/** True while keys belong to the focused field. Sliders and color inputs don't count: they take no letters. */
-export function isTyping(target: EventTarget | null) {
-  if (target instanceof HTMLInputElement) return target.type !== "range" && target.type !== "color";
-  return target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
-}
+const SHIFT_KEYS: Record<string, EditorEvent> = Object.fromEntries(Object.entries(VIEW_KEYS).map(([key, flag]) => [key, { type: "view", flag }]));
 
 export function useEditorKeys(
   state: EditorState,
@@ -62,13 +51,10 @@ export function useEditorKeys(
     };
 
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target)) return;
-      const { state, dispatch, run } = ref.current;
+      if (e.ctrlKey || isTyping(e.target)) return;
+      const { state, dispatch } = ref.current;
       const key = e.key.toLowerCase();
-      if (e.ctrlKey && key === "z") run(e.shiftKey ? api.redo() : api.undo());
-      else if (e.ctrlKey && key === "y") run(api.redo());
-      else if (e.ctrlKey) return;
-      else if ((e.shiftKey ? SHIFT_KEYS : KEYS)[key]) {
+      if ((e.shiftKey ? SHIFT_KEYS : KEYS)[key]) {
         // Holding a key is one press: a repeat would toggle, or drop Rectangle for the free brush.
         if (!e.repeat) dispatch((e.shiftKey ? SHIFT_KEYS : KEYS)[key]);
       }
@@ -83,13 +69,6 @@ export function useEditorKeys(
       // A slider commits on key up; the shortcut's key up must not reach it.
       if (e.target instanceof HTMLInputElement) e.target.blur();
     };
-    // A mouse-clicked button or a picked option gives focus back, so Space (pan) doesn't press the
-    // button again and letters don't change the select. The layer grip keeps it: Space lifts the layer.
-    const onClick = (e: MouseEvent) => {
-      const button = e.detail > 0 && e.target instanceof Element ? e.target.closest("button") : null;
-      if (button && !button.classList.contains("grip")) button.blur();
-    };
-    const onChange = (e: Event) => e.target instanceof HTMLSelectElement && e.target.blur();
     const onAlt = (e: KeyboardEvent) => {
       if (e.key !== "Alt") return;
       e.preventDefault();
@@ -100,15 +79,11 @@ export function useEditorKeys(
     window.addEventListener("keydown", onAlt);
     window.addEventListener("keyup", onAlt);
     window.addEventListener("blur", onBlur);
-    window.addEventListener("click", onClick, true);
-    window.addEventListener("change", onChange);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keydown", onAlt);
       window.removeEventListener("keyup", onAlt);
       window.removeEventListener("blur", onBlur);
-      window.removeEventListener("click", onClick, true);
-      window.removeEventListener("change", onChange);
     };
   }, [mirror]);
 }

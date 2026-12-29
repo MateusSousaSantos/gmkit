@@ -1,0 +1,406 @@
+/* Prepare mode (design/prepare.md). The card is one flat table: a dark accent header, then colored rows. */
+.points .light-card .tag {
+  margin-left: auto;
+}
+
+.points-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.points-list b {
+  width: 3ch;
+  text-align: center;
+}
+
+.points-list .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Points under their area, like props under their layer (design/prepare.md, Points by area). */
+.points .head-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.point-area > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 20px;
+}
+
+.point-area .area-row {
+  min-height: 24px;
+  font-size: 13px;
+}
+
+.point-area .area-row .chevron {
+  flex: none;
+  width: 14px;
+  padding: 0;
+  opacity: 1;
+}
+
+.point-area .count,
+.point-area .no-area .name {
+  color: #8b8f98;
+}
+
+.point-area .rename {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  background: #1b1d22;
+  border: 1px solid #8ab4ff;
+  border-radius: 4px;
+}
+
+.point-area.drop > .area-row {
+  outline: 1px solid #8ab4ff;
+  outline-offset: -1px;
+}
+
+.no-point {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.point-card {
+  --head: #1d3152;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.point-card table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: #15171b;
+}
+
+.point-card .skill-col {
+  width: 104px;
+}
+
+.point-card .dt-col {
+  width: 40px;
+}
+
+.point-card td {
+  position: relative;
+  padding: 6px 10px;
+  background: var(--row);
+  border: 1px solid #1b1d2288;
+  vertical-align: middle;
+}
+
+.point-card td:first-child {
+  border-left: 0;
+}
+
+.point-card td:last-child {
+  border-right: 0;
+}
+
+.point-card .top {
+  --row: var(--head);
+  color: #dbe3f0;
+}
+
+.point-card .top td {
+  border: 0;
+}
+
+.point-card .heading {
+  display: grid;
+  grid-template-columns: 1fr 44px;
+  gap: 8px;
+}
+
+.point-card .cols th {
+  padding: 0 10px 5px;
+  background: var(--head);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.point-card .cols th:first-child {
+  text-align: right;
+}
+
+.point-card .cols th:nth-child(2) {
+  padding: 0 0 5px;
+  text-align: center;
+}
+
+.point-card .name {
+  text-align: right;
+  font-weight: 600;
+}
+
+.point-card td.dt {
+  padding: 6px 0;
+}
+
+.point-card .tools-band,
+.point-card .tool {
+  --row: #4a74a3;
+  color: #fff;
+}
+
+.point-card .tools-band th {
+  padding: 4px;
+  background: var(--row);
+  border-top: 1px solid #1b1d2288;
+  font-weight: 600;
+}
+
+.point-card .notes {
+  --row: #c4c1bb;
+}
+
+/* Text edited where it is read: looks like text until the cursor is in it. */
+.edit-text {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  resize: none;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  background: none;
+  border: 0;
+  outline: 0;
+}
+
+.edit-text::placeholder {
+  color: inherit;
+  font-weight: 400;
+  opacity: 0.55;
+}
+
+.edit-text:focus {
+  box-shadow: 0 1px 0 currentColor;
+}
+
+.edit-text.title {
+  margin-bottom: 2px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.edit-text.number {
+  font-size: 22px;
+  line-height: 1.1;
+  font-weight: 700;
+  text-align: right;
+  color: #fff;
+}
+
+.point-card .dt .edit-text {
+  text-align: center;
+}
+
+.point-card .pick {
+  padding: 0;
+  font: inherit;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* + DT and + File sit on the bottom edge of their column while the row is hovered, so nothing shifts. */
+.edge-add {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: -11px;
+  transform: translateX(-50%);
+  padding: 0 7px;
+  background: #1d3152;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.edge-add:hover {
+  background: #2b477a;
+}
+
+.cut {
+  padding: 2px;
+  line-height: 0;
+  background: none;
+  color: inherit;
+  border-radius: 2px;
+}
+
+.cut:hover {
+  background: #0003;
+}
+
+td > .cut {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
+/* Kept out of the way until wanted, but reachable with Tab. */
+.edge-add,
+.cut {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.point-card tbody:hover .edge-add,
+.point-card tr:hover > td > .cut,
+.handout:hover .cut,
+.edge-add:focus-visible,
+.cut:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.handout {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.handout .link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+}
+
+.handout .link svg {
+  flex: none;
+}
+
+.handout .link span {
+  overflow-wrap: anywhere;
+}
+
+.dialog.handout-dialog {
+  width: auto;
+  max-width: 90vw;
+}
+
+.handout-dialog img {
+  display: block;
+  max-width: 100%;
+  max-height: 75vh;
+}
+
+.add-row {
+  position: relative;
+  margin-top: 10px;
+}
+
+.add-row > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 28px;
+  font-size: 13px;
+  background: #2c2f36;
+  border: 1px solid #4a4f59;
+}
+
+.add-row > button:hover {
+  border-color: #8ab4ff;
+}
+
+.card-menu {
+  position: absolute;
+  z-index: 3;
+  padding: 4px 0;
+  background: #1b1d22;
+  color: #e6e6e6;
+  border: 1px solid #4a4f59;
+  border-radius: 4px;
+  box-shadow: 0 6px 16px #0008;
+  font-weight: 400;
+}
+
+.card-menu button[role="menuitem"] {
+  flex: 1;
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+  border-radius: 0;
+}
+
+.card-menu button[role="menuitem"]:hover {
+  background: #3a4a66;
+}
+
+.add-row .card-menu {
+  bottom: 32px;
+  left: 50%;
+  width: 150px;
+  transform: translateX(-50%);
+}
+
+.skill-menu {
+  top: calc(100% - 4px);
+  left: 10px;
+  width: 210px;
+}
+
+.skill-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+}
+
+.skill-item input[type="color"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.skill-item input:not([type="color"]) {
+  flex: 1;
+  min-width: 0;
+  margin: 4px 0;
+  padding: 3px 6px;
+  font: inherit;
+  color: inherit;
+  background: #25282e;
+  border: 1px solid #383c44;
+  border-radius: 4px;
+}

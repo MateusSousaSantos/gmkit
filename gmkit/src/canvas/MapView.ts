@@ -23,6 +23,8 @@ import { TreePass } from "./trees";
 import { Wind } from "./wind";
 import { FLAT_NORMAL } from "./normals";
 import { BarrierPass } from "./barrier";
+import { PointMarkers } from "./points";
+import type { PointStyle } from "./points";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -232,6 +234,12 @@ interface Range {
   y1: number;
 }
 
+/** Where the view looks: the world point at its center (tiles) and the zoom. */
+export interface Camera {
+  center: [number, number];
+  zoom: number;
+}
+
 /** Pixi scene for the map: camera, dual grid chunks, grid, hover, edge overlay. See design/rendering.md. */
 export class MapView {
   private world = new Container();
@@ -256,6 +264,10 @@ export class MapView {
   private gizmosDirty = true;
   private selectedObject: ObjectId | null = null;
   private propTextures: PropTextures;
+  /** Points of interest, in screen px over the whole map (design/prepare.md). */
+  private points = new PointMarkers();
+  /** The camera last set, and where it put the world. */
+  private placed: { camera: Camera; x: number; y: number } | null = null;
   /** A prop being dragged in from the Props tab. */
   private ghostSprite = new Sprite({ anchor: 0.5, alpha: 0.7, visible: false });
   private ghost: MapObject | null = null;
@@ -273,6 +285,7 @@ export class MapView {
   private areaOverlay = new Graphics();
   private showAreas = false;
   private selectedArea: AreaId | null = null;
+  private areasFilled = true;
   private overlayDirty = true;
   private overlayVersion = -1;
   /** Visible chunk range and zoom at the last redraw. */
@@ -309,7 +322,7 @@ export class MapView {
     this.grass = new GrassPass(app, mirror, this.wind, () => (this.grassDirty = true));
     // Glow particles are unlit, under roofs; weather and then the fog barrier are over everything but the editor's overlays.
     this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.barrier.sprite, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
-    app.stage.addChild(this.world);
+    app.stage.addChild(this.world, this.points.container);
     this.world.scale.set(ZOOM_START);
     this.moveCamera(app.screen.width / 2, app.screen.height / 2);
     this.hover.visible = false;
@@ -396,7 +409,7 @@ export class MapView {
     const s = Math.min(width / bw, height / bh);
     const frame = new Rectangle(Math.floor((width - bw * s) / 2), Math.floor((height - bh * s) / 2), Math.ceil(bw * s), Math.ceil(bh * s));
     const camera = { x: this.world.x, y: this.world.y, scale: this.world.scale.x };
-    const overlays = [this.lightPass.sprite, this.particles.glow, this.weather.sprite, this.barrier.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite];
+    const overlays = [this.lightPass.sprite, this.particles.glow, this.weather.sprite, this.barrier.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite, this.points.container];
     const shown = overlays.map((c) => c.visible);
     let canvas;
     try {
@@ -445,6 +458,7 @@ export class MapView {
     this.grass.destroy();
     this.trees.destroy();
     this.propTextures.destroy();
+    this.points.destroy();
   }
 
   // Camera ------------------------------------------------------------------
@@ -471,6 +485,28 @@ export class MapView {
     this.camera = [x, y];
     const r = this.app.renderer.resolution;
     this.world.position.set(Math.round(x * r) / r, Math.round(y * r) / r);
+  }
+
+  getCamera(): Camera {
+    const { x, y, scale } = this.world;
+    // Not moved since it was set: rounding would shift it a little on every switch of modes.
+    if (this.placed && this.placed.x === x && this.placed.y === y && this.placed.camera.zoom === scale.x) return this.placed.camera;
+    const { width, height } = this.app.screen;
+    return { center: this.screenToWorld(width / 2, height / 2), zoom: scale.x };
+  }
+
+  setCamera(camera: Camera) {
+    const { center: [x, y], zoom } = camera;
+    const { width, height } = this.app.screen;
+    this.world.scale.set(zoom);
+    this.moveCamera(width / 2 - x * TILE_SIZE * zoom, height / 2 - y * TILE_SIZE * zoom);
+    this.placed = { camera, x: this.world.x, y: this.world.y };
+    this.dirty = true;
+  }
+
+  /** Brings a world point (tiles) to the middle, at the same zoom. */
+  centerOn(center: [number, number]) {
+    this.setCamera({ center, zoom: this.world.scale.x });
   }
 
   panBy(dx: number, dy: number) {
@@ -613,7 +649,26 @@ export class MapView {
   /** Radius rings and the outline are shown for the selected object only. */
   setSelectedObject(selected: ObjectId | null) {
     this.selectedObject = selected;
+    this.points.selected = selected;
     this.gizmosDirty = true;
+  }
+
+  setPointStyle(style: PointStyle) {
+    this.points.style = style;
+    this.gizmosDirty = true;
+  }
+
+  /** Shows the badge of a point being dragged in: on `object`, at its corner if it has a sprite. */
+  setPointGhost(object: MapObject | null) {
+    this.points.ghost = object && { ...object, id: -1 };
+    this.gizmosDirty = true;
+  }
+
+  /** Where an object's point badge goes, screen px. */
+  private pointAnchor(o: MapObject) {
+    const s = this.world.scale.x * TILE_SIZE;
+    const corners = this.handles(o)?.corners ?? [o.pos];
+    return { x: Math.max(...corners.map((c) => c[0])) * s + this.world.x, y: Math.min(...corners.map((c) => c[1])) * s + this.world.y, corner: !!o.sprite };
   }
 
   /** An object's image size in tiles, before its scale; null without a sprite. */
@@ -621,8 +676,12 @@ export class MapView {
     return o.sprite ? this.propTextures.size(o.sprite) : null;
   }
 
-  /** The topmost object under the screen point on a visible layer: light icons first, then sprites. */
+  /** The topmost object under the screen point: point badges first (also of hidden layers), then light icons
+   * and sprites of visible layers. */
   objectAt(sx: number, sy: number): { layer: LayerMirror; object: MapObject; icon: boolean } | null {
+    const point = this.points.at(sx, sy);
+    const [layer, object] = point === null ? [] : [this.mirror.objectLayer(point), this.mirror.object(point)];
+    if (layer && object) return { layer, object, icon: true };
     const s = this.world.scale.x * TILE_SIZE;
     const [wx, wy] = this.screenToWorld(sx, sy);
     const top = [...this.mirror.layers].reverse().filter((l) => l.visible);
@@ -737,6 +796,7 @@ export class MapView {
 
   private drawGizmos() {
     this.gizmosDirty = false;
+    this.points.update(this.mirror.allObjects().map(({ object }) => object), (o) => this.pointAnchor(o));
     const g = this.gizmos.clear();
     const px = 1 / this.world.scale.x; // one screen pixel in world units
     const ghost = this.lightPass.ghost;
@@ -793,8 +853,9 @@ export class MapView {
 
   // Areas and roofs ------------------------------------------------------------
 
-  /** Editor overlay of areas in their colors; the selected one is outlined in white. */
-  setAreaOverlay(on: boolean, selected: AreaId | null) {
+  /** Editor overlay of areas in their colors, or only their outlines; the selected one is outlined in white. */
+  setAreaOverlay(on: boolean, selected: AreaId | null, filled: boolean) {
+    this.areasFilled = filled;
     this.showAreas = on;
     this.selectedArea = selected;
     this.areaOverlay.visible = on;
@@ -1215,7 +1276,7 @@ export class MapView {
     if (this.showAreas && (this.overlayDirty || this.overlayVersion !== this.mirror.shapeVersion)) {
       this.overlayDirty = false;
       this.overlayVersion = this.mirror.shapeVersion;
-      drawAreaOverlay(this.areaOverlay, this.mirror, this.selectedArea, 1 / this.world.scale.x);
+      drawAreaOverlay(this.areaOverlay, this.mirror, this.selectedArea, 1 / this.world.scale.x, this.areasFilled);
     }
     const time = performance.now() / 1000;
     const dt = this.app.ticker.deltaMS / 1000;

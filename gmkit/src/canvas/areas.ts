@@ -22,6 +22,16 @@ export function* areaRuns(mirror: MapMirror): Generator<[number, number, number,
   }
 }
 
+/** Middle of the box around an area and its rooms, tiles; null without cells. */
+export function areaCenter(mirror: MapMirror, id: AreaId): [number, number] | null {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y, w, a] of areaRuns(mirror)) {
+    if (a !== id && mirror.area(a)?.parent !== id) continue;
+    [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x + w), Math.max(y1, y + 1)];
+  }
+  return x0 === Infinity ? null : [(x0 + x1) / 2, (y0 + y1) / 2];
+}
+
 /** Two lights added, each 0xRRGGBB, channels capped at full. */
 export const addLight = (a: number, b: number) =>
   [16, 8, 0].reduce((sum, s) => sum | (Math.min(255, ((a >> s) & 255) + ((b >> s) & 255)) << s), 0);
@@ -146,10 +156,10 @@ const DASH = 5;
 const GAP = HALF / 2 - DASH;
 
 /**
- * Fills every area in its color and outlines where it ends (walls included): solid where light stops,
+ * Fills every area in its color (if `filled`) and outlines where it ends (walls included): solid where light stops,
  * dashed across openings (windows, open doors, gaps between walls). The selected area's border is thicker and white.
  */
-export function drawAreaOverlay(g: Graphics, mirror: MapMirror, selected: AreaId | null, px: number) {
+export function drawAreaOverlay(g: Graphics, mirror: MapMirror, selected: AreaId | null, px: number, filled = true) {
   g.clear();
   const colors = areaColors(mirror);
   const { runs, at } = areaShape(mirror);
@@ -162,7 +172,7 @@ export function drawAreaOverlay(g: Graphics, mirror: MapMirror, selected: AreaId
     for (const o of [GAP / 2, GAP / 2 + DASH + GAP]) lines.push(ax + dx * o, ay + dy * o, ax + dx * (o + DASH), ay + dy * (o + DASH));
   };
   for (const [hx, hy, w, a] of runs) {
-    g.rect(hx * HALF, hy * HALF, w * HALF, HALF).fill({ color: colors.get(a) ?? 0xffffff, alpha: 0.35 });
+    if (filled) g.rect(hx * HALF, hy * HALF, w * HALF, HALF).fill({ color: colors.get(a) ?? 0xffffff, alpha: 0.35 });
     let lines = borders.get(a);
     if (!lines) borders.set(a, (lines = []));
     if (at(hx - 1, hy) !== a) piece(lines, false, hx, hy);
@@ -175,7 +185,7 @@ export function drawAreaOverlay(g: Graphics, mirror: MapMirror, selected: AreaId
   for (const [a, lines] of borders) {
     for (let i = 0; i < lines.length; i += 4) g.moveTo(lines[i], lines[i + 1]).lineTo(lines[i + 2], lines[i + 3]);
     const sel = a === selected;
-    g.stroke({ color: sel ? 0xffffff : (colors.get(a) ?? 0xffffff), alpha: sel ? 1 : 0.9, width: (sel ? 3 : 1.5) * px });
+    g.stroke({ color: sel ? 0xffffff : (colors.get(a) ?? 0xffffff), alpha: sel ? 1 : 0.9, width: (sel ? 3 : filled ? 1.5 : 2) * px });
   }
 }
 

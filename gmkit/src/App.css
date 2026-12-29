@@ -1191,6 +1191,13 @@ button.object-button.on {
   background: var(--area-color);
 }
 
+/* An area with no cells: only a name to group points (design/prepare.md). */
+.area-row .swatch-dot.empty {
+  box-sizing: border-box;
+  background: none;
+  border: 1.5px dashed var(--area-color);
+}
+
 .area-row .name {
   flex: 1;
   overflow: hidden;
@@ -1573,4 +1580,21 @@ button.cell-tool.erase.on {
   color: #ff8a80;
   border-color: #ff8a80;
   background-color: #5a3034;
+}
+
+/* The mode buttons and the mode's own items in the top bar (design/modes.md). */
+.modes,
+.mode-items {
+  display: flex;
+  gap: 4px;
+}
+
+.mode-items:not(:empty) {
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid #33363d;
+}
+
+.topbar .modes button.on {
+  color: #e6e6e6;
 }

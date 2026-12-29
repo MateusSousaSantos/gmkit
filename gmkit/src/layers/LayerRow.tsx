@@ -10,6 +10,7 @@ import {
   GripVertical,
   Lock,
   LockOpen,
+  Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -281,8 +282,10 @@ function ObjectRow({
         />
       ) : light ? (
         <span className="dot" />
-      ) : (
+      ) : o.particles ? (
         <Sparkles size={12} className="fx-icon" />
+      ) : (
+        <Search size={12} className="fx-icon" />
       )}
       <span className="name">
         {objectName(

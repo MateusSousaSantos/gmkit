@@ -31,6 +31,7 @@ struct Map { ..., areas: Vec<Area>, area_cells: HashMap<ChunkCoord, AreaChunk>, 
 | Base light `Sky { share }` by default, `Own` as an option (Mateus 2026-12-17) | Interiors darken with the day by themselves (a cellar is 0 %); magical darkness or a lit tavern still get a fixed color. |
 | `covered` on by default, off for zones that only change the base light | A canopy is a covered area; a sunlit courtyard at night is an uncovered one with its own light. |
 | Roof is a library terrain, not a layer terrain | Roofs belong to no layer. Dual-grid autotiling over the area's cells gives roof edges that follow its shape. Placeholder color when the atlas has no art. |
+| An area may have no cells at all: then it only groups points of interest ([prepare.md](prepare.md#points-by-area)) | One list of places for the GM, drawn on the map or not. |
 | Areas are plain data after creation | Wall edits never change them, so hand edits survive. |
 
 ### Outline

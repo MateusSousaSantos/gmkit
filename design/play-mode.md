@@ -15,9 +15,9 @@ struct Token { id, name, asset, pos: Vec2, size: u8 /* tiles */, kind: Pc | Npc,
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Editor
-  Editor --> Play: Start session
-  Play --> Editor: End session
+  [*] --> Prepare
+  Prepare --> Play: Start session
+  Play --> Prepare: End session
   state Play {
     [*] --> Running
     Running --> Paused: GM pauses (players frozen)
@@ -25,7 +25,7 @@ stateDiagram-v2
   }
 ```
 
-Editor tools stay available to the GM during play (live edits are just commands).
+Play will be one more [map mode](modes.md) beside Edit and [Prepare](prepare.md). Editor tools stay available to the GM during play (live edits are just commands).
 
 ## Moving a token
 

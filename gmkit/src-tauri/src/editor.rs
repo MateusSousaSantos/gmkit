@@ -454,8 +454,66 @@ mod tests {
             sprite: Some("builtin:props/torch".into()),
             light: Some(ObjLight { offset: (0.0, -0.3), bright: 9.0, dim: 8.0, color: 0xffb060, intensity: 1.0, anim: LightAnim::Flicker, shadows: true, on: true }),
             particles: None,
+            point: None,
             blocks_light: true,
         }
+    }
+
+    #[test]
+    fn points_number_themselves_and_ignore_the_lock() {
+        use crate::map::{Check, MapObject, Point, PointSkill, PointTool};
+        let mut ed = Editor::new(crate::map::test_terrains());
+        let edit = |old: Option<&MapObject>, new: Option<MapObject>| Command::EditObject { layer: 1, index: 99, old: old.cloned(), new };
+        let prop = match ed.apply(edit(None, Some(torch()))).unwrap() {
+            Some(Command::EditObject { new: Some(o), .. }) => o,
+            _ => panic!("added"),
+        };
+        ed.map.layers[0].locked = true;
+
+        // A prop on a locked layer can be described and named, not moved or deleted.
+        let described = MapObject { name: Some("Braços".into()), point: Some(Point::default()), ..prop.clone() };
+        ed.apply(edit(Some(&prop), Some(described))).unwrap();
+        let described = ed.map.layers[0].objects[0].clone();
+        assert_eq!(described.point.as_ref().unwrap().number, 1);
+        assert!(ed.apply(edit(Some(&described), Some(MapObject { pos: (9.0, 9.0), ..described.clone() }))).is_err());
+        assert!(ed.apply(edit(Some(&described), None)).is_err());
+        // What the caller says was there doesn't open the lock.
+        let fake = MapObject { sprite: None, light: None, ..described.clone() };
+        assert!(ed.apply(edit(Some(&fake), None)).is_err(), "the map's own object counts");
+        assert!(ed.apply(edit(Some(&fake), Some(fake.clone()))).is_err(), "can't strip a locked prop");
+
+        // A bare point can be added, moved and deleted there.
+        let bare = MapObject { sprite: None, light: None, id: 0, name: Some("Rosto".into()), point: Some(Point::default()), ..torch() };
+        ed.apply(edit(None, Some(bare.clone()))).unwrap();
+        let placed = ed.map.layers[0].objects[1].clone();
+        assert_eq!(placed.point.as_ref().unwrap().number, 2, "next number");
+        let mut full = placed.clone();
+        full.pos = (4.0, 4.0);
+        let skill = |checks| PointSkill { name: " Medicina ".into(), checks };
+        *full.point.as_mut().unwrap() = Point {
+            number: 2,
+            summary: "Olhos abertos".into(),
+            skills: vec![skill(vec![Check { dt: Some(8), info: "a".into() }, Check { dt: None, info: String::new() }]), skill(vec![])],
+            tools: vec![PointTool { name: "EMF".into(), info: "b".into(), files: vec!["a.mp3".into()] }],
+            notes: "c".into(),
+            area: Some(7),
+        };
+        ed.apply(edit(Some(&placed), Some(full.clone()))).unwrap();
+        let now = ed.map.layers[0].objects[1].clone();
+        assert_eq!((now.pos, now.point.as_ref().unwrap().skills.len(), now.point.as_ref().unwrap().skills[0].name.as_str()), ((4.0, 4.0), 1, "Medicina"));
+        full.point.as_mut().unwrap().tools[0].files = vec!["../map.ron".into()];
+        assert!(ed.apply(edit(Some(&now), Some(full))).is_err(), "files stay in the handouts folder");
+
+        let dir = std::env::temp_dir().join("gmkit-test-points");
+        ed.save(&dir).unwrap();
+        let mut loaded = Editor::new(crate::map::test_terrains());
+        loaded.load(&dir).unwrap();
+        assert_eq!(loaded.map.layers[0].objects, ed.map.layers[0].objects);
+
+        ed.apply(edit(Some(&now), None)).unwrap();
+        assert_eq!(ed.map.layers[0].objects.len(), 1);
+        ed.undo();
+        assert_eq!(ed.map.layers[0].objects[1], now);
     }
 
     #[test]

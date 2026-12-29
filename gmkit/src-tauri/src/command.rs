@@ -260,10 +260,14 @@ impl Command {
             }
             Self::EditObject { layer, index, old, new } => {
                 let target = map.layer(layer).ok_or("unknown layer")?;
-                if target.locked {
+                let mut new = new.map(clean_object).transpose()?;
+                let current = old.as_ref().and_then(|o| target.object_index(o.id)).map(|i| &target.objects[i]);
+                if target.locked && !only_describes(current, new.as_ref()) {
                     return Err("layer is locked".into());
                 }
-                let new = new.map(clean_object).transpose()?;
+                if let Some(p) = new.as_mut().and_then(|o| o.point.as_mut()).filter(|p| p.number == 0) {
+                    p.number = map.next_point_number();
+                }
                 match (old, new) {
                     (None, None) => return Ok(None),
                     (None, Some(mut o)) => {
@@ -541,8 +545,8 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
     if !finite {
         return Err("object has a bad position, rotation or scale".into());
     }
-    if o.sprite.is_none() && o.light.is_none() && o.particles.is_none() {
-        return Err("an object needs a sprite, a light or particles".into());
+    if o.sprite.is_none() && o.light.is_none() && o.particles.is_none() && o.point.is_none() {
+        return Err("an object needs a sprite, a light, particles or a point".into());
     }
     o.name = o.name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     o.rotation = o.rotation.rem_euclid(360.0);
@@ -567,7 +571,25 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
         p.density = p.density.clamp(0.0, 1.0);
         p.tint = p.tint.map(|c| c & 0xffffff);
     }
+    if let Some(p) = &mut o.point {
+        if p.tools.iter().flat_map(|t| &t.files).any(|f| !crate::maps::plain_file_name(f)) {
+            return Err("point has a bad file name".into());
+        }
+        // A skill's block is its rows: without any there is nothing to show.
+        p.skills.retain(|s| !s.checks.is_empty());
+        p.skills.iter_mut().for_each(|s| s.name = s.name.trim().to_owned());
+        p.tools.iter_mut().for_each(|t| t.name = t.name.trim().to_owned());
+    }
     Ok(o)
+}
+
+/// Whether an object edit only writes about the map: a bare point, or an object whose name and point alone
+/// change. A layer's lock allows it (design/prepare.md).
+fn only_describes(old: Option<&MapObject>, new: Option<&MapObject>) -> bool {
+    match (old, new) {
+        (Some(o), Some(n)) if !o.bare_point() => *o == MapObject { name: o.name.clone(), point: o.point.clone(), ..n.clone() },
+        _ => [old, new].into_iter().flatten().all(MapObject::bare_point),
+    }
 }
 
 /// One change per place, with what grows there now as `old`; places that stay the same are dropped.

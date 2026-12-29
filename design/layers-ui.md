@@ -29,7 +29,7 @@ flowchart TD
 
 | Decision | Why |
 |---|---|
-| New `src/layers/LayersPanel.tsx` and `LayerRow.tsx`; App passes `mirror`, `layers`, `layerId` and `setLayerId` | App.tsx is already long. The panel owns everything about layers. |
+| New `src/layers/LayersPanel.tsx` and `LayerRow.tsx`; the edit screen passes `mirror`, `layers`, `layerId` and `setLayerId` | The screen is already long. The panel owns everything about layers. |
 | Every card is one line; the selected layer's opacity sits in the footer beside Add/Remove (2026-12-16, Mateus) | Cards stay slim, so the props listed under a layer don't jump down when it is selected and are easier to see and drag. |
 | Lock and eye icons show on hover and on the selected card. A hidden or locked layer always shows its icon | Off states must be visible at a glance, or people paint on a layer they can't see. |
 | Icons from `lucide-react` | Tree-shaken, about 1 KB per icon. Avoids hand-drawn SVGs in the code. |

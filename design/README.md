@@ -32,7 +32,8 @@ flowchart LR
 ```mermaid
 flowchart LR
   Home[Homepage: list / create maps] --> Editor[Map editor: tiles, props, lighting]
-  Editor --> Play{Play mode}
+  Editor <--> Prepare[Prepare: points of interest]
+  Prepare --> Play{Play mode}
   Play --> Screen[Second screen]
   Play --> Host[Host server]
 ```
@@ -46,6 +47,7 @@ flowchart LR
 | [map-settings.md](map-settings.md) | Map-wide settings (name, seed, noise strength, time of day, ambient light) and their panel |
 | [dual-grid.md](dual-grid.md) | Terrain tiles: data grid vs display grid, 16-tile atlases |
 | [library.md](library.md) | Shared tile/image library: built-in and imported art, ids, loading |
+| [modes.md](modes.md) | Map modes (Edit, Prepare, more later): the shared shell and how to add one |
 | [editor-tools.md](editor-tools.md) | Top bar, toolbar tools, no-tool state, sidebar layout |
 | [editor-state.md](editor-state.md) | Editor state machine: tool, draw target, tab, selections, shortcuts |
 | [walls.md](walls.md) | Thick wall terrains, edge walls and singles, blocking edges |
@@ -65,5 +67,6 @@ flowchart LR
 | [trees.md](trees.md) | Trees: spacing, crowns and trunks, shadows |
 | [areas.md](areas.md) | Areas: indoor ambient, roofs, room detection |
 | [tile-variety.md](tile-variety.md) | Breaking up repeated tiles: noise tint, tile variants |
+| [prepare.md](prepare.md) | Prepare mode: points of interest, skills, handout files |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |
 | [networking.md](networking.md) | Second screen window, local server, join flow |

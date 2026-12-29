@@ -8,6 +8,8 @@ import type { MapObject, ObjectId } from "./map/types";
 interface Props {
   mirror: MapMirror;
   object: MapObject;
+  /** Prepare mode: no deleting, and no adding or removing of its light or effect (design/prepare.md). */
+  fixed?: boolean;
   onSelect(id: ObjectId | null): void;
   run(p: Promise<unknown>): void;
   onClose(): void;
@@ -20,7 +22,7 @@ let lastPlace: [number, number] | null = null;
  * The selected object's options in a window dragged by its title bar (design/hierarchy.md, Selection
  * and tabs). It follows the selection and always stays whole inside the app.
  */
-export function ObjectWindow({ mirror, object, onSelect, run, onClose }: Props) {
+export function ObjectWindow({ mirror, object, fixed, onSelect, run, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState(lastPlace);
   const grab = useRef<[number, number] | null>(null);
@@ -64,7 +66,7 @@ export function ObjectWindow({ mirror, object, onSelect, run, onClose }: Props) 
         </button>
       </header>
       <div className="body">
-        <ObjectInspector key={object.id} mirror={mirror} id={object.id} onSelect={onSelect} run={run} />
+        <ObjectInspector key={object.id} mirror={mirror} id={object.id} fixed={fixed} onSelect={onSelect} run={run} />
       </div>
     </div>
   );

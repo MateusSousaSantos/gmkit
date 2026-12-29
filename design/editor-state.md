@@ -1,6 +1,6 @@
 # Editor state
 
-What the user is doing in the editor (tool, draw target, open tab, selections) is one state machine in `src/editor/state.ts`: a typed reducer driven by events. Components and shortcuts only send events; behaviour rules from [editor-tools.md](editor-tools.md) live in one place.
+What the user is doing in Edit mode ([modes.md](modes.md)) (tool, draw target, open tab, selections) is one state machine in `src/editor/state.ts`: a typed reducer driven by events. Components and shortcuts only send events; behaviour rules from [editor-tools.md](editor-tools.md) live in one place.
 
 | Decision | Why |
 |---|---|
@@ -69,7 +69,7 @@ stateDiagram-v2
 | X | Moves the hinges of the door under the pointer, while placing doors or with no tool ([openings.md](openings.md#editing)) |
 | S | Snap toggle, only while the target is Props, Lights or Effects |
 | Shift+L, Shift+R, Shift+G, Shift+F, Shift+M, Shift+T | Lighting preview, roofs, grid, effects (particles and weather), fog barrier, tree crowns |
-| Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S, Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Save, undo, redo; in every mode (`modes/useMapKeys.ts`) |
 
 | Decision | Why |
 |---|---|

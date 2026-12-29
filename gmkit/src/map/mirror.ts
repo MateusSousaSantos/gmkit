@@ -85,6 +85,7 @@ export class MapMirror {
   playChunks = new Map<string, Uint32Array>();
   /** Bumped when the playable area changes. */
   playVersion = 0;
+  private drawn: { version: number; ids: Set<AreaId> } | null = null;
   private listeners = new Set<MirrorListener>();
 
   subscribe(l: MirrorListener) {
@@ -282,6 +283,17 @@ export class MapMirror {
     return this.areas.filter((a) => a.parent === id);
   }
 
+  /** Areas that have cells, their own or a room's. One without is only a name to group points of interest (design/prepare.md). */
+  drawnAreas(): Set<AreaId> {
+    if (this.drawn?.version !== this.shapeVersion) {
+      const ids = new Set<AreaId>();
+      for (const chunk of this.areaChunks.values()) for (const a of chunk) if (a !== null) ids.add(a);
+      for (const a of this.areas) if (a.parent !== null && ids.has(a.id)) ids.add(a.parent);
+      this.drawn = { version: this.shapeVersion, ids };
+    }
+    return this.drawn.ids;
+  }
+
   areaAt(x: number, y: number): AreaId | null {
     const { key, index } = splitTile(x, y);
     return this.areaChunks.get(key)?.[index] ?? null;
@@ -455,9 +467,12 @@ export function lightOf(o: MapObject): Light | null {
   return { ...light, id: o.id, pos: objectPoint(o, offset), hidden: o.hidden };
 }
 
-/** An object's display name: its own, the prop's, the effect's, or "Light <id>". */
+/** Only a point of interest: a described place without a prop, light or effect (design/prepare.md). */
+export const barePoint = (o: Pick<MapObject, "sprite" | "light" | "particles" | "point">) => !!o.point && !o.sprite && !o.light && !o.particles;
+
+/** An object's display name: its own, the prop's, the effect's, "Light <id>" or "Point <number>". */
 export function objectName(o: MapObject, propName?: string, effectName?: string) {
-  return o.name ?? propName ?? (o.sprite ? "Prop" : o.light ? `Light ${o.id}` : (effectName ?? `Effect ${o.id}`));
+  return o.name ?? propName ?? (o.sprite ? "Prop" : o.light ? `Light ${o.id}` : o.particles ? (effectName ?? `Effect ${o.id}`) : `Point ${o.point?.number ?? ""}`);
 }
 
 /** Clear, calm weather (design/weather.md). */

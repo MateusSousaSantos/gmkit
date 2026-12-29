@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import App from "../App";
+import { MapScreen } from "../modes/MapScreen";
 import { api } from "../map/api";
 import { Home } from "./Home";
 import { Welcome } from "./Welcome";
 import "./home.css";
 
-type Screen = "loading" | "welcome" | "home" | "editor";
+type Screen = "loading" | "welcome" | "home" | "map";
 
-/** Picks the screen (design/home.md): the welcome screen until a maps folder is chosen, then home, then the editor. */
+/** Picks the screen (design/home.md): the welcome screen until a maps folder is chosen, then home, then the open map. */
 export function Root() {
   const [screen, setScreen] = useState<Screen>("loading");
   const [mapsDir, setMapsDir] = useState<string | null>(null);
@@ -30,8 +30,8 @@ export function Root() {
     case "welcome":
       return <Welcome onChosen={chose} />;
     case "home":
-      return <Home mapsDir={mapsDir!} onChangeFolder={chose} onOpen={() => setScreen("editor")} />;
-    case "editor":
-      return <App onHome={() => setScreen("home")} />;
+      return <Home mapsDir={mapsDir!} onChangeFolder={chose} onOpen={() => setScreen("map")} />;
+    case "map":
+      return <MapScreen onHome={() => setScreen("home")} />;
   }
 }

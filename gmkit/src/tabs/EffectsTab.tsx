@@ -33,6 +33,7 @@ const effectDraft = (id: LibraryId, recipe: EffectRecipe): ObjectDraft => ({
   sprite: null,
   light: null,
   particles: particlesFor(id, recipe),
+  point: null,
   blocks_light: false,
 });
 

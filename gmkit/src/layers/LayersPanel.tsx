@@ -8,6 +8,7 @@ import { ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
 import { LayerRow } from "./LayerRow";
 import type { ObjectDrop } from "./LayerRow";
 import { useLibrary } from "../tabs/ObjectInspector";
+import { useListHeight } from "../useListHeight";
 import { api } from "../map/api";
 import { layerMeta } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
@@ -27,43 +28,14 @@ interface Props {
 
 /** Pointer travel (px) before a press on an object row becomes a drag. */
 const DRAG_PX = 4;
-/** List box height: default, minimum, and where it is remembered (per machine, not map data). */
+/** Default height of the list. */
 const LIST_PX = 320;
-const MIN_LIST_PX = 120;
-const LIST_KEY = "gmkit.layersHeight";
-
-/** Height of the scrolling list, changed by dragging the bar under it. */
-function useListHeight() {
-  const [height, setHeight] = useState(() => Number(localStorage.getItem(LIST_KEY)) || LIST_PX);
-  const start = useRef<{ y: number; h: number } | null>(null);
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    start.current = { y: e.clientY, h: height };
-  };
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const s = start.current;
-    if (!s) return;
-    // Leave room for the tabs below.
-    const max = Math.max(MIN_LIST_PX, window.innerHeight - 240);
-    setHeight(Math.min(max, Math.max(MIN_LIST_PX, s.h + e.clientY - s.y)));
-  };
-  const onPointerUp = () => {
-    if (!start.current) return;
-    start.current = null;
-    setHeight((h) => {
-      localStorage.setItem(LIST_KEY, String(Math.round(h)));
-      return h;
-    });
-  };
-  return { height, handle: { onPointerDown, onPointerMove, onPointerUp, onLostPointerCapture: onPointerUp } };
-}
 
 /** Layer cards, top layer first, in a resizable scroll box. Drag a grip to reorder (design/layers-ui.md). */
 
 export function LayersPanel({ mirror, layers, selected, onSelect, selectedObject, onSelectObject, run }: Props) {
   const [open, setOpen] = useState(true);
-  const { height, handle } = useListHeight();
+  const { height, handle } = useListHeight("gmkit.layersHeight", LIST_PX);
   const library = useLibrary();
   // Layers whose objects are listed; the selected layer and the selected object's layer open by themselves.
   const [expanded, setExpanded] = useState<Set<LayerId>>(() => new Set());

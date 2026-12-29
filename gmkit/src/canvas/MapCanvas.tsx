@@ -2,14 +2,16 @@ import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
+import type { Camera } from "./MapView";
+import type { PointStyle } from "./points";
 import { ObjectButton } from "./ObjectButton";
 import { api } from "../map/api";
-import { lightOf, objectPoint } from "../map/mirror";
+import { barePoint, lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, Opening, OpeningType, OpeningTypeId, Plant, PlayCell, TerrainId } from "../map/types";
 import { PlantEdits, PlantStroke, plantAt } from "../map/plants";
 import type { PlantBrush } from "../map/plants";
-import { isTyping } from "../editor/useEditorKeys";
+import { isTyping } from "../modes/useMapKeys";
 import { MAX_OPEN } from "../map/types";
 import { dragOpening, newOpening, openingAt, wallEdgeAt } from "./openings";
 import type { OpeningHit } from "./openings";
@@ -44,7 +46,8 @@ export interface Brush {
 interface Props {
   mirror: MapMirror;
   brush: Brush;
-  showEdges: boolean;
+  /** Debug overlay of blocking edges. */
+  showEdges?: boolean;
   /** Grid lines over the map (Shift+G). */
   showGrid: boolean;
   /** Lighting preview (design/lighting.md). */
@@ -66,25 +69,31 @@ interface Props {
   /** The drag from the panel ended (dropped or cancelled). */
   onPlaceEnd(error?: unknown): void;
   /** The picker (or Alt + click) hit a painted cell on `layer`. */
-  onPick(layer: LayerId, terrain: TerrainId): void;
+  onPick?(layer: LayerId, terrain: TerrainId): void;
   /** The picker hit a wall piece on `layer` while drawing walls. */
-  onPickWall(layer: LayerId, wall: EdgeWall): void;
+  onPickWall?(layer: LayerId, wall: EdgeWall): void;
   /** The picker hit a door or window on `layer` while placing them. */
-  onPickOpening(layer: LayerId, id: OpeningTypeId): void;
+  onPickOpening?(layer: LayerId, id: OpeningTypeId): void;
   /** The picker hit a tree or tuft on `layer` while painting plants. */
-  onPickPlant(layer: LayerId, plant: Plant): void;
+  onPickPlant?(layer: LayerId, plant: Plant): void;
   /** Area overlay toggle (design/areas.md). */
-  showAreas: boolean;
+  showAreas?: boolean;
+  /** Only their outlines, so the map stays readable (Prepare mode). */
+  outlineAreas?: boolean;
   /** Roofs toggle. */
   roofs: boolean;
   /** Fog outside the playable area (design/fog-barrier.md). */
   showBarrier: boolean;
   /** The picker (or Alt + click) hit an area. */
-  onPickArea(id: AreaId): void;
+  onPickArea?(id: AreaId): void;
   /** The bucket made or filled an area. */
-  onDetectArea(id: AreaId): void;
+  onDetectArea?(id: AreaId): void;
   /** A message for the status bar (e.g. a room that is not enclosed). */
   onStatus(message: string): void;
+  /** How points of interest are marked (design/prepare.md). */
+  points?: PointStyle;
+  /** The camera starts here, and is left here for the next mode (design/modes.md). */
+  cameraRef?: RefObject<Camera | null>;
   /** Filled with the map view while mounted, e.g. to render the gallery thumbnail on save. */
   viewRef?: RefObject<MapView | null>;
 }
@@ -109,16 +118,12 @@ const paintsBarrier = (b: Brush) => b.target === "barrier" && b.shape !== "none"
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
 export function MapCanvas(props: Props) {
-  const { mirror, brush, showEdges, showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, onPick, onPickWall, showAreas, roofs, showBarrier, crowns, optionsFor, optionsOpen, onToggleOptions } = props;
-  const areaCallbacks = useRef(props);
-  areaCallbacks.current = props;
+  const { mirror, brush, showEdges = false, showAreas = false, outlineAreas = false, points = "small", showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, roofs, showBarrier, crowns, optionsFor, optionsOpen, onToggleOptions } = props;
+  const propsRef = useRef(props);
+  propsRef.current = props;
   const host = useRef<HTMLDivElement>(null);
   const brushRef = useRef(brush);
   brushRef.current = brush;
-  const onPickRef = useRef(onPick);
-  onPickRef.current = onPick;
-  const onPickWallRef = useRef(onPickWall);
-  onPickWallRef.current = onPickWall;
   const updateCursor = useRef<() => void>(null);
   const inputRef = useRef<ReturnType<typeof attachInput>>(null);
   const onPlaceEndRef = useRef(onPlaceEnd);
@@ -161,26 +166,29 @@ export function MapCanvas(props: Props) {
         v.setShowGrid(showGridRef.current);
         v.setLighting(lightingRef.current);
         v.setEffects(effectsRef.current);
-        v.setCrowns(areaCallbacks.current.crowns);
+        v.setCrowns(propsRef.current.crowns);
         v.setSelectedObject(selectedRef.current);
+        v.setPointStyle(points);
+        const camera = propsRef.current.cameraRef;
+        if (camera?.current) v.setCamera(camera.current);
         const input = attachInput(
           app.canvas,
           v,
           mirror,
           () => brushRef.current,
-          (l, t) => onPickRef.current(l, t),
-          (l, w) => onPickWallRef.current(l, w),
-          (l, o) => areaCallbacks.current.onPickOpening(l, o),
-          (l, p) => areaCallbacks.current.onPickPlant(l, p),
+          (l, t) => propsRef.current.onPick?.(l, t),
+          (l, w) => propsRef.current.onPickWall?.(l, w),
+          (l, o) => propsRef.current.onPickOpening?.(l, o),
+          (l, p) => propsRef.current.onPickPlant?.(l, p),
           () => selectedRef.current,
           (id) => onSelectObjectRef.current(id),
-          (id) => areaCallbacks.current.onPickArea(id),
-          (id) => areaCallbacks.current.onDetectArea(id),
-          (msg) => areaCallbacks.current.onStatus(msg),
+          (id) => propsRef.current.onPickArea?.(id),
+          (id) => propsRef.current.onDetectArea?.(id),
+          (msg) => propsRef.current.onStatus(msg),
         );
-        v.setAreaOverlay(areaCallbacks.current.showAreas, areaCallbacks.current.brush.area);
-        v.setRoofs(areaCallbacks.current.roofs);
-        v.setBarrier(areaCallbacks.current.showBarrier, paintsBarrier(areaCallbacks.current.brush));
+        v.setAreaOverlay(propsRef.current.showAreas ?? false, propsRef.current.brush.area, !propsRef.current.outlineAreas);
+        v.setRoofs(propsRef.current.roofs);
+        v.setBarrier(propsRef.current.showBarrier, paintsBarrier(propsRef.current.brush));
         updateCursor.current = input.updateCursor;
         inputRef.current = input;
         // `resizeTo` only follows window resizes; this also catches layout changes (sidebars).
@@ -191,6 +199,7 @@ export function MapCanvas(props: Props) {
           input.detach();
           updateCursor.current = null;
           inputRef.current = null;
+          if (camera) camera.current = v.getCamera();
           v.destroy();
           view.current = null;
           app.destroy(true, { children: true });
@@ -210,7 +219,7 @@ export function MapCanvas(props: Props) {
   useEffect(() => view.current?.setCrowns(crowns), [crowns]);
   useEffect(() => view.current?.setSelectedObject(selectedObject), [selectedObject]);
   useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer, brush.target, brush.area, brush.erase]);
-  useEffect(() => view.current?.setAreaOverlay(showAreas, brush.area), [showAreas, brush.area]);
+  useEffect(() => view.current?.setAreaOverlay(showAreas, brush.area, !outlineAreas), [showAreas, brush.area, outlineAreas]);
   useEffect(() => view.current?.setRoofs(roofs), [roofs]);
   const paintingBarrier = paintsBarrier(brush);
   useEffect(() => view.current?.setBarrier(showBarrier, paintingBarrier), [showBarrier, paintingBarrier]);
@@ -361,7 +370,8 @@ function attachInput(
   /** The object's layer, if it can be edited (exists and isn't locked). */
   const editableLayer = (o: MapObject) => {
     const layer = mirror.objectLayer(o.id);
-    return layer && !layer.locked ? layer.id : null;
+    // A bare point only writes about the map, so the lock doesn't hold it (design/prepare.md).
+    return layer && (!layer.locked || barePoint(o)) ? layer.id : null;
   };
 
   const objectDown = (e: PointerEvent) => {
@@ -465,25 +475,51 @@ function attachInput(
     return x >= 0 && y >= 0 && x < r.width && y < r.height ? [x, y] : null;
   };
 
+  /** The prop a point of interest dragged to a canvas point would describe, if any. */
+  const describedBy = (p: [number, number]) => {
+    const hit = view.objectAt(...p)?.object;
+    return hit && !barePoint(hit) ? hit : undefined;
+  };
+
+  /** Drops a new point of interest: on an object it describes it, else it marks the spot (design/prepare.md). */
+  const dropPoint = (p: [number, number], draft: ObjectDraft) => {
+    const hit = describedBy(p);
+    if (hit?.point) return Promise.resolve(onSelectObject(hit.id));
+    if (hit) return api.apply({ type: "EditObject", layer: mirror.objectLayer(hit.id)!.id, index: 0, old: hit, new: { ...hit, point: draft.point } }).then(() => onSelectObject(hit.id));
+    const top = mirror.layers[mirror.layers.length - 1];
+    return addObject(top, { ...draft, id: 0, pos: view.screenToWorld(...p) });
+  };
+
+  /** Adds an object on top of a layer and selects it. */
+  const addObject = (layer: LayerMirror, object: MapObject) => {
+    selectNextAdded = true;
+    return api.apply({ type: "EditObject", layer: layer.id, index: layer.objects.length, old: null, new: object }).catch((err) => {
+      selectNextAdded = false; // nothing was added (e.g. a locked layer)
+      throw err;
+    });
+  };
+
   /** An object dragged in from a tab: preview it under the pointer (null hides it). */
   const placeHover = (clientX: number, clientY: number, draft: ObjectDraft | null) => {
     const p = draft && canvasPoint(clientX, clientY);
+    if (!draft || barePoint(draft)) {
+      const on = p && describedBy(p);
+      view.setPointGhost(p ? { ...(on || { ...draft!, id: -1, pos: view.screenToWorld(...p) }), point: draft!.point } : null);
+      if (draft) return;
+    }
     view.setGhost(p ? { ...draft!, id: -1, pos: snapped(draft!, view.screenToWorld(...p)) } : null);
   };
 
   /** Drops an object dragged in from a tab on top of the active layer, if released over the map. */
   const placeDrop = (clientX: number, clientY: number, draft: ObjectDraft) => {
     view.setGhost(null);
+    view.setPointGhost(null);
     const p = canvasPoint(clientX, clientY);
     if (!p) return;
+    if (barePoint(draft)) return dropPoint(p, draft);
     const layer = mirror.layer(getBrush().layer);
     if (!layer) return;
-    selectNextAdded = true;
-    const pos = snapped(draft, view.screenToWorld(...p));
-    return api.apply({ type: "EditObject", layer: layer.id, index: layer.objects.length, old: null, new: { ...draft, id: 0, pos } }).catch((err) => {
-      selectNextAdded = false; // nothing was added (e.g. a locked layer)
-      throw err;
-    });
+    return addObject(layer, { ...draft, id: 0, pos: snapped(draft, view.screenToWorld(...p)) });
   };
 
   const vertexAt = (e: PointerEvent): [number, number] => {
@@ -773,11 +809,11 @@ function attachInput(
     if (cell) cell.new = s.terrain;
     else s.cells.set(key, { pos: [x, y], old: mirror.get(s.layer, x, y), new: s.terrain });
     mirror.set(s.layer, x, y, s.terrain);
-    // Erasing a cell also removes the grass, tree, props and lights on it; walls and singles stay.
+    // Erasing a cell also removes the grass, tree, props and lights on it; walls, singles and bare points of interest stay.
     if (s.terrain === null) {
       s.plants.clearTile(x, y);
       const objects = mirror.layer(s.layer)?.objects ?? [];
-      for (const o of objects.filter((o) => Math.floor(o.pos[0]) === x && Math.floor(o.pos[1]) === y)) {
+      for (const o of objects.filter((o) => !barePoint(o) && Math.floor(o.pos[0]) === x && Math.floor(o.pos[1]) === y)) {
         s.objects.set(o.id, { object: o, index: objects.indexOf(o) });
         mirror.setObject(s.layer, o.id, null);
         if (o.id === getSelected()) onSelectObject(null);

@@ -12,6 +12,8 @@ import { effectEntries, particlesFor } from "./EffectsTab";
 interface Props {
   mirror: MapMirror;
   id: ObjectId;
+  /** Hides what adds or removes: Delete, and Add and Remove of the light and the effect (design/prepare.md). */
+  fixed?: boolean;
   onSelect(id: ObjectId | null): void;
   run(p: Promise<unknown>): void;
 }
@@ -30,7 +32,7 @@ const round = (v: number, step = 100) => Math.round(v * step) / step;
  * Shown in the options window, or in the Lights and Effects tabs for a bare light or effect. Edits preview in the mirror and commit one undoable
  * `EditObject`; a rejected edit puts the last accepted value back.
  */
-export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
+export function ObjectInspector({ mirror, id, fixed, onSelect, run }: Props) {
   const [object, setObject] = useState(() => mirror.object(id));
   const committed = useRef(object);
   const [looks, setLooks] = useState(false);
@@ -88,9 +90,11 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
           }}
         />
         <span className="tag">on {layer.name}</span>
-        <button className="remove" title="Delete (Del)" disabled={locked} onClick={() => commit(null)}>
-          <Trash2 size={14} />
-        </button>
+        {!fixed && (
+          <button className="remove" title="Delete (Del)" disabled={locked} onClick={() => commit(null)}>
+            <Trash2 size={14} />
+          </button>
+        )}
       </div>
 
       {/* Position, turn and scale are edited on the map; this only reports them. */}
@@ -146,9 +150,9 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
         </>
       )}
 
-      <div className="section-head">
+      {(object.light || !fixed) && <div className="section-head">
         <h3>Light</h3>
-        {object.light && object.sprite ? (
+        {fixed ? null : object.light && object.sprite ? (
           <button className="icon labelled" title="Remove the light; the prop stays" disabled={locked} onClick={() => change({ light: null })}>
             <X size={14} /> Remove
           </button>
@@ -159,7 +163,7 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
             </button>
           )
         )}
-      </div>
+      </div>}
       {object.light && (
         <LightFields
           value={object.light}
@@ -170,9 +174,9 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
         />
       )}
 
-      <div className="section-head">
+      {(object.particles || !fixed) && <div className="section-head">
         <h3>Particles</h3>
-        {object.particles && (object.sprite || object.light) ? (
+        {fixed ? null : object.particles && (object.sprite || object.light) ? (
           <button className="icon labelled" title="Remove the effect; the rest stays" disabled={locked} onClick={() => change({ particles: null })}>
             <X size={14} /> Remove
           </button>
@@ -191,7 +195,7 @@ export function ObjectInspector({ mirror, id, onSelect, run }: Props) {
             </button>
           )
         )}
-      </div>
+      </div>}
       {object.particles && (
         <ParticleFields
           value={object.particles}

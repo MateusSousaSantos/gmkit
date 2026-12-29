@@ -10,7 +10,7 @@ enum Command {
   AddLayer    { index, layer }, RemoveLayer { index, layer }, ReorderLayer { from, to },
   EditLayer   { layer, old: LayerProps, new: LayerProps },  // name, opacity; layers.md
   EditTerrain { layer, old: Terrain, new: Terrain },        // atlas, variant weights; dual-grid.md
-  EditObject  { layer, index, old: Option<MapObject>, new: Option<MapObject> },  // props and lights, hierarchy.md
+  EditObject  { layer, index, old: Option<MapObject>, new: Option<MapObject> },  // props, lights, points of interest; hierarchy.md, prepare.md
   MoveObject  { from_layer, from, to_layer, to },           // reorder or change layer, hierarchy.md
   EditMap     { old: MapSettings, new: MapSettings },  // map-settings.md
   EditArea    { old: Option<Area>, new: Option<Area> }, PaintAreas { cells },  // areas.md

@@ -5,6 +5,7 @@ mod editor;
 mod library;
 mod map;
 mod maps;
+mod skills;
 
 use command::Command;
 use edges::Edge;
@@ -12,6 +13,7 @@ use editor::Editor;
 use library::{AssetKind, Library, LibraryEntry};
 use maps::{MapEntry, Settings};
 use map::{AreaId, ChunkCoord, LayerId, LibraryId, Map, TileCoord};
+use skills::SkillType;
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Response, path::BaseDirectory};
 
@@ -174,6 +176,31 @@ fn delete_map(dir: PathBuf, settings: Shared<AppSettings>) -> Result<(), String>
     trash::delete(&dir).map_err(|e| e.to_string())
 }
 
+/// The skill list shared by every map in the maps folder (design/prepare.md).
+#[tauri::command]
+fn skills(settings: Shared<AppSettings>) -> Result<Vec<SkillType>, String> {
+    skills::read(settings.lock().unwrap().root()?)
+}
+
+/// Saves the skill list; returns it as saved.
+#[tauri::command]
+fn set_skills(list: Vec<SkillType>, settings: Shared<AppSettings>) -> Result<Vec<SkillType>, String> {
+    skills::write(settings.lock().unwrap().root()?, list)
+}
+
+/// Copies an audio or image file into the open map's folder; returns its name there.
+#[tauri::command]
+fn import_handout(path: PathBuf, state: Shared<Editor>) -> Result<String, String> {
+    let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
+    maps::import_handout(&dir, &path)
+}
+
+#[tauri::command]
+fn read_handout(name: String, state: Shared<Editor>) -> Result<Response, String> {
+    let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
+    maps::read_handout(&dir, &name).map(Response::new)
+}
+
 #[tauri::command]
 fn blocking_edges(min: ChunkCoord, max: ChunkCoord, state: Shared<Editor>) -> Vec<Edge> {
     edges::blocking_edges(&state.lock().unwrap().map, min, max)
@@ -289,6 +316,10 @@ pub fn run() {
             load_map,
             rename_map,
             delete_map,
+            skills,
+            set_skills,
+            import_handout,
+            read_handout,
             blocking_edges,
             light_edges,
             sun_shadows,

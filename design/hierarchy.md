@@ -17,6 +17,7 @@ struct MapObject {
   sprite: Option<LibraryId>,         // a prop from the library, drawn centered on pos
   light: Option<ObjLight>,           // the old Light minus id/pos/hidden, plus offset
   particles: Option<ObjParticles>,   // a looping effect, particles.md
+  point: Option<Point>,              // what players can find here, prepare.md
   blocks_light: bool,                // the sprite's outline stops light: the prop casts a shadow
 }
 struct ObjLight { offset: (f32, f32), bright, dim, color, intensity, anim, shadows, on }
@@ -61,7 +62,7 @@ Props come from the library's prop manifests ([library.md](library.md#prop-manif
 | `EditObject { layer, old: Option<MapObject>, new: Option<MapObject> }` | `EditLight`, planned `AddProp`/`RemoveProp`/`MoveProp` | Add, change, delete; same shape as today's `EditLight`. Rust assigns the id on add. |
 | `MoveObject { from_layer, from, to_layer, to }` | planned `z` edits | Drag in the hierarchy, within a layer or to another; keeps the id. `to` counts in the list after the removal. |
 
-`EditObject` carries the list index, so undoing a delete puts the object back at its place in the draw order. Erasing cells removes objects whose `pos` is on them. Locked layers reject both commands.
+`EditObject` carries the list index, so undoing a delete puts the object back at its place in the draw order. Erasing cells removes objects whose `pos` is on them, but not bare points. Locked layers reject both commands, except edits that only write about the map: a bare point, or an object's name and point ([prepare.md](prepare.md)).
 
 ## Hierarchy panel
 

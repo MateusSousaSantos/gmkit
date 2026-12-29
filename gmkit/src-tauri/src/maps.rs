@@ -124,6 +124,46 @@ pub fn follow_name(dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(to)
 }
 
+/// Holds the audio and images the open map's points of interest use (design/prepare.md, Files).
+const HANDOUTS_DIR: &str = "handouts";
+const HANDOUT_TYPES: [&str; 11] = ["png", "jpg", "jpeg", "webp", "gif", "mp3", "ogg", "wav", "m4a", "flac", "opus"];
+
+/// A file name with no folder in it.
+pub fn plain_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
+}
+
+/// Copies an audio or image file into the map's `handouts` folder; returns its name there (`_2`, `_3`… if
+/// another file has it; the same file again is reused).
+pub fn import_handout(dir: &Path, path: &Path) -> Result<String, String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    if !HANDOUT_TYPES.contains(&ext.as_str()) {
+        return Err("only audio and image files can be added".into());
+    }
+    let stem = folder_name(&path.file_stem().unwrap_or_default().to_string_lossy());
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let folder = dir.join(HANDOUTS_DIR);
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let mut name = format!("{stem}.{ext}");
+    let mut n = 2;
+    while folder.join(&name).exists() {
+        if fs::read(folder.join(&name)).is_ok_and(|b| b == bytes) {
+            return Ok(name);
+        }
+        name = format!("{stem}_{n}.{ext}");
+        n += 1;
+    }
+    fs::write(folder.join(&name), bytes).map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
+pub fn read_handout(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    if !plain_file_name(name) {
+        return Err("bad file name".into());
+    }
+    fs::read(dir.join(HANDOUTS_DIR).join(name)).map_err(|e| format!("{name}: {e}"))
+}
+
 /// Renames a map that is not open: its name and its folder. Returns the new folder.
 pub fn rename(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
@@ -185,6 +225,24 @@ mod tests {
         m.layers[0].set(crate::map::TileCoord(-3, 5), Some(1));
         m.layers[0].set(crate::map::TileCoord(40, 9), Some(1));
         assert_eq!(m.painted_size(), Some((44, 5)));
+    }
+
+    #[test]
+    fn handouts_are_copied_into_the_map() {
+        let root = root("gmkit-test-handouts");
+        let map = root.join("Crypt");
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("EMF 1.MP3"), "one").unwrap();
+        fs::write(b.join("EMF 1.mp3"), "two").unwrap();
+        fs::write(a.join("run.exe"), "x").unwrap();
+        assert_eq!(import_handout(&map, &a.join("EMF 1.MP3")).unwrap(), "EMF 1.mp3");
+        assert_eq!(import_handout(&map, &b.join("EMF 1.mp3")).unwrap(), "EMF 1_2.mp3");
+        assert_eq!(import_handout(&map, &a.join("EMF 1.MP3")).unwrap(), "EMF 1.mp3", "same file is reused");
+        assert!(import_handout(&map, &a.join("run.exe")).is_err());
+        assert_eq!(read_handout(&map, "EMF 1_2.mp3").unwrap(), b"two");
+        assert!(read_handout(&map, "../../a/EMF 1.MP3").is_err());
     }
 
     #[test]

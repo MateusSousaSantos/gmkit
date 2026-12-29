@@ -3,6 +3,7 @@
 import type { AreaId, LayerId, ObjectDraft, ObjectId, OpeningTypeId, Plant, TerrainId, WallTypeId } from "../map/types";
 import { samePlant } from "../map/plants";
 import type { PlantBrush } from "../map/plants";
+import type { ViewFlags } from "../modes/ViewToggles";
 
 export type Mode = "paint" | "erase";
 /** Free brush, rectangle or bucket; each paints or erases by the mode. */
@@ -42,7 +43,7 @@ export interface EditorState {
   placing: ObjectDraft | null;
   /** Props and lights snap to the grid (S). */
   snap: boolean;
-  view: { lighting: boolean; roofs: boolean; edges: boolean; areas: boolean; grid: boolean; effects: boolean; barrier: boolean; crowns: boolean };
+  view: ViewFlags & { edges: boolean; areas: boolean };
 }
 
 export type EditorEvent =
@@ -96,6 +97,9 @@ export const initialState: EditorState = {
   view: { lighting: false, roofs: false, edges: false, areas: false, grid: true, effects: true, barrier: true, crowns: true },
 };
 
+/** The state to come back to from another mode: nothing held or dragged. */
+export const resume = (s: EditorState): EditorState => ({ ...s, alt: false, placing: null });
+
 /** Targets that select, move and delete map objects. */
 export type ObjectTarget = "props" | "lights" | "effects";
 export const isObjectTarget = (t: Target): t is ObjectTarget => t === "props" || t === "lights" || t === "effects";
@@ -105,8 +109,8 @@ const TILES_TARGETS = ["tiles", "walls", "openings", "plants"] as const;
 export type TilesTarget = (typeof TILES_TARGETS)[number];
 const isTilesTarget = (t: Target): t is TilesTarget => (TILES_TARGETS as readonly Target[]).includes(t);
 
-/** The tab an object opens when selected from elsewhere: Props for a sprite, Lights for a light, else Effects. */
-export const objectTarget = (o: { sprite: unknown; light: unknown }): ObjectTarget => (o.sprite ? "props" : o.light ? "lights" : "effects");
+/** The tab an object opens when selected from elsewhere: Props for a sprite or a bare point of interest, Lights for a light, else Effects. */
+export const objectTarget = (o: { sprite: unknown; light: unknown; particles: unknown }): ObjectTarget => (o.sprite ? "props" : o.light ? "lights" : o.particles ? "effects" : "props");
 
 /** A bare light or effect shows its options in the open Lights or Effects tab; anything else in a window. */
 export const optionsInTab = (s: EditorState, o: { sprite: unknown }) => !o.sprite && (s.tab === "lights" || s.tab === "effects");

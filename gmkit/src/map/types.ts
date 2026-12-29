@@ -245,8 +245,40 @@ export interface MapObject {
   light: ObjLight | null;
   /** Looping particle effect (design/particles.md). */
   particles: ObjParticles | null;
+  /** What players can find here (design/prepare.md). */
+  point: Point | null;
   /** The sprite's outline stops light: the prop casts a shadow (design/hierarchy.md, Prop shadows). */
   blocks_light: boolean;
+}
+
+/** The point-of-interest part of an object; its title is the object's name (design/prepare.md). GM only. */
+export interface Point {
+  /** 0 on a new point: Rust gives it the next number. */
+  number: number;
+  summary: string;
+  skills: PointSkill[];
+  tools: PointTool[];
+  notes: string;
+  /** The area it is listed under when the GM put it there; null = the one it stands in. The area may be gone. */
+  area: AreaId | null;
+}
+
+export interface PointSkill {
+  name: string;
+  checks: { dt: number | null; info: string }[];
+}
+
+export interface PointTool {
+  name: string;
+  info: string;
+  /** Audio and images in the map's `handouts` folder. */
+  files: string[];
+}
+
+/** A skill (perícia) of the list shared by every map; `color` is 0xRRGGBB. */
+export interface SkillType {
+  name: string;
+  color: number;
 }
 
 /** An object before it is placed: everything but its id and position. */

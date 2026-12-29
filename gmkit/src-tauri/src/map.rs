@@ -614,7 +614,49 @@ pub struct ObjParticles {
 /// Largest particle emitter radius, in tiles.
 pub const MAX_PARTICLE_RADIUS: f32 = 20.0;
 
-/// Something placed on a layer: a prop (sprite), a light, or a prop that emits light (design/hierarchy.md).
+/// The point-of-interest part of a map object: what players can find there (design/prepare.md).
+/// GM only: never sent to players. Its title is the object's name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Point {
+    /// Shown on the map and in the list; 0 on a new point = the next free number.
+    pub number: u32,
+    /// What anyone sees, without a roll.
+    pub summary: String,
+    pub skills: Vec<PointSkill>,
+    pub tools: Vec<PointTool>,
+    /// Background for the GM.
+    pub notes: String,
+    /// The area it is listed under when the GM put it there; `None` = the one it stands in
+    /// (design/prepare.md, Points by area). Kept when that area is deleted, so undo brings both back.
+    #[serde(default)]
+    pub area: Option<AreaId>,
+}
+
+/// What one skill (perícia) finds, by difficulty.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PointSkill {
+    /// Its color comes from the shared list by this name (skills.rs).
+    pub name: String,
+    pub checks: Vec<Check>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Check {
+    /// Difficulty; `None` until it is filled in.
+    pub dt: Option<u32>,
+    pub info: String,
+}
+
+/// What using a tool (ferramenta) there finds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PointTool {
+    pub name: String,
+    pub info: String,
+    /// Audio and images in the map's `handouts` folder (maps.rs).
+    pub files: Vec<String>,
+}
+
+/// Something placed on a layer: a prop (sprite), a light, a point of interest, or a mix (design/hierarchy.md).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MapObject {
     pub id: ObjectId,
@@ -633,8 +675,18 @@ pub struct MapObject {
     /// Looping particle effect (design/particles.md).
     #[serde(default)]
     pub particles: Option<ObjParticles>,
+    /// What players can find here (design/prepare.md).
+    #[serde(default)]
+    pub point: Option<Point>,
     /// The sprite's outline stops light: the prop casts a shadow (design/hierarchy.md, Prop shadows).
     pub blocks_light: bool,
+}
+
+impl MapObject {
+    /// Only a point of interest: a described place without a prop, light or effect.
+    pub fn bare_point(&self) -> bool {
+        self.point.is_some() && self.sprite.is_none() && self.light.is_none() && self.particles.is_none()
+    }
 }
 
 /// Light inside an area (design/areas.md).
@@ -797,6 +849,11 @@ impl Map {
     pub fn alloc_layer_id(&mut self) -> LayerId {
         self.next_layer_id += 1;
         self.next_layer_id - 1
+    }
+
+    /// One past the highest point of interest's number (design/prepare.md).
+    pub fn next_point_number(&self) -> u32 {
+        self.layers.iter().flat_map(|l| &l.objects).filter_map(|o| o.point.as_ref()).map(|p| p.number).max().unwrap_or(0).saturating_add(1)
     }
 
     pub fn alloc_object_id(&mut self) -> ObjectId {

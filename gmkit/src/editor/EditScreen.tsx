@@ -1,33 +1,25 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Armchair,
   Bug,
-  CloudFog,
   Flame,
   Grid2x2,
-  Grid3x3,
-  House,
   LandPlot,
-  LayoutGrid,
-  Lightbulb,
-  Save,
   Settings,
   Sparkles,
-  Trees,
 } from "lucide-react";
-import { MapCanvas } from "./canvas/MapCanvas";
-import type { MapView } from "./canvas/MapView";
-import { TilesTab } from "./tabs/TilesTab";
-import { PropsTab } from "./tabs/PropsTab";
-import { LightsTab } from "./tabs/LightsTab";
-import { EffectsTab } from "./tabs/EffectsTab";
-import { AreasTab } from "./tabs/AreasTab";
-import { PlayAreaSection } from "./tabs/PlayAreaSection";
-import { ConfigTab } from "./tabs/ConfigTab";
-import { LayersPanel } from "./layers/LayersPanel";
-import { AreaPanel } from "./AreaPanel";
-import { ObjectWindow } from "./ObjectWindow";
-import { Toolbar } from "./editor/Toolbar";
+import { MapCanvas } from "../canvas/MapCanvas";
+import { TilesTab } from "../tabs/TilesTab";
+import { PropsTab } from "../tabs/PropsTab";
+import { LightsTab } from "../tabs/LightsTab";
+import { EffectsTab } from "../tabs/EffectsTab";
+import { AreasTab } from "../tabs/AreasTab";
+import { PlayAreaSection } from "../tabs/PlayAreaSection";
+import { ConfigTab } from "../tabs/ConfigTab";
+import { LayersPanel } from "../layers/LayersPanel";
+import { AreaPanel } from "../AreaPanel";
+import { ObjectWindow } from "../ObjectWindow";
+import { Toolbar } from "./Toolbar";
 import {
   brushShape,
   initialState,
@@ -36,13 +28,15 @@ import {
   optionsInTab,
   paintingTarget,
   reduce,
-} from "./editor/state";
-import { useEditorKeys } from "./editor/useEditorKeys";
-import { api, connect } from "./map/api";
-import { MapMirror } from "./map/mirror";
-import type { LayerMirror } from "./map/mirror";
-import type { ObjectDraft, ObjectId } from "./map/types";
-import "./App.css";
+  resume,
+} from "./state";
+import { useEditorKeys } from "./useEditorKeys";
+import { barePoint } from "../map/mirror";
+import { ViewToggles } from "../modes/ViewToggles";
+import { useModeState } from "../modes/session";
+import type { ModeProps } from "../modes/session";
+import type { LayerMirror } from "../map/mirror";
+import type { ObjectDraft, ObjectId } from "../map/types";
 
 const TABS = [
   ["tiles", Grid2x2, "Tiles", "Terrains, plants, walls, doors and windows"],
@@ -53,17 +47,12 @@ const TABS = [
   ["config", Settings, "Map", "Map settings"],
 ] as const;
 
-interface Props {
-  /** Back to the home gallery (after saving). */
-  onHome(): void;
-}
-
-/** The map editor screen. */
-function App({ onHome }: Props) {
-  const [mirror] = useState(() => new MapMirror());
-  const [layers, setLayers] = useState<LayerMirror[]>([]);
+/** Edit mode: building the map (design/editor-tools.md). */
+export function EditScreen({ session, topBar }: ModeProps) {
+  const { mirror, run, setStatus } = session;
+  const [layers, setLayers] = useState<LayerMirror[]>(() => [...mirror.layers]);
   // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
-  const [state, dispatch] = useReducer(reduce, initialState);
+  const [state, dispatch] = useModeState(session, "edit", reduce, initialState, resume);
   const {
     mode,
     target,
@@ -95,100 +84,62 @@ function App({ onHome }: Props) {
   );
   // The selected area's panel at the map's left edge; it follows the selection (design/areas.md, Editor).
   const [areaPanel, setAreaPanel] = useState(false);
-  const [status, setStatus] = useState("");
-  const [mapName, setMapName] = useState("");
 
   // Keep the layers list in sync with the mirror; select a layer when it appears.
   useEffect(() => {
-    let known = new Set<number>();
+    // Coming back from another mode the map is already loaded: nothing in it is new.
+    let known = new Set(mirror.layers.map((l) => l.id));
     // An object removed (e.g. by undo) can't stay selected.
     const checkObjects = () =>
       dispatch({
         type: "objectsChanged",
         exists: (id) => !!mirror.object(id),
       });
-    const off = mirror.subscribe({
-      structure: () => {
-        const added = mirror.layers.find((l) => !known.has(l.id));
-        known = new Set(mirror.layers.map((l) => l.id));
-        setLayers([...mirror.layers]);
-        dispatch({
-          type: "layers",
-          ids: mirror.layers.map((l) => l.id),
-          added: added?.id,
-        });
-        setMapName(mirror.settings.name);
-        checkObjects();
-      },
+    const checkAreas = () =>
+      dispatch({ type: "areasChanged", exists: (id) => !!mirror.area(id) });
+    const structure = () => {
+      const added = mirror.layers.find((l) => !known.has(l.id));
+      known = new Set(mirror.layers.map((l) => l.id));
+      setLayers([...mirror.layers]);
+      dispatch({
+        type: "layers",
+        ids: mirror.layers.map((l) => l.id),
+        added: added?.id,
+      });
+      checkObjects();
+    };
+    // What another mode changed meanwhile.
+    if (mirror.layers.length) {
+      structure();
+      checkAreas();
+    }
+    return mirror.subscribe({
+      structure,
       props: () => setLayers([...mirror.layers]),
       // Props and lights are listed under their layer.
       object: () => {
         setLayers([...mirror.layers]);
         checkObjects();
       },
-      settings: () => setMapName(mirror.settings.name),
       // An area removed (e.g. by undo) can't stay selected.
-      area: () =>
-        dispatch({ type: "areasChanged", exists: (id) => !!mirror.area(id) }),
+      area: checkAreas,
     });
-    const ready = connect(mirror);
-    return () => {
-      off();
-      ready.then((disconnect) => disconnect());
-    };
   }, [mirror]);
 
-  const run = (p: Promise<unknown>) =>
-    p.then(() => setStatus("")).catch((e) => setStatus(String(e)));
   useEditorKeys(state, dispatch, mirror, run);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        run(save());
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
 
   // The selected object, and whether its options open in a window or sit in the Lights or Effects tab.
-  const object =
+  // A bare point of interest has none: it is written in Prepare mode.
+  const found =
     selectedObject === null ? undefined : mirror.object(selectedObject);
+  const object = found && !barePoint(found) ? found : undefined;
   const inTab = !!object && optionsInTab(state, object);
 
   const active = layers.find((l) => l.id === layerId);
 
-  const viewRef = useRef<MapView>(null);
-  // Saves map.ron, then the gallery picture (design/home.md).
-  const save = async () => {
-    const thumb = (await viewRef.current?.thumbnail()) ?? null;
-    await api.save();
-    await api.saveThumbnail(thumb);
-  };
-
   return (
-    <div className="app">
-      <header className="topbar">
-        <button
-          className="icon"
-          onClick={() => run(save().then(onHome))}
-          title="Save and go back to your maps"
-        >
-          <LayoutGrid size={16} />
-          <span>Home</span>
-        </button>
-        <span className="map-name">{mapName}</span>
-        <button
-          className="icon"
-          onClick={() => run(save())}
-          title="Save map (Ctrl+S)"
-        >
-          <Save size={16} />
-          <span>Save</span>
-        </button>
-        <span className="divider" />
-
+    <>
+      {topBar(
         <button
           className={`icon ${view.edges ? "on" : ""}`}
           onClick={() => dispatch({ type: "view", flag: "edges" })}
@@ -196,9 +147,8 @@ function App({ onHome }: Props) {
         >
           <Bug size={16} />
           <span>Edges</span>
-        </button>
-        <span className="status">{status}</span>
-      </header>
+        </button>,
+      )}
 
       <Toolbar state={state} dispatch={dispatch} />
 
@@ -228,7 +178,8 @@ function App({ onHome }: Props) {
           setStatus("");
         }}
         onStatus={setStatus}
-        viewRef={viewRef}
+        viewRef={session.view}
+        cameraRef={session.camera}
         showEdges={view.edges}
         showGrid={view.grid}
         lighting={view.lighting}
@@ -293,50 +244,7 @@ function App({ onHome }: Props) {
       )}
 
       <aside className="sidebar panels">
-        <div className="map-options">
-          <button
-            className={`icon ${view.grid ? "on" : ""}`}
-            onClick={() => dispatch({ type: "view", flag: "grid" })}
-            title="Show grid (Shift+G)"
-          >
-            <Grid3x3 size={26} />
-          </button>
-          <button
-            className={`icon ${view.lighting ? "on" : ""}`}
-            onClick={() => dispatch({ type: "view", flag: "lighting" })}
-            title="Preview lighting (Shift+L)"
-          >
-            <Lightbulb size={26} />
-          </button>
-          <button
-            className={`icon ${view.roofs ? "on" : ""}`}
-            onClick={() => dispatch({ type: "view", flag: "roofs" })}
-            title="Show roofs (Shift+R)"
-          >
-            <House size={26} />
-          </button>
-          <button
-            className={`icon ${view.effects ? "on" : ""}`}
-            onClick={() => dispatch({ type: "view", flag: "effects" })}
-            title="Animate particles and weather (Shift+F)"
-          >
-            <Sparkles size={26} />
-          </button>
-          <button
-            className={`icon ${view.crowns ? "on" : ""}`}
-            onClick={() => dispatch({ type: "view", flag: "crowns" })}
-            title="Show tree crowns (Shift+T)"
-          >
-            <Trees size={26} />
-          </button>
-          <button
-            className={`icon ${view.barrier ? "on" : ""}`}
-            onClick={() => dispatch({ type: "view", flag: "barrier" })}
-            title="Show the fog around the playable area (Shift+M)"
-          >
-            <CloudFog size={26} />
-          </button>
-        </div>
+        <ViewToggles view={view} onToggle={(flag) => dispatch({ type: "view", flag })} />
         <LayersPanel
           mirror={mirror}
           layers={layers}
@@ -458,8 +366,6 @@ function App({ onHome }: Props) {
           onClose={() => setAreaPanel(false)}
         />
       )}
-    </div>
+    </>
   );
 }
-
-export default App;

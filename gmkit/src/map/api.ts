@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MapMirror } from "./mirror";
-import type { AreaId, ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData, Seg, SunShadows, TileCoord } from "./types";
+import type { AreaId, ChunkCoord, Command, Edge, LayerView, LibraryEntry, LibraryId, MapData, Seg, SkillType, SunShadows, TileCoord } from "./types";
 
 /** A map in the maps folder, as the home gallery lists it. */
 export interface MapEntry {
@@ -17,7 +17,9 @@ export interface MapEntry {
 
 /** Thin wrappers over the Tauri commands in src-tauri/src/lib.rs. */
 export const api = {
-  apply: (cmd: Command) => invoke<void>("apply", { cmd }),
+  apply: (cmd: Command) => (lastEdit = invoke<void>("apply", { cmd })),
+  /** Resolves once every edit sent so far was accepted or rejected. */
+  settled: () => lastEdit.catch(() => {}),
   undo: () => invoke<void>("undo"),
   redo: () => invoke<void>("redo"),
   setLayerView: (view: LayerView) => invoke<void>("set_layer_view", { view }),
@@ -36,6 +38,12 @@ export const api = {
   renameMap: (dir: string, name: string) => invoke<string>("rename_map", { dir, name }),
   /** Moves the map's folder to the OS trash. */
   deleteMap: (dir: string) => invoke<void>("delete_map", { dir }),
+  /** The skill list shared by every map (design/prepare.md). */
+  skills: () => invoke<SkillType[]>("skills"),
+  setSkills: (list: SkillType[]) => invoke<SkillType[]>("set_skills", { list }),
+  /** Copies an audio or image file into the open map's folder; resolves to its name there. */
+  importHandout: (path: string) => invoke<string>("import_handout", { path }),
+  readHandout: (name: string) => invoke<ArrayBuffer>("read_handout", { name }).then((b) => new Blob([b])),
   blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),
   lightEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, Seg[]][]>("light_edges", { min, max }),
   sunShadows: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, SunShadows][]>("sun_shadows", { min, max }),
@@ -55,6 +63,7 @@ export const api = {
   },
 };
 
+let lastEdit: Promise<void> = Promise.resolve();
 let library: Promise<Record<LibraryId, LibraryEntry>> | undefined;
 const images = new Map<LibraryId, Promise<Blob>>();
 

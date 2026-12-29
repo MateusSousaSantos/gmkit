@@ -32,13 +32,14 @@ const DRAG_PX = 4;
  */
 export function AreasTab({ mirror, selected, onSelect, onDeleted, onOpen, overlay, onToggleOverlay, run, onStatus }: Props) {
   const [areas, setAreas] = useState<Area[]>(() => [...mirror.areas]);
-  useEffect(() => mirror.subscribe({ area: () => setAreas([...mirror.areas]) }), [mirror]);
+  useEffect(() => mirror.subscribe({ area: () => setAreas([...mirror.areas]), areaCell: () => setAreas([...mirror.areas]) }), [mirror]);
   const [drag, setDrag] = useState<{ id: AreaId; over: AreaId | "top" | null } | null>(null);
   const press = useRef<{ id: AreaId; x: number; y: number } | null>(null);
   // The click that ends a drag must not also select.
   const dragged = useRef(false);
 
   const colors = areaColors(mirror);
+  const drawn = mirror.drawnAreas();
   const ordered = areas.filter((a) => a.parent === null).flatMap((a) => [a, ...areas.filter((r) => r.parent === a.id)]);
 
   const detect = () =>
@@ -111,7 +112,7 @@ export function AreasTab({ mirror, selected, onSelect, onDeleted, onOpen, overla
             onDoubleClick={() => onOpen(a.id)}
             title="Click to select and paint its cells (Esc deselects); double-click for options; drag onto another area to make it a room"
           >
-            <span className="swatch-dot" />
+            <span className={`swatch-dot${drawn.has(a.id) ? "" : " empty"}`} title={drawn.has(a.id) ? undefined : "No space on the map: it only groups points of interest until cells are painted"} />
             <span className="name">{a.name}</span>
             <button
               className={`icon door ${a.open ? "shown" : ""}`}
