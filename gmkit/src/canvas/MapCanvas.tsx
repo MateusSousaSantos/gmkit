@@ -2,13 +2,15 @@ import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
+import { tokenObject } from "./tokens";
 import type { Camera, MapPicture } from "./MapView";
 import type { PointStyle } from "./points";
 import { ObjectButton } from "./ObjectButton";
 import { api } from "../map/api";
 import { barePoint, lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import type { AreaCell, AreaId, Cell, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, Opening, OpeningType, OpeningTypeId, Plant, PlayCell, TerrainId } from "../map/types";
+import { editCharacter, setCharacter, snapToken } from "../map/characters";
+import type { AreaCell, AreaId, Cell, Character, CharacterId, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, Opening, OpeningType, OpeningTypeId, Plant, PlayCell, TerrainId } from "../map/types";
 import { PlantEdits, PlantStroke, plantAt } from "../map/plants";
 import type { PlantBrush } from "../map/plants";
 import { isTyping } from "../modes/useMapKeys";
@@ -42,6 +44,15 @@ export interface Brush {
   erase: boolean;
 }
 
+/** PCs and NPCs on the map, in modes that work with them (design/tokens.md). */
+export interface TokenInput {
+  selected: CharacterId | null;
+  onSelect(id: CharacterId): void;
+  snap: boolean;
+  /** The one being dragged in from the list; dropping it on the map places it there. */
+  placing: CharacterId | null;
+  onPlaceEnd(error?: unknown): void;
+}
 
 interface Props {
   mirror: MapMirror;
@@ -92,6 +103,8 @@ interface Props {
   onStatus(message: string): void;
   /** How points of interest are marked (design/prepare.md). */
   points?: PointStyle;
+  /** Left out: tokens are not shown. */
+  tokens?: TokenInput;
   /** The camera starts here, and is left here for the next mode (design/modes.md). */
   cameraRef?: RefObject<Camera | null>;
   /** Gets the map's picture when the canvas closes, for screens without one (design/board.md). */
@@ -120,7 +133,7 @@ const paintsBarrier = (b: Brush) => b.target === "barrier" && b.shape !== "none"
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
 export function MapCanvas(props: Props) {
-  const { mirror, brush, showEdges = false, showAreas = false, outlineAreas = false, points = "small", showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, roofs, showBarrier, crowns, optionsFor, optionsOpen, onToggleOptions } = props;
+  const { mirror, brush, showEdges = false, showAreas = false, outlineAreas = false, points = "small", showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, roofs, showBarrier, crowns, optionsFor, optionsOpen, onToggleOptions, tokens } = props;
   const propsRef = useRef(props);
   propsRef.current = props;
   const host = useRef<HTMLDivElement>(null);
@@ -171,6 +184,8 @@ export function MapCanvas(props: Props) {
         v.setCrowns(propsRef.current.crowns);
         v.setSelectedObject(selectedRef.current);
         v.setPointStyle(points);
+        v.setTokens(!!propsRef.current.tokens);
+        v.setSelectedToken(propsRef.current.tokens?.selected ?? null);
         const camera = propsRef.current.cameraRef;
         if (camera?.current) v.setCamera(camera.current);
         const input = attachInput(
@@ -187,6 +202,7 @@ export function MapCanvas(props: Props) {
           (id) => propsRef.current.onPickArea?.(id),
           (id) => propsRef.current.onDetectArea?.(id),
           (msg) => propsRef.current.onStatus(msg),
+          () => propsRef.current.tokens,
         );
         v.setAreaOverlay(propsRef.current.showAreas ?? false, propsRef.current.brush.area, !propsRef.current.outlineAreas);
         v.setRoofs(propsRef.current.roofs);
@@ -226,33 +242,39 @@ export function MapCanvas(props: Props) {
   useEffect(() => view.current?.setEffects(effects), [effects]);
   useEffect(() => view.current?.setCrowns(crowns), [crowns]);
   useEffect(() => view.current?.setSelectedObject(selectedObject), [selectedObject]);
+  useEffect(() => view.current?.setSelectedToken(tokens?.selected ?? null), [tokens?.selected]);
   useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer, brush.target, brush.area, brush.erase]);
   useEffect(() => view.current?.setAreaOverlay(showAreas, brush.area, !outlineAreas), [showAreas, brush.area, outlineAreas]);
   useEffect(() => view.current?.setRoofs(roofs), [roofs]);
   const paintingBarrier = paintsBarrier(brush);
   useEffect(() => view.current?.setBarrier(showBarrier, paintingBarrier), [showBarrier, paintingBarrier]);
 
-  // Dragging a prop or light from a tab: follow the pointer anywhere in the window, drop on release.
+  // Dragging a prop, light or token from a tab: follow the pointer anywhere in the window, drop on release.
+  const token = tokens?.placing ?? null;
   useEffect(() => {
-    if (!placing) return;
+    if (!placing && token === null) return;
+    const hover = (x: number, y: number, on: boolean) =>
+      token !== null ? inputRef.current?.tokenHover(x, y, on ? token : null) : inputRef.current?.placeHover(x, y, on ? placing : null);
+    const drop = (x: number, y: number) => (token !== null ? inputRef.current?.tokenDrop(x, y, token) : inputRef.current?.placeDrop(x, y, placing!));
+    const end = (err?: unknown) => (token !== null ? propsRef.current.tokens?.onPlaceEnd(err) : onPlaceEndRef.current(err));
     // Pointer events can still arrive between the drop and React removing these listeners;
     // without this guard they would bring the ghost back.
     let done = false;
     const move = (e: PointerEvent) => {
-      if (!done) inputRef.current?.placeHover(e.clientX, e.clientY, placing);
+      if (!done) hover(e.clientX, e.clientY, true);
     };
     const up = (e: PointerEvent) => {
       if (done) return;
       done = true;
-      const dropped = inputRef.current?.placeDrop(e.clientX, e.clientY, placing);
-      if (dropped) dropped.then(() => onPlaceEndRef.current(), (err) => onPlaceEndRef.current(err));
-      else onPlaceEndRef.current();
+      const dropped = drop(e.clientX, e.clientY);
+      if (dropped) dropped.then(() => end(), end);
+      else end();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || done) return;
       done = true;
-      inputRef.current?.placeHover(0, 0, null);
-      onPlaceEndRef.current();
+      hover(0, 0, false);
+      end();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -263,15 +285,36 @@ export function MapCanvas(props: Props) {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", key);
       document.body.classList.remove("placing-object");
-      inputRef.current?.placeHover(0, 0, null);
+      hover(0, 0, false);
     };
-  }, [placing]);
+  }, [placing, token]);
 
   return (
     <div ref={host} className="map-canvas">
       {optionsFor !== null && <ObjectButton view={view} id={optionsFor} open={optionsOpen} onToggle={onToggleOptions} />}
     </div>
   );
+}
+
+type RingPart = "bright" | "dim" | "radius";
+
+/** An object's light or effect with one of its radius rings dragged to a world point. */
+function dragRing(o: MapObject, part: RingPart, [x, y]: [number, number], snap: boolean): Pick<MapObject, "light"> | Pick<MapObject, "particles"> | null {
+  if (part === "radius") {
+    // Whole tiles in snap mode, else tenths.
+    const fx = o.particles;
+    if (!fx) return null;
+    const [cx, cy] = objectPoint(o, fx.offset);
+    const raw = Math.min(20, Math.hypot(x - cx, y - cy));
+    return { particles: { ...fx, radius: snap ? Math.round(raw) : Math.round(raw * 10) / 10 } };
+  }
+  const light = lightOf(o);
+  const l = o.light;
+  if (!light || !l) return null;
+  let r = Math.hypot(x - light.pos[0], y - light.pos[1]);
+  r = snap ? Math.max(part === "dim" ? 1 : 0, Math.round(r)) : Math.round(r * 10) / 10;
+  // Bright pushes dim out and dim pulls bright in, so 0 ≤ bright ≤ dim holds.
+  return { light: part === "dim" ? { ...l, dim: r, bright: Math.min(l.bright, r) } : { ...l, bright: r, dim: Math.max(l.dim, r) } };
 }
 
 function attachInput(
@@ -288,6 +331,7 @@ function attachInput(
   onPickArea: (id: AreaId) => void,
   onDetectArea: (id: AreaId) => void,
   onStatus: (message: string) => void,
+  getTokens: () => TokenInput | undefined,
 ) {
   let spaceHeld = false;
   let panning = false;
@@ -346,6 +390,8 @@ function attachInput(
   /** Moving an object (`grab`: pointer minus its position), turning or scaling a prop by its handles,
    * or dragging one of its light's radius rings. */
   let objectDrag: { layer: LayerId; orig: MapObject; part: "move" | "rotate" | "scale" | "bright" | "dim" | "radius"; grab: [number, number]; moved: boolean } | null = null;
+  /** Moving a token, or dragging a radius ring of what it carries. */
+  let tokenDrag: { orig: Character; part: "move" | RingPart; grab: [number, number]; moved: boolean } | null = null;
   /** Set after placing an object: the next object Rust adds gets selected. */
   let selectNextAdded = false;
   const objectIds = () => new Set(mirror.allObjects().map(({ object }) => object.id));
@@ -449,23 +495,8 @@ function attachInput(
       const scale = Math.min(8, Math.max(0.25, e.shiftKey ? Math.round(raw * 100) / 100 : Math.round(raw * 4) / 4));
       return mirror.setObject(layer, orig.id, { ...cur, scale });
     }
-    if (part === "radius") {
-      // The effect's radius ring: whole tiles in snap mode, else tenths.
-      const fx = cur.particles;
-      if (!fx) return;
-      const [cx, cy] = objectPoint(cur, fx.offset);
-      const raw = Math.min(20, Math.hypot(x - cx, y - cy));
-      const radius = getBrush().snap ? Math.round(raw) : Math.round(raw * 10) / 10;
-      return mirror.setObject(layer, orig.id, { ...cur, particles: { ...fx, radius } });
-    }
-    const light = lightOf(cur);
-    if (!light || !cur.light) return;
-    let r = Math.hypot(x - light.pos[0], y - light.pos[1]);
-    r = getBrush().snap ? Math.max(part === "dim" ? 1 : 0, Math.round(r)) : Math.round(r * 10) / 10;
-    // Bright pushes dim out and dim pulls bright in, so 0 ≤ bright ≤ dim holds.
-    const l = cur.light;
-    const next = part === "dim" ? { ...l, dim: r, bright: Math.min(l.bright, r) } : { ...l, bright: r, dim: Math.max(l.dim, r) };
-    mirror.setObject(layer, orig.id, { ...cur, light: next });
+    const resized = dragRing(cur, part, [x, y], getBrush().snap);
+    if (resized) mirror.setObject(layer, orig.id, { ...cur, ...resized });
   };
 
   const objectUp = () => {
@@ -474,6 +505,96 @@ function attachInput(
     if (!drag?.moved) return;
     const cur = mirror.object(drag.orig.id);
     if (cur) void applyObject(drag.layer, drag.orig, cur);
+  };
+
+  // Tokens (design/tokens.md).
+  const selectedToken = () => {
+    const id = getTokens()?.selected ?? null;
+    const c = id === null ? undefined : mirror.character(id);
+    return c?.at ? c : undefined;
+  };
+  /** The radius ring of what the selected token carries under the pointer. */
+  const tokenRing = (e: PointerEvent): { token: Character; part: RingPart } | null => {
+    const token = selectedToken();
+    if (!token || token.hidden) return null;
+    const o = tokenObject(token);
+    const light = lightOf(o);
+    const part = (light && view.ringAt(e.offsetX, e.offsetY, light)) || (view.effectRingAt(e.offsetX, e.offsetY, o) ? "radius" : null);
+    return part && { token, part };
+  };
+
+  /** Presses a token or one of its rings; false if there is none, or a handle of the selected prop is in the way. */
+  const tokenDown = (e: PointerEvent) => {
+    const tokens = getTokens();
+    if (!tokens) return false;
+    const id = getSelected();
+    const prop = id === null ? undefined : mirror.object(id);
+    if (prop && view.handleAt(e.offsetX, e.offsetY, prop)) return false;
+    const hit = view.tokenAt(e.offsetX, e.offsetY);
+    const ring = hit ? null : tokenRing(e);
+    const token = hit ?? ring?.token;
+    if (!token?.at) return false;
+    const [x, y] = view.screenToWorld(e.offsetX, e.offsetY);
+    if (hit) tokens.onSelect(hit.id);
+    tokenDrag = { orig: token, part: ring?.part ?? "move", grab: [x - token.at[0], y - token.at[1]], moved: false };
+    return true;
+  };
+
+  /** Follows a drag, or shows what a press would do; false if there is no token here. */
+  const tokenMove = (e: PointerEvent) => {
+    const tokens = getTokens();
+    if (!tokens) return false;
+    if (!tokenDrag) {
+      const hit = view.tokenAt(e.offsetX, e.offsetY);
+      if (!hit && !tokenRing(e)) return false;
+      canvas.style.cursor = hit ? "move" : "ew-resize";
+      return true;
+    }
+    const { orig, part, grab } = tokenDrag;
+    const cur = mirror.character(orig.id);
+    if (!cur?.at) return true;
+    const [x, y] = view.screenToWorld(e.offsetX, e.offsetY);
+    if (part === "move") {
+      const to: [number, number] = [x - grab[0], y - grab[1]];
+      const at = tokens.snap ? snapToken(cur.size, to) : to;
+      // Snapped, it stays until the pointer reaches another cell: a click must not move it.
+      if (!tokenDrag.moved && Math.hypot(to[0] - orig.at![0], to[1] - orig.at![1]) < 0.12) return true;
+      tokenDrag.moved = true;
+      mirror.setCharacter(orig.id, { ...cur, at });
+      return true;
+    }
+    const resized = dragRing(tokenObject(cur), part, [x, y], tokens.snap);
+    tokenDrag.moved = true;
+    if (resized) mirror.setCharacter(orig.id, { ...cur, ...resized });
+    return true;
+  };
+
+  const tokenUp = () => {
+    const { orig, moved } = tokenDrag!;
+    tokenDrag = null;
+    const cur = mirror.character(orig.id);
+    if (moved && cur) void setCharacter(mirror, orig, cur).catch((err) => onStatus(String(err)));
+  };
+
+  /** Where a token dropped at a window point would stand, or null outside the map. */
+  const tokenSpot = (clientX: number, clientY: number, c: Character | undefined): [number, number] | null => {
+    const p = canvasPoint(clientX, clientY);
+    if (!p || !c) return null;
+    const at = view.screenToWorld(...p);
+    return getTokens()?.snap ? snapToken(c.size, at) : at;
+  };
+
+  /** A character dragged in from the list: previews it under the pointer (null ends it). */
+  const tokenHover = (clientX: number, clientY: number, id: CharacterId | null) => {
+    const c = id === null ? undefined : mirror.character(id);
+    const at = tokenSpot(clientX, clientY, c);
+    view.setTokenGhost(c && at ? { ...c, at } : null);
+  };
+
+  const tokenDrop = (clientX: number, clientY: number, id: CharacterId) => {
+    view.setTokenGhost(null);
+    const at = tokenSpot(clientX, clientY, mirror.character(id));
+    return at ? editCharacter(mirror, id, { at }) : undefined;
   };
 
   /** Canvas point for a window point, or null when it is outside the canvas. */
@@ -874,6 +995,7 @@ function attachInput(
     // Doors open and shut without a tool too, where no object is in the way.
     if (brush.shape === "none") {
       if (e.button !== 0) return;
+      if (tokenDown(e)) return;
       if (!view.objectAt(e.offsetX, e.offsetY) && doorDown(view.screenToWorld(e.offsetX, e.offsetY))) return onSelectObject(null);
       return objectDown(e);
     }
@@ -940,7 +1062,8 @@ function attachInput(
     if (b.shape === "none" && !e.altKey) {
       view.setHover(null);
       if (panning) return view.panBy(e.movementX, e.movementY);
-      if (spaceHeld) return;
+      if (spaceHeld && !tokenDrag) return;
+      if (!objectDrag && tokenMove(e)) return;
       objectMove(e);
       const door = canvas.style.cursor === "" && doorUnder(pointer);
       if (door) {
@@ -1033,6 +1156,7 @@ function attachInput(
       return commitWalls();
     }
     if (openingStroke) return openingUp();
+    if (tokenDrag) return tokenUp();
     if (objectDrag) return objectUp();
     if (plantStroke) return commitPlants();
     if (areaStroke) {
@@ -1107,6 +1231,8 @@ function attachInput(
     updateCursor,
     placeHover,
     placeDrop,
+    tokenHover,
+    tokenDrop,
     detach: () => {
       offObjects();
       for (const [t, name, fn] of listeners) t.removeEventListener(name, fn);

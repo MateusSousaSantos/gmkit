@@ -380,6 +380,48 @@ export interface Handout {
   name: string;
 }
 
+export type CharacterId = number;
+
+/** A PC or NPC, and its token on the map (design/tokens.md). */
+export interface Character {
+  /** Chosen by the view: any free one. */
+  id: CharacterId;
+  name: string;
+  kind: "Pc" | "Npc";
+  /** What it is, in a few words. */
+  role: string;
+  /** Null = a placeholder with the name's first letter. */
+  picture: Picture | null;
+  /** Ring and placeholder letter, 0xRRGGBB. */
+  color: number;
+  /** Tiles across, one of `TOKEN_SIZES`. */
+  size: number;
+  /** Center of its token, tile units; null = not placed. */
+  at: [number, number] | null;
+  /** Players don't see it. */
+  hidden: boolean;
+  /** What players see. */
+  description: string;
+  /** Descrição contextual: GM only. */
+  notes: string;
+  light: ObjLight | null;
+  particles: ObjParticles | null;
+}
+
+/** The square of an image that fills a token. */
+export interface Picture {
+  /** In the map's `characters` folder. */
+  file: string;
+  /** Middle of the square, 0–1 across the image. */
+  center: [number, number];
+  /** 1 = as large as fits in the image; at most 8. */
+  zoom: number;
+  /** The character's colored ring around it. */
+  border: boolean;
+}
+
+export const TOKEN_SIZES = [0.5, 1, 2, 3, 4];
+
 /** The GM's plan of the story (design/board.md). GM only. */
 export interface Board {
   cards: Card[];
@@ -397,7 +439,7 @@ export interface Card {
 }
 
 /** What a card stands for; `Handout` holds its file, `Note` its text. */
-export type CardOf = { Area: AreaId } | { Point: ObjectId } | { Handout: string } | "Map" | { Note: string };
+export type CardOf = { Area: AreaId } | { Point: ObjectId } | { Handout: string } | { Character: CharacterId } | "Map" | { Note: string };
 
 /** An arrow drawn by the GM. */
 export interface Line {
@@ -424,6 +466,7 @@ export interface MapData {
   /** Playable cells, a bit per cell and a number per row; empty = no limit (design/fog-barrier.md). */
   play_area: [ChunkCoord, number[]][];
   handouts: Handout[];
+  characters: Character[];
   board: Board;
 }
 
@@ -492,6 +535,8 @@ export type Command =
   | { type: "EditHandout"; old: Handout | null; new: Handout | null }
   | { type: "PaintAreas"; cells: AreaCell[] }
   | { type: "PaintPlayArea"; cells: PlayCell[] }
+  /** Add (`old: null`), change, place, move or delete (`new: null`) a PC or NPC. */
+  | { type: "EditCharacter"; old: Character | null; new: Character | null }
   | { type: "EditCard"; old: Card | null; new: Card | null }
   | { type: "EditLine"; old: Line | null; new: Line | null }
   /** Several commands as one undo step (e.g. erasing cells and the props on them). */

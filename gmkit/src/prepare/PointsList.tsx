@@ -290,7 +290,7 @@ export function PointsList(props: Props) {
           <div className="light-card" title="Drag onto the board for a picture of the map" onPointerDown={(e) => dragToBoard(e, "Map", "Map", board.drop)}>
             <MapIcon size={14} /> Map
           </div>
-          <button disabled={!board.missing} title="Puts every area, point and handout that isn't on the board beside what is there" onClick={board.placeMissing}>
+          <button disabled={!board.missing} title="Puts every area, point, character and handout that isn't on the board beside what is there" onClick={board.placeMissing}>
             Place all missing
           </button>
         </div>

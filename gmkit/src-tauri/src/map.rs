@@ -890,6 +890,9 @@ pub struct Map {
     /// Files the GM can hand to players (design/prepare.md, Handouts). GM only.
     #[serde(default)]
     pub handouts: Vec<Handout>,
+    /// PCs and NPCs, on the map or not placed yet (design/tokens.md).
+    #[serde(default)]
+    pub characters: Vec<Character>,
     /// The GM's plan of the story (design/board.md). GM only.
     #[serde(default)]
     pub board: Board,
@@ -902,6 +905,62 @@ pub struct Handout {
     /// What the GM calls it.
     pub name: String,
 }
+
+/// Unique in the map; chosen by the view, like board ids (board.rs, `CardId`).
+pub type CharacterId = u32;
+
+/// A PC or NPC, and its token on the map (design/tokens.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Character {
+    pub id: CharacterId,
+    pub name: String,
+    pub kind: CharacterKind,
+    /// What it is, in a few words.
+    pub role: String,
+    /// `None` = a placeholder with the name's first letter.
+    pub picture: Option<Picture>,
+    /// Ring and placeholder letter, 0xRRGGBB.
+    pub color: u32,
+    /// Tiles across, one of `TOKEN_SIZES`.
+    pub size: f32,
+    /// Center of its token, in tile units; `None` = not placed.
+    pub at: Option<(f32, f32)>,
+    /// Players don't see it.
+    pub hidden: bool,
+    /// What players see.
+    pub description: String,
+    /// Descrição contextual: GM only.
+    pub notes: String,
+    pub light: Option<ObjLight>,
+    pub particles: Option<ObjParticles>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CharacterKind {
+    Pc,
+    Npc,
+}
+
+/// The square of an image that fills a token.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    /// In the map's `characters` folder (maps.rs).
+    pub file: String,
+    /// Middle of the square, 0–1 across the image.
+    pub center: (f32, f32),
+    /// 1 = as large as fits in the image.
+    pub zoom: f32,
+    /// The character's colored ring around it.
+    #[serde(default = "with_border")]
+    pub border: bool,
+}
+
+fn with_border() -> bool {
+    true
+}
+
+pub const TOKEN_SIZES: [f32; 5] = [0.5, 1.0, 2.0, 3.0, 4.0];
+pub const PICTURE_ZOOM: (f32, f32) = (1.0, 8.0);
 
 /// Not cryptographic; only needs to differ between maps.
 pub fn random_seed() -> u32 {
@@ -941,6 +1000,7 @@ impl Map {
             next_area_id: 1,
             play_area: HashMap::new(),
             handouts: Vec::new(),
+            characters: Vec::new(),
             board: Board::default(),
         }
     }
@@ -976,6 +1036,10 @@ impl Map {
     pub fn alloc_area_id(&mut self) -> AreaId {
         self.next_area_id += 1;
         self.next_area_id - 1
+    }
+
+    pub fn character(&self, id: CharacterId) -> Option<&Character> {
+        self.characters.iter().find(|c| c.id == id)
     }
 
     pub fn area(&self, id: AreaId) -> Option<&Area> {

@@ -48,6 +48,9 @@ export const api = {
   /** Copies an image, audio file or PDF into the open map's folder; resolves to its name there. */
   importHandout: (path: string) => invoke<string>("import_handout", { path }),
   readHandout: (name: string) => invoke<ArrayBuffer>("read_handout", { name }).then((b) => new Blob([b])),
+  /** Copies an image into the open map's folder as a token's picture; resolves to its name there (design/tokens.md). */
+  importCharacterPicture: (path: string) => invoke<string>("import_character_picture", { path }),
+  readCharacterPicture: (name: string) => invoke<ArrayBuffer>("read_character_picture", { name }).then((b) => new Blob([b])),
   /** Shows a PDF handout in the system's reader. */
   openHandout: (name: string) => invoke<void>("open_handout", { name }),
   blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),

@@ -7,7 +7,7 @@ import type { MapSession } from "../../modes/session";
 import { isTyping } from "../../modes/useMapKeys";
 import { hex } from "../../tabs/LightsTab";
 import { EditText } from "../EditText";
-import { AreaBody, HandoutBody, MapBody, NoteBody, PointBody } from "./cards";
+import { AreaBody, CharacterBody, HandoutBody, MapBody, NoteBody, PointBody } from "./cards";
 import { DRAG_PX } from "./drag";
 import { applyBoard, changeCard, changeLine, drawCommands, findCard, handoutLinks, missing, newCard, placeMissing, removeCommands, rowOf, widthOf } from "./edits";
 import type { Spot } from "./edits";
@@ -369,6 +369,10 @@ export function Board({ mirror, session, skills, nameOf, selectedObject, onSelec
       const object = mirror.object(of.Point);
       return object?.point && <PointBody object={object} name={nameOf(object)} skills={skills} aim={aim} />;
     }
+    if ("Character" in of) {
+      const character = mirror.character(of.Character);
+      return character && <CharacterBody mirror={mirror} character={character} />;
+    }
     if ("Handout" in of) return <HandoutBody mirror={mirror} file={of.Handout} run={run} />;
     return (
       <NoteBody
@@ -494,7 +498,7 @@ export function Board({ mirror, session, skills, nameOf, selectedObject, onSelec
       </div>
       <div className="canvas-hint">
         {!cards.length
-          ? `Drag areas, points and handouts here from the list${missing(mirror).length > 1 ? ", or place them all at once" : ""}`
+          ? `Drag areas, points, characters and handouts here from the list${missing(mirror).length > 1 ? ", or place them all at once" : ""}`
           : picked.lines.length === 1 && !picked.cards.length
             ? "Double-click the line to label it. Delete removes it"
             : "Drag from a clue or a card's edge to draw a line"}

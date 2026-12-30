@@ -220,6 +220,19 @@ fn read_handout(name: String, state: Shared<Editor>) -> Result<Response, String>
     maps::read_handout(&dir, &name).map(Response::new)
 }
 
+/// Copies an image into the open map's folder as a token's picture; returns its name there (design/tokens.md).
+#[tauri::command]
+fn import_character_picture(path: PathBuf, state: Shared<Editor>) -> Result<String, String> {
+    let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
+    maps::import_character_picture(&dir, &path)
+}
+
+#[tauri::command]
+fn read_character_picture(name: String, state: Shared<Editor>) -> Result<Response, String> {
+    let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
+    maps::read_character_picture(&dir, &name).map(Response::new)
+}
+
 /// Shows a handout in the system's own app: PDFs have no view here. Never runs anything, whatever a map links to.
 #[tauri::command]
 fn open_handout(name: String, state: Shared<Editor>) -> Result<(), String> {
@@ -357,6 +370,8 @@ pub fn run() {
             import_handout,
             read_handout,
             open_handout,
+            import_character_picture,
+            read_character_picture,
             blocking_edges,
             light_edges,
             sun_shadows,

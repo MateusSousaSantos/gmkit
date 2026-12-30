@@ -1,6 +1,6 @@
 import { Application, Container, Graphics, Rectangle, Sprite, Texture, TextureSource } from "pixi.js";
 import { CHUNK_SIZE, MAX_OPEN, parseKey, splitTile, chunkKey } from "../map/types";
-import type { AreaId, EdgeCoord, LayerId, Light, MapObject, ObjectId, Opening, OpeningType, Terrain, WallType } from "../map/types";
+import type { AreaId, Character, CharacterId, EdgeCoord, LayerId, Light, MapObject, ObjectId, Opening, OpeningType, Terrain, WallType } from "../map/types";
 import { lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
 import { api, libraryImage } from "../map/api";
@@ -16,7 +16,7 @@ import type { VertexPart, WallTextures } from "./walls";
 import { LightPass, openLight } from "./lighting";
 import { drawAreaOverlay } from "./areas";
 import { PropLayer, PropTextures, placeSprite } from "./props";
-import { ParticlePass } from "./particles";
+import { ParticlePass, TOKENS } from "./particles";
 import { WeatherPass } from "./weather";
 import { GrassPass } from "./grass";
 import { TreePass } from "./trees";
@@ -25,6 +25,7 @@ import { FLAT_NORMAL } from "./normals";
 import { BarrierPass } from "./barrier";
 import { PointMarkers } from "./points";
 import type { PointStyle } from "./points";
+import { TokenLayer, tokenObject } from "./tokens";
 
 // 32×32 pixel art: no smoothing when zoomed.
 TextureSource.defaultOptions.scaleMode = "nearest";
@@ -275,6 +276,11 @@ export class MapView {
   private propTextures: PropTextures;
   /** Points of interest, in screen px over the whole map (design/prepare.md). */
   private points = new PointMarkers();
+  /** PCs and NPCs (design/tokens.md). */
+  private tokens: TokenLayer;
+  private tokensShown = false;
+  private selectedToken: CharacterId | null = null;
+  private tokenGhost: Character | null = null;
   /** The camera last set, and where it put the world. */
   private placed: { camera: Camera; x: number; y: number } | null = null;
   /** A prop being dragged in from the Props tab. */
@@ -325,6 +331,7 @@ export class MapView {
     private mirror: MapMirror,
   ) {
     this.propTextures = new PropTextures(() => this.syncProps());
+    this.tokens = new TokenLayer(mirror, () => this.syncTokens());
     this.trees = new TreePass(mirror, this.wind, FLAT_NORMAL, () => (this.treesDirty = true));
     this.lightPass = new LightPass(app, mirror, this.propTextures, this.trees);
     this.particles = new ParticlePass(mirror, this.propTextures);
@@ -332,8 +339,8 @@ export class MapView {
     this.barrier = new BarrierPass(app, mirror);
     this.grass = new GrassPass(app, mirror, this.wind, () => (this.grassDirty = true));
     // Glow particles are unlit, under roofs; weather and then the fog barrier are over everything but the editor's overlays.
-    this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.barrier.sprite, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover);
-    app.stage.addChild(this.world, this.points.container);
+    this.world.addChild(this.layerRoot, this.ghostSprite, this.lightPass.sprite, this.particles.glow, this.roofRoot, this.weather.sprite, this.barrier.sprite, this.grid, this.edges, this.areaOverlay, this.tokens.container, this.gizmos, this.hover);
+    app.stage.addChild(this.world, this.tokens.labels, this.points.container);
     this.world.scale.set(ZOOM_START);
     this.moveCamera(app.screen.width / 2, app.screen.height / 2);
     this.hover.visible = false;
@@ -359,7 +366,10 @@ export class MapView {
         const view = this.layers.get(id);
         if (l && view) this.applyProps(l, view);
       },
-      visible: () => (this.edgesDirty = true),
+      visible: () => {
+        this.edgesDirty = true;
+        this.placeTokenEffects();
+      },
       settings: (prev) => {
         // The seed changes which sprites are picked; noise strength is just a uniform.
         if (mirror.settings.seed !== prev.seed) this.syncLayers();
@@ -367,6 +377,7 @@ export class MapView {
       },
       applied: () => (this.edgesDirty = true),
       object: () => this.syncProps(),
+      character: () => this.syncTokens(),
       area: () => {
         this.roofsDirty = true;
         this.overlayDirty = true;
@@ -377,6 +388,7 @@ export class MapView {
       },
     });
     this.syncLayers();
+    this.syncTokens();
     app.ticker.add(this.tick);
   }
 
@@ -420,7 +432,7 @@ export class MapView {
     const s = Math.min(width / bw, height / bh);
     const frame = new Rectangle(Math.floor((width - bw * s) / 2), Math.floor((height - bh * s) / 2), Math.ceil(bw * s), Math.ceil(bh * s));
     const camera = { x: this.world.x, y: this.world.y, scale: this.world.scale.x };
-    const overlays = [this.lightPass.sprite, this.particles.glow, this.weather.sprite, this.barrier.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite, this.points.container];
+    const overlays = [this.lightPass.sprite, this.particles.glow, this.weather.sprite, this.barrier.sprite, this.roofRoot, this.grid, this.edges, this.areaOverlay, this.gizmos, this.hover, this.ghostSprite, this.points.container, this.tokens.container, this.tokens.fx, this.tokens.labels];
     const shown = overlays.map((c) => c.visible);
     let canvas;
     try {
@@ -471,6 +483,7 @@ export class MapView {
     this.trees.destroy();
     this.propTextures.destroy();
     this.points.destroy();
+    this.tokens.destroy();
   }
 
   // Camera ------------------------------------------------------------------
@@ -665,6 +678,56 @@ export class MapView {
     this.gizmosDirty = true;
   }
 
+  // Tokens --------------------------------------------------------------------
+
+  /** PCs and NPCs are only drawn in modes that work with them. */
+  setTokens(on: boolean) {
+    this.tokensShown = on;
+    this.syncTokens();
+  }
+
+  setSelectedToken(id: CharacterId | null) {
+    if (id === this.selectedToken) return;
+    this.selectedToken = id;
+    this.syncTokens();
+  }
+
+  /** Shows a character being dragged in from the list, in place of its token on the map; null ends it. */
+  setTokenGhost(character: Character | null) {
+    if (!character && !this.tokenGhost) return;
+    this.tokenGhost = character;
+    this.syncTokens();
+  }
+
+  /** Redraws the tokens and what they carry. A hidden one's light and effect are off, as players will see it. */
+  private syncTokens() {
+    const ghost = this.tokenGhost;
+    // The selected one is on top, so it can be dragged out from under another.
+    const selected = (c: Character) => Number(c.id === this.selectedToken);
+    const placed = this.mirror.characters.filter((c) => c.at && c.id !== ghost?.id).sort((a, b) => selected(a) - selected(b));
+    const shown = !this.tokensShown ? [] : ghost ? [...placed, ghost] : placed;
+    this.tokens.sync(shown, ghost?.id ?? null);
+    const carried = shown.filter((c) => !c.hidden).map(tokenObject);
+    this.lightPass.tokens = carried.flatMap((o) => lightOf(o) ?? []);
+    this.particles.tokens = carried.filter((o) => o.particles);
+    this.gizmosDirty = true;
+  }
+
+  /** Puts the tokens' lit effects over everything on the top visible layer but its tree crowns. */
+  private placeTokenEffects() {
+    const top = [...this.mirror.layers].reverse().find((l) => l.visible);
+    const parent = (top && this.layers.get(top.id)?.container) ?? this.layerRoot;
+    this.tokens.fx.removeFromParent();
+    // The crowns are a layer's last child.
+    parent.addChildAt(this.tokens.fx, Math.max(0, parent.children.length - (top ? 1 : 0)));
+  }
+
+  /** The topmost token under the screen point; point badges are over them. */
+  tokenAt(sx: number, sy: number): Character | null {
+    if (!this.tokensShown || this.points.at(sx, sy) !== null) return null;
+    return this.tokens.at(...this.screenToWorld(sx, sy));
+  }
+
   setPointStyle(style: PointStyle) {
     this.points.style = style;
     this.gizmosDirty = true;
@@ -809,8 +872,25 @@ export class MapView {
   private drawGizmos() {
     this.gizmosDirty = false;
     this.points.update(this.mirror.allObjects().map(({ object }) => object), (o) => this.pointAnchor(o));
+    this.tokens.placeLabels(this.world);
     const g = this.gizmos.clear();
     const px = 1 / this.world.scale.x; // one screen pixel in world units
+    // The selected token: a ring around it, and those of its light and effect.
+    const token = this.tokensShown && this.selectedToken !== null ? this.mirror.character(this.selectedToken) : undefined;
+    if (token?.at && !this.tokenGhost) {
+      const o = tokenObject(token);
+      const [x, y] = [token.at[0] * TILE_SIZE, token.at[1] * TILE_SIZE];
+      const r = (token.size * TILE_SIZE) / 2 + 3 * px;
+      g.circle(x, y, r).stroke({ color: 0x000000, width: 4 * px }).circle(x, y, r).stroke({ color: 0xffffff, width: 2 * px });
+      const l = token.hidden ? null : lightOf(o);
+      if (l) {
+        g.circle(x, y, l.dim * TILE_SIZE).stroke({ color: l.color, alpha: 0.9, width: px });
+        if (l.bright > 0) g.circle(x, y, l.bright * TILE_SIZE).stroke({ color: l.color, alpha: 0.9, width: 2 * px });
+      }
+      const p = token.hidden ? null : token.particles;
+      // A smaller one is under the token, where it can't be dragged.
+      if (p && p.radius > token.size / 2) g.circle(x, y, p.radius * TILE_SIZE).stroke({ color: this.propTextures.entry(p.effect)?.color ?? 0xffffff, alpha: 0.9, width: px });
+    }
     const ghost = this.lightPass.ghost;
     // The selected prop's outline, following its rotation and scale.
     const sel = this.selectedObject === null ? undefined : this.mirror.object(this.selectedObject);
@@ -1096,6 +1176,7 @@ export class MapView {
       this.layerRoot.addChildAt(view.container, i);
       this.lightPass.walls.addChildAt(view.walls.cover, i);
     });
+    this.placeTokenEffects();
     this.dirty = true;
     this.edgesDirty = true;
     this.roofsDirty = true;
@@ -1305,6 +1386,7 @@ export class MapView {
     const dt = this.app.ticker.deltaMS / 1000;
     this.wind.update(this.mirror.settings, dt);
     this.particles.update(dt, this.visibleCells(), (id) => {
+      if (id === TOKENS) return this.tokens.fx;
       const view = this.layers.get(id);
       return view && this.mirror.layer(id)?.visible ? view.fx : null;
     });

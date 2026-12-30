@@ -1,11 +1,12 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { BookOpen, Map as MapIcon, Paperclip, Search, Settings, Workflow } from "lucide-react";
+import { BookOpen, Map as MapIcon, Paperclip, Search, Settings, User, Workflow } from "lucide-react";
 import { MapCanvas } from "../canvas/MapCanvas";
 import { areaCenter } from "../canvas/areas";
 import { ObjectWindow } from "../ObjectWindow";
 import { api } from "../map/api";
+import { characterName, editCharacter } from "../map/characters";
 import { barePoint, objectName } from "../map/mirror";
-import type { AreaId, CardOf, MapObject, ObjectId, SkillType } from "../map/types";
+import type { AreaId, CardOf, CharacterId, MapObject, ObjectId, SkillType } from "../map/types";
 import { VIEW_KEYS, ViewToggles } from "../modes/ViewToggles";
 import { useModeState } from "../modes/session";
 import type { ModeProps } from "../modes/session";
@@ -20,6 +21,7 @@ import { HandoutsTab } from "./HandoutsTab";
 import { PointCard } from "./PointCard";
 import { PointsList } from "./PointsList";
 import { SceneCard } from "./SceneCard";
+import { TokensTab } from "./TokensTab";
 import { NEW_POINT, POINT_DRAFT, deletePoint, editObject, pointArea } from "./edits";
 import { linkObject } from "./handouts";
 import { initialState, reduce, resume } from "./state";
@@ -29,6 +31,7 @@ import "./prepare.css";
 const TABS = [
   ["point", Search, "Point", "The selected point of interest"],
   ["scene", BookOpen, "Scene", "The selected area as the place of an investigation"],
+  ["tokens", User, "Tokens", "PCs and NPCs"],
   ["handouts", Paperclip, "Handouts", "Files to give the players"],
   ["config", Settings, "Config", "Map settings"],
 ] as const;
@@ -37,7 +40,7 @@ const TABS = [
 export function PrepareScreen({ session }: ModeProps) {
   const { mirror, run, setStatus } = session;
   const [state, dispatch] = useModeState(session, "prepare", reduce, initialState, resume);
-  const { tab, snap, placing, view } = state;
+  const { tab, snap, tokenSnap, placing, placingToken, view } = state;
   const board = useRef<BoardHandle>(null);
   const library = useLibrary();
   const [skills, setSkills] = useState<SkillType[]>([]);
@@ -57,13 +60,20 @@ export function PrepareScreen({ session }: ModeProps) {
       refresh();
       dispatch({ type: "areasChanged", exists: (id) => !!mirror.area(id) });
     };
+    const characters = () => {
+      refresh();
+      dispatch({ type: "charactersChanged", exists: (id) => !!mirror.character(id) });
+    };
     // What another mode removed.
     changed();
+    characters();
     areas();
-    return mirror.subscribe({ object: changed, structure: changed, props: refresh, area: areas, areaCell: refresh, handouts: refresh, board: refresh, settings: refresh });
+    return mirror.subscribe({ object: changed, structure: changed, props: refresh, area: areas, areaCell: refresh, character: characters, handouts: refresh, board: refresh, settings: refresh });
   }, [mirror]);
 
+  const token = state.token === null ? undefined : mirror.character(state.token);
   usePrepareKeys(state.board, dispatch, () => {
+    if (token?.at) return run(editCharacter(mirror, token.id, { at: null }));
     const o = state.object === null ? undefined : mirror.object(state.object);
     if (o && barePoint(o)) run(deletePoint(mirror, o.id));
   });
@@ -93,6 +103,12 @@ export function PrepareScreen({ session }: ModeProps) {
     const center = areaCenter(mirror, id);
     if (center) session.view.current?.centerOn(center);
   };
+  const showToken = (id: CharacterId) => {
+    dispatch({ type: "token", id });
+    if (state.board) return board.current?.show({ Character: id });
+    const at = mirror.character(id)?.at;
+    if (at) session.view.current?.centerOn(at);
+  };
   const area = state.area === null ? undefined : mirror.area(state.area);
   /** The selected area if it has no space on the map: new points can't land in it, so they are put in it. */
   const group = state.area !== null && !mirror.drawnAreas().has(state.area) ? mirror.area(state.area) : undefined;
@@ -102,6 +118,7 @@ export function PrepareScreen({ session }: ModeProps) {
     else if (of === "Map" || "Note" in of) return;
     else if ("Point" in of) select(of.Point);
     else if ("Area" in of) dispatch({ type: "area", id: of.Area });
+    else if ("Character" in of) dispatch({ type: "token", id: of.Character });
     else dispatch({ type: "tab", tab: "handouts" });
   };
   const toBoard = state.board
@@ -112,6 +129,10 @@ export function PrepareScreen({ session }: ModeProps) {
         placeMissing: () => board.current?.placeMissing(),
       }
     : undefined;
+  const placeEnd = (err?: unknown) => {
+    dispatch({ type: "placeEnd" });
+    if (err) setStatus(String(err));
+  };
   const newPoint = { ...NEW_POINT, area: group?.id ?? null };
 
   return (
@@ -164,21 +185,27 @@ export function PrepareScreen({ session }: ModeProps) {
             optionsOpen={state.options}
             onToggleOptions={() => dispatch({ type: "options" })}
             placing={placing}
-            onPlaceEnd={(err) => {
-              dispatch({ type: "placeEnd" });
-              if (err) setStatus(String(err));
-            }}
+            onPlaceEnd={placeEnd}
+            tokens={{ selected: state.token, onSelect: (id) => dispatch({ type: "token", id }), snap: tokenSnap, placing: placingToken, onPlaceEnd: placeEnd }}
           />
           <div className="canvas-hint">
             {placing
               ? `Drop on a prop to describe it, or on the map to mark a place${group ? `. It goes in ${group.name}` : ""}`
+              : token
+                ? placingToken !== null
+                  ? `Drop on the map to place ${characterName(token)}`
+                  : !token.at
+                    ? `Drag ${characterName(token)} from the list onto the map to place it`
+                    : tokenSnap
+                      ? "Press S to move tokens freely"
+                      : "Press S to snap tokens to the grid"
               : locked
                 ? `${mirror.objectLayer(object!.id)!.name} is locked: only descriptions can change`
                 : object
                   ? snap
                     ? "Snap mode: press S to move freely"
                     : "Press S to snap to the grid"
-                  : "Drag props and points to move them. Click a door to open or shut it"}
+                  : "Drag props, points and tokens to move them. Click a door to open or shut it"}
           </div>
         </>
       )}
@@ -224,6 +251,19 @@ export function PrepareScreen({ session }: ModeProps) {
           {tab === "config" ? (
             <div className="tab">
               <ConfigTab mirror={mirror} run={run} />
+            </div>
+          ) : tab === "tokens" ? (
+            <div className="tab">
+              <TokensTab
+                mirror={mirror}
+                selected={state.token}
+                onSelect={(id) => dispatch({ type: "token", id })}
+                onShow={showToken}
+                onStartPlace={(id) => dispatch({ type: "placeToken", id })}
+                snap={tokenSnap}
+                board={toBoard}
+                run={run}
+              />
             </div>
           ) : tab === "handouts" ? (
             <div className="tab">
@@ -279,7 +319,7 @@ export function PrepareScreen({ session }: ModeProps) {
   );
 }
 
-/** B (board or map), and on the map Esc, S (snap), Delete (a bare point) and the view flags; save, undo and redo work in every mode. */
+/** B (board or map), and on the map Esc, S (snap), Delete (a bare point; takes a token off the map) and the view flags; save, undo and redo work in every mode. */
 function usePrepareKeys(board: boolean, dispatch: (e: PrepareEvent) => void, onDelete: () => void) {
   const ref = useRef({ board, onDelete });
   ref.current = { board, onDelete };

@@ -9,12 +9,12 @@
 | `gm_only` flag per layer | Secret doors, notes, traps; filtered out of every player view. |
 | Each layer holds tiles, walls and objects (props, lights; [hierarchy.md](hierarchy.md)) | One mental model: a layer is a sheet. Objects draw above that layer's tiles. |
 
-Fixed overlays sit above all map layers and are not in the `Vec`: tokens, then lighting, then fog, then GM UI (selection, grid).
+Fixed overlays sit above all map layers and are not in the `Vec`: lighting, then fog, then tokens (never darkened, [tokens.md](tokens.md)), then GM UI (selection).
 
 ```mermaid
 flowchart BT
   L0[Layer 0: tiles → objects in list order] --> L1[Layer 1 ...] --> Ln[Layer n]
-  Ln --> Tok[Tokens] --> Light[Light multiply] --> Fog[Fog of war] --> UI[Grid / selection / GM UI]
+  Ln --> Light[Light multiply] --> Fog[Fog of war] --> Grid --> Tok[Tokens] --> UI[Selection / GM UI]
 ```
 
 ## Player filtering

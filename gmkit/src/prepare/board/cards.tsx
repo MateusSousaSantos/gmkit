@@ -3,12 +3,14 @@ import { useEffect, useState } from "react";
 import type { CSSProperties, RefObject } from "react";
 import { Lock, Map as MapIcon } from "lucide-react";
 import type { MapPicture } from "../../canvas/MapView";
+import { characterName } from "../../map/characters";
 import type { MapMirror } from "../../map/mirror";
-import type { Area, MapObject, ObjectId, SkillType } from "../../map/types";
+import type { Area, Character, MapObject, ObjectId, SkillType } from "../../map/types";
 import { hex } from "../../tabs/LightsTab";
 import { EditText } from "../EditText";
 import { useHandout, useThumb } from "../Handout";
 import { handoutName } from "../handouts";
+import { TokenFace } from "../TokenFace";
 
 type Run = (p: Promise<unknown>) => void;
 
@@ -85,6 +87,21 @@ export function AreaBody({ area, color, aim }: { area: Area; color: string; aim:
           </tbody>
         </table>
       )}
+      <Ports sides={["left", "right", "top", "bottom"]} />
+    </>
+  );
+}
+
+export function CharacterBody({ mirror, character }: { mirror: MapMirror; character: Character }) {
+  return (
+    <>
+      <div className="head">
+        <TokenFace mirror={mirror} character={character} size={40} />
+        <div>
+          <b>{characterName(character)}</b>
+          {character.role && <p>{character.role}</p>}
+        </div>
+      </div>
       <Ports sides={["left", "right", "top", "bottom"]} />
     </>
   );

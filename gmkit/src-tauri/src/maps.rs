@@ -133,17 +133,38 @@ pub fn plain_file_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
-/// Copies an image, audio file or PDF into the map's `handouts` folder; returns its name there (`_2`, `_3`… if
-/// another file has it; the same file again is reused).
+/// Holds the pictures of the open map's tokens (design/tokens.md).
+const CHARACTERS_DIR: &str = "characters";
+const PICTURE_TYPES: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+
+/// Copies an image, audio file or PDF into the map's `handouts` folder; returns its name there.
 pub fn import_handout(dir: &Path, path: &Path) -> Result<String, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
-    if !HANDOUT_TYPES.contains(&ext.as_str()) {
-        return Err("only images, audio and PDFs can be added".into());
+    import(&dir.join(HANDOUTS_DIR), path, &HANDOUT_TYPES).ok_or("only images, audio and PDFs can be added")?
+}
+
+/// Copies an image into the map's `characters` folder; returns its name there.
+pub fn import_character_picture(dir: &Path, path: &Path) -> Result<String, String> {
+    import(&dir.join(CHARACTERS_DIR), path, &PICTURE_TYPES).ok_or("a token's picture must be an image")?
+}
+
+pub fn read_character_picture(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    if !plain_file_name(name) {
+        return Err("bad file name".into());
     }
+    fs::read(dir.join(CHARACTERS_DIR).join(name)).map_err(|e| format!("{name}: {e}"))
+}
+
+/// Copies a file into `folder`; returns its name there (`_2`, `_3`… if another file has it; the same file
+/// again is reused). `None` if it is not one of `types`.
+fn import(folder: &Path, path: &Path, types: &[&str]) -> Option<Result<String, String>> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    types.contains(&ext.as_str()).then(|| copy_in(folder, path, &ext))
+}
+
+fn copy_in(folder: &Path, path: &Path, ext: &str) -> Result<String, String> {
     let stem = folder_name(&path.file_stem().unwrap_or_default().to_string_lossy());
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    let folder = dir.join(HANDOUTS_DIR);
-    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let mut name = format!("{stem}.{ext}");
     let mut n = 2;
     while folder.join(&name).exists() {
@@ -269,6 +290,19 @@ mod tests {
         assert!(import_handout(&map, &a.join("run.exe")).is_err());
         assert_eq!(read_handout(&map, "EMF 1_2.mp3").unwrap(), b"two");
         assert!(read_handout(&map, "../../a/EMF 1.MP3").is_err());
+    }
+
+    #[test]
+    fn token_pictures_are_images_in_their_own_folder() {
+        let root = root("gmkit-test-pictures");
+        let map = root.join("Crypt");
+        fs::write(root.join("Bruno.PNG"), "a").unwrap();
+        fs::write(root.join("a.pdf"), "a").unwrap();
+        assert_eq!(import_character_picture(&map, &root.join("Bruno.PNG")).unwrap(), "Bruno.png");
+        assert!(import_character_picture(&map, &root.join("a.pdf")).is_err());
+        assert_eq!(read_character_picture(&map, "Bruno.png").unwrap(), b"a");
+        assert!(read_character_picture(&map, "../../Bruno.PNG").is_err());
+        assert!(!map.join("handouts").exists());
     }
 
     #[test]

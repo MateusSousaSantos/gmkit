@@ -1,8 +1,8 @@
-//! The GM's planning board: cards for areas, points, handouts and notes, joined by lines (design/board.md).
+//! The GM's planning board: cards for areas, points, handouts, characters and notes, joined by lines (design/board.md).
 //! GM only: never sent to players.
 
 use crate::command::Command;
-use crate::map::{AreaId, Map, ObjectId, Point};
+use crate::map::{AreaId, CharacterId, Map, ObjectId, Point};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -37,6 +37,8 @@ pub enum CardOf {
     Point(ObjectId),
     /// `Handout::file`
     Handout(String),
+    /// A PC or NPC (design/tokens.md).
+    Character(CharacterId),
     /// The picture of the whole map.
     Map,
     Note(String),
@@ -115,7 +117,7 @@ pub fn clue_ids_unique(point: &Point) -> bool {
     clue_ids(point).all(|id| seen.insert(id))
 }
 
-/// Commands that take off the board what lost its area, point, handout, card or clue. Run after every edit,
+/// Commands that take off the board what lost its area, point, handout, character, card or clue. Run after every edit,
 /// so no command has to know what else might be on the board.
 pub fn loose_ends(map: &mut Map) -> Vec<Command> {
     let cards: Vec<Card> = map.board.cards.iter().filter(|c| !shows_something(map, &c.of)).cloned().collect();
@@ -144,6 +146,7 @@ fn shows_something(map: &Map, of: &CardOf) -> bool {
         CardOf::Area(id) => map.area(*id).is_some(),
         CardOf::Point(id) => point(map, *id).is_some(),
         CardOf::Handout(file) => map.handouts.iter().any(|h| h.file == *file),
+        CardOf::Character(id) => map.character(*id).is_some(),
         CardOf::Map | CardOf::Note(_) => true,
     }
 }

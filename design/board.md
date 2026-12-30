@@ -1,6 +1,6 @@
 # Board
 
-Built 2026-12-30. The second infinite canvas in [Prepare](prepare.md), like Obsidian's Canvas (Mateus 2026-12-30): the GM lays out areas, points of interest, clues and handouts, and draws how one leads to another. It is a plan of the story, not of the space, so a card's place on it means nothing on the map.
+Built 2026-12-30. The second infinite canvas in [Prepare](prepare.md), like Obsidian's Canvas (Mateus 2026-12-30): the GM lays out areas, points of interest, clues, characters and handouts, and draws how one leads to another. It is a plan of the story, not of the space, so a card's place on it means nothing on the map.
 
 ```mermaid
 flowchart LR
@@ -16,6 +16,7 @@ flowchart LR
 | Area | A frame in the area's color, with its Recapitular and Compartilhar clues | Scene tab |
 | Point of interest | Number, title, summary, and one row per clue: perícia, DT, information; then its tools | Point tab |
 | Handout | The picture and name; only the name for audio and PDF | Handouts tab |
+| Character ([tokens.md](tokens.md)) | Its token, name and role | Tokens tab |
 | Map (Mateus 2026-12-30) | A picture of the whole map with the numbered badges of its points; a click on one selects that point | Map view |
 | Note | Free text, for what is on no map: the truth, a phone call, a plan B | On the board |
 
@@ -30,7 +31,7 @@ flowchart LR
 struct Map { ..., board: Board }
 struct Board { cards: Vec<Card>, lines: Vec<Line> }   // cards: draw order
 struct Card { id: CardId, pos: (f32, f32), size: Option<(f32, f32)>, of: CardOf }   // size: None = its own; height only for frames
-enum CardOf { Area(AreaId), Point(ObjectId), Handout(String), Map, Note(String) }
+enum CardOf { Area(AreaId), Point(ObjectId), Handout(String), Character(CharacterId), Map, Note(String) }
 struct Line { id: LineId, from: End, to: End, label: String }
 struct End { card: CardId, clue: Option<Clue> }
 enum Clue { Row(ClueId), Recap, Share }   // Row: a Check or Tool, which get an `id: ClueId`
@@ -42,7 +43,7 @@ enum Clue { Row(ClueId), Recap, Share }   // Row: a Check or Tool, which get an 
 | A clue is a row of its point's card, not a card | It always belongs to a point. A line can still start at that one row. |
 | Checks and tools get an id, given when the first line attaches (0 until then) | A line must stay on its clue when a row above it is removed. |
 | Card and line ids are chosen by the view | One undo step can add a card and the line to it. |
-| Each area, point and handout, and the map, is on the board at most once | A line then has one place to go, and picking in the list has one card to show. |
+| Each area, point, handout and character, and the map, is on the board at most once | A line then has one place to go, and picking in the list has one card to show. |
 | Lines never change links, and dashed ones can't be drawn or deleted here | "Found in the chest" and "points to the desk" are different facts about the same letter. |
 | Moving a card into another area's frame does not change its area | The board may group by story. The list still files points by area. |
 | Removing a card leaves the thing; deleting the thing removes its card and lines in the same undo step | Same rule as unlinking a deleted handout. `Editor::apply` checks for loose ends after every edit, so no command has to know about the board. |
@@ -54,7 +55,7 @@ Map and Board are two buttons at the top of the right sidebar, key B. The rest o
 
 | Gesture | Does |
 |---|---|
-| Drag a row from the list or the Handouts tab onto the board | Places its card |
+| Drag a row from the list, the Tokens tab or the Handouts tab onto the board | Places its card |
 | Drag Note or Map from the sidebar | Places a note, or the map's picture |
 | Click a badge on the map card; double-click the card | Selects that point; goes to the Map view |
 | Place all missing | Places everything not on the board yet, in rows: each area's frame with its points in it, handouts beside it |

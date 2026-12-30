@@ -9,12 +9,13 @@ import type { Box, Vec } from "./geometry";
 
 export const POINT_W = 290;
 export const HANDOUT_W = 200;
+export const CHARACTER_W = 210;
 export const NOTE_W = 260;
 export const MAP_W = 350;
 export const AREA_SIZE: Vec = [330, 220];
 
 /** Its own width when nothing else was dragged. */
-export const widthOf = (of: CardOf) => (of === "Map" ? MAP_W : "Area" in of ? AREA_SIZE[0] : "Point" in of ? POINT_W : "Handout" in of ? HANDOUT_W : NOTE_W);
+export const widthOf = (of: CardOf) => (of === "Map" ? MAP_W : "Area" in of ? AREA_SIZE[0] : "Point" in of ? POINT_W : "Handout" in of ? HANDOUT_W : "Character" in of ? CHARACTER_W : NOTE_W);
 
 const nextId = (list: { id: number }[]) => list.reduce((n, t) => Math.max(n, t.id), 0) + 1;
 
@@ -143,6 +144,7 @@ export function missing(mirror: MapMirror): CardOf[] {
     ...handoutList(mirror)
       .filter(({ handout }) => mirror.handouts.some((h) => h.file === handout.file))
       .map(({ handout }) => ({ Handout: handout.file })),
+    ...mirror.characters.map((c) => ({ Character: c.id })),
     "Map",
   ];
   return all.filter((of) => !findCard(mirror, of));
@@ -166,6 +168,8 @@ async function handoutHeight(file: string): Promise<number> {
   }
 }
 
+/** A character's card with a role of one line. */
+const CHARACTER_H = 58;
 const GAP = 24;
 const COLUMN_GAP = 90;
 /** Inside an area, around its points. */
@@ -181,7 +185,7 @@ interface Group {
 
 /**
  * Places everything that is missing, right of what is there: each area with its points inside and the handouts
- * linked there beside it; then points without an area on the board, handouts without a link, and the map.
+ * linked there beside it; then points without an area on the board, handouts without a link, the characters, and the map.
  */
 export async function placeMissing(mirror: MapMirror, there: Box[]): Promise<Command[]> {
   const heights = new Map(await Promise.all(mirror.handouts.map(async (h) => [h.file, await handoutHeight(h.file)] as const)));
@@ -233,6 +237,11 @@ export async function placeMissing(mirror: MapMirror, there: Box[]): Promise<Com
     ...framed.map(areaGroup),
     stack(points.filter(loose), [0, 0], POINT_W),
     stack(files.filter(loose), [0, 0], HANDOUT_W),
+    stack(
+      mirror.characters.map((c) => ({ of: { Character: c.id }, h: CHARACTER_H })).filter(({ of }) => is(of)),
+      [0, 0],
+      CHARACTER_W,
+    ),
     stack(is("Map") ? [{ of: "Map", h: MAP_W }] : [], [0, 0], MAP_W),
   ].filter((g) => g.cards.length);
 

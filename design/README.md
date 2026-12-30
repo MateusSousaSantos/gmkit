@@ -68,6 +68,7 @@ flowchart LR
 | [areas.md](areas.md) | Areas: indoor ambient, roofs, room detection |
 | [tile-variety.md](tile-variety.md) | Breaking up repeated tiles: noise tint, tile variants |
 | [prepare.md](prepare.md) | Prepare mode: points of interest, skills, handout files |
-| [board.md](board.md) | Prepare's second canvas: cards for areas, points, clues and handouts, joined by lines |
+| [board.md](board.md) | Prepare's second canvas: cards for areas, points, clues, characters and handouts, joined by lines |
+| [tokens.md](tokens.md) | PCs and NPCs prepared on a map: picture, light, effect, description, placing |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |
 | [networking.md](networking.md) | Second screen window, local server, join flow |

@@ -260,6 +260,8 @@ export class LightPass {
   private marked = new Set<ObjectId>();
   /** A light being dragged in from the panel, lit like a placed one. */
   ghost: Light | null = null;
+  /** Lights carried by tokens (design/tokens.md); MapView fills it. */
+  tokens: Light[] = [];
   private unsubscribe: () => void;
 
   constructor(
@@ -457,7 +459,7 @@ export class LightPass {
 
   private syncMeshes(time: number, world: Container) {
     const placed = this.mirror.allLights().filter(({ layer }) => layer.visible).map(({ light }) => light);
-    const lit = [...placed, ...(this.ghost ? [this.ghost] : [])].filter((l) => l.on && l.dim > 0);
+    const lit = [...placed, ...this.tokens, ...(this.ghost ? [this.ghost] : [])].filter((l) => l.on && l.dim > 0);
     const ids = new Set(lit.map((l) => l.id));
     for (const [id, m] of this.meshes) {
       if (ids.has(id)) continue;

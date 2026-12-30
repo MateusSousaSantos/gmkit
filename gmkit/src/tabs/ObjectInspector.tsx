@@ -221,7 +221,7 @@ interface FieldsProps {
   disabled?: boolean;
 }
 
-function LightFields({ value: light, prop, onPreview, onCommit, disabled }: FieldsProps) {
+export function LightFields({ value: light, prop, onPreview, onCommit, disabled }: FieldsProps) {
   // What a slider's or the color's release commits: the last previewed value.
   const latest = useRef(light);
   latest.current = light;
@@ -320,7 +320,7 @@ interface ParticleProps {
 }
 
 /** Effect, radius, density, tint (tintable presets only), offset and on (design/particles.md). */
-function ParticleFields({ value: fx, effects, offset, onPreview, onCommit, disabled }: ParticleProps) {
+export function ParticleFields({ value: fx, effects, offset, onPreview, onCommit, disabled }: ParticleProps) {
   const latest = useRef(fx);
   latest.current = fx;
   const commitLatest = () => onCommit(latest.current);

@@ -16,6 +16,7 @@ enum Command {
   EditArea    { old: Option<Area>, new: Option<Area> }, PaintAreas { cells },  // areas.md
   PaintPlayArea { cells: Vec<PlayCell> },                   // fog-barrier.md
   EditHandout { old: Option<Handout>, new: Option<Handout> },  // prepare.md
+  EditCharacter { old: Option<Character>, new: Option<Character> },  // tokens.md
   EditCard    { old: Option<Card>, new: Option<Card> }, EditLine { old: Option<Line>, new: Option<Line> },  // board.md
   MoveToken   { id, from, to },                       // planned, play-mode.md
   Batch       { commands: Vec<Command> },   // e.g. erasing cells and the props on them as one step

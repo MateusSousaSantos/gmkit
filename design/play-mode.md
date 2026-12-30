@@ -1,5 +1,7 @@
 # Play Mode & Tokens
 
+Tokens are already prepared per map, with their own type ([tokens.md](tokens.md)); the `Token` below predates it.
+
 ```rust
 struct Token { id, name, asset, pos: Vec2, size: u8 /* tiles */, kind: Pc | Npc, owner: Option<PlayerId>, vision: Option<f32>, hidden: bool }
 ```

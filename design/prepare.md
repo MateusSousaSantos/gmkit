@@ -11,7 +11,7 @@ flowchart LR
 
 | Can | Can't |
 |---|---|
-| Write points of interest, on props or on empty places, and the scene they are in; add handouts | Paint tiles, walls, plants, areas |
+| Write points of interest, on props or on empty places, and the scene they are in; add handouts; add PCs and NPCs and place their [tokens](tokens.md) | Paint tiles, walls, plants, areas |
 | Move, turn and scale props; change their look and options; tune or switch off a light or effect they have | Add or delete props, lights and effects |
 | Open and shut doors | Add doors and windows |
 | Change every map setting (time, light, weather) | |
@@ -183,7 +183,7 @@ Home  Map name  Save | Edit  [Prepare]
 │      ①                   │ POINTS   (+ drag me)│
 │   [prop]                 │  1 Braços           │
 │            ③             │  3 Rosto            │
-│                          │ Point Scene         │
+│                          │ Point Scene Tokens  │
 │                          │ Handouts Config     │
 │                          │  card / map settings│
 └──────────────────────────┴─────────────────────┘
@@ -198,14 +198,14 @@ Home  Map name  Save | Edit  [Prepare]
 | The card sits in the sidebar, not in a window | It is long, and must not cover the map. |
 | Drag the "Point of interest" card onto a prop to describe it, or onto the map for a bare point. A selected prop without one also shows Add description in the Point tab | One gesture for both cases, same as placing a light. |
 | Selecting on the map or in the list is the same selection; picking in the list also centers the map on it | The list finds a point on a big map. |
-| One thing is selected at a time, an area or an object; picking an object always shows its card | Going area, room, prop and back never leaves the wrong tab open. |
+| One thing is selected at a time, an area, an object or a token; picking an object always shows its card | Going area, room, prop and back never leaves the wrong tab open. |
 | Markers: a numbered badge at a bare point, or on a prop's top-right corner; constant size, unlit | Readable at night and zoomed out. The editor shows them too, smaller. |
 | A prop's options stay in the window opened from its button, without Add light, Add effect and Delete | Same tool as in the editor, minus what this screen can't do. |
 | The camera, undo history and open map carry over between the two screens; no save needed | Going back to fix a wall is one click. |
 | Lighting is on and the grid off when it opens | This is the map as it will be played. |
 | Card headings use the table's words (Perícia, DT, Informação, Ferramentas) | They match the source material. |
 | Hovering a row shows × at its right end; removing a perícia's last DT removes the perícia. Hovering a tool shows + Handout on its name | Same gesture as + DT: the table stays clean until the pointer is on it. |
-| Delete and the eraser never take a prop here; Delete removes a selected bare point | This screen has no way to place the prop again. |
+| Delete and the eraser never take a prop here; Delete removes a selected bare point, and takes a selected token off the map | This screen has no way to place the prop again. |
 | Text is plain, with line breaks | Enough for the examples; bold and italic can come later. |
 
 ## Code

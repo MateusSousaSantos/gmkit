@@ -540,6 +540,42 @@ mod tests {
     }
 
     #[test]
+    fn characters_are_added_placed_and_deleted_with_their_card() {
+        use crate::board::{Card, CardOf};
+        use crate::map::{Character, CharacterKind, LightAnim, Map, ObjLight, Picture, test_terrains};
+        let mut ed = Editor::new(test_terrains());
+        let picture = Picture { file: "bruno.png".into(), center: (0.5, 2.0), zoom: 0.1, border: false };
+        let light = ObjLight { offset: (0.0, 0.0), bright: 9.0, dim: 3.0, color: 0xffb35c, intensity: 1.0, anim: LightAnim::Flicker, shadows: true, on: true };
+        let bruno = Character { id: 1, name: " Bruno ".into(), kind: CharacterKind::Npc, role: "O dono da casa".into(), picture: Some(picture), color: 0xf2c063, size: 1.0, at: None, hidden: false, description: String::new(), notes: String::new(), light: Some(light), particles: None };
+        let edit = |old: Option<&Character>, new: Option<Character>| Command::EditCharacter { old: old.cloned(), new };
+        ed.apply(edit(None, Some(bruno.clone()))).unwrap();
+        let now = ed.map.characters[0].clone();
+        assert_eq!((now.name.as_str(), now.light.as_ref().unwrap().bright), ("Bruno", 3.0));
+        assert_eq!(now.picture.as_ref().map(|p| (p.center, p.zoom)), Some(((0.5, 1.0), 1.0)));
+        assert!(ed.apply(edit(None, Some(bruno.clone()))).is_err(), "id taken");
+        assert!(ed.apply(edit(Some(&now), Some(Character { size: 1.5, ..now.clone() }))).is_err());
+        assert!(ed.apply(edit(Some(&now), Some(Character { at: Some((f32::NAN, 0.0)), ..now.clone() }))).is_err());
+        let away = Picture { file: "../map.ron".into(), center: (0.5, 0.5), zoom: 1.0, border: true };
+        assert!(ed.apply(edit(Some(&now), Some(Character { picture: Some(away), ..now.clone() }))).is_err());
+
+        let placed = Character { at: Some((2.5, 3.5)), ..now.clone() };
+        ed.apply(edit(Some(&now), Some(placed.clone()))).unwrap();
+        assert!(ed.apply(edit(Some(&placed), Some(placed.clone()))).unwrap().is_none(), "nothing changed");
+        let text = ron::to_string(&ed.map).unwrap();
+        assert_eq!(ron::from_str::<Map>(&text).unwrap().characters, ed.map.characters);
+
+        let card = Card { id: 1, pos: (0.0, 0.0), size: None, of: CardOf::Character(1) };
+        ed.apply(Command::EditCard { old: None, new: Some(card) }).unwrap();
+        ed.apply(edit(Some(&placed), None)).unwrap();
+        assert_eq!((ed.map.characters.len(), ed.map.board.cards.len()), (0, 0));
+        ed.undo();
+        assert_eq!((ed.map.characters.clone(), ed.map.board.cards.len()), (vec![placed], 1), "one undo brings both back");
+        ed.undo();
+        ed.undo();
+        assert_eq!(ed.map.characters, [now], "off the map again");
+    }
+
+    #[test]
     fn handouts_are_named_linked_and_removed_everywhere() {
         use crate::map::{Area, Handout, MapObject, Point, PointTool, Scene};
         let mut ed = Editor::new(crate::map::test_terrains());

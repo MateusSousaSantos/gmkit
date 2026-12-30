@@ -1,7 +1,7 @@
 //! Every map change is a `Command`. See design/commands.md.
 
 use crate::board::{self, Card, Line};
-use crate::map::{Ambient, Area, AreaId, ChallengeKind, EdgeCoord, EdgeWall, Handout, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, Opening, PlantType, PlantTypeId, Side, SlotCoord, Terrain, TerrainId, TileCoord, ToolSetup};
+use crate::map::{Ambient, Area, AreaId, ChallengeKind, Character, EdgeCoord, EdgeWall, Handout, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, ObjLight, ObjParticles, Opening, PICTURE_ZOOM, PlantType, PlantTypeId, Side, SlotCoord, TOKEN_SIZES, Terrain, TerrainId, TileCoord, ToolSetup};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -83,6 +83,9 @@ pub enum Command {
     /// Adds (`old: None`), renames or removes (`new: None`) a handout (design/prepare.md, Handouts).
     /// Removing one also unlinks it everywhere; the file stays, so undo brings it back.
     EditHandout { old: Option<Handout>, new: Option<Handout> },
+    /// Adds (`old: None`), changes, places, moves or deletes (`new: None`) a PC or NPC (design/tokens.md).
+    /// Its picture's file stays, so undo brings it back.
+    EditCharacter { old: Option<Character>, new: Option<Character> },
     /// Puts a card on the board (`old: None`), changes it or takes it off (`new: None`) (design/board.md).
     EditCard { old: Option<Card>, new: Option<Card> },
     /// Draws, changes or removes a line on the board.
@@ -446,6 +449,14 @@ impl Command {
                     }
                 }
             }
+            Self::EditCharacter { old, new } => {
+                let new = new.map(clean_character).transpose()?;
+                let old = swap_by_id(old, new.as_ref(), |c| c.id, |id| map.character(id))?;
+                if old == new {
+                    return Ok(None);
+                }
+                Self::EditCharacter { old, new }
+            }
             Self::EditCard { old, new } => {
                 let new = new.map(|c| board::clean_card(map, c)).transpose()?;
                 let old = swap_by_id(old, new.as_ref(), |c| c.id, |id| map.board.card(id))?;
@@ -551,6 +562,7 @@ impl Command {
                 (Some(o), None) => map.handouts.retain(|h| h.file != o.file),
                 (None, None) => {}
             },
+            Self::EditCharacter { old, new } => put(&mut map.characters, old, new, |c| c.id),
             Self::EditCard { old, new } => put(&mut map.board.cards, old, new, |c| c.id),
             Self::EditLine { old, new } => put(&mut map.board.lines, old, new, |l| l.id),
         }
@@ -582,6 +594,7 @@ impl Command {
                 cells: cells.into_iter().map(|c| AreaCell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
             Self::EditHandout { old, new } => Self::EditHandout { old: new, new: old },
+            Self::EditCharacter { old, new } => Self::EditCharacter { old: new, new: old },
             Self::EditCard { old, new } => Self::EditCard { old: new, new: old },
             Self::EditLine { old, new } => Self::EditLine { old: new, new: old },
             Self::PaintPlayArea { cells } => Self::PaintPlayArea {
@@ -591,13 +604,13 @@ impl Command {
     }
 }
 
-/// What is on the board now for an edit from a view: an added item needs a free id, a changed one must exist and keep its id.
+/// What is on the board, or in the list of characters, now for an edit from a view: an added item needs a free id, a changed one must exist and keep its id.
 fn swap_by_id<'a, T: Clone + 'a>(old: Option<T>, new: Option<&T>, id: impl Fn(&T) -> u32, get: impl Fn(u32) -> Option<&'a T>) -> Result<Option<T>, String> {
     match (old.as_ref().map(&id), new.map(&id)) {
-        (None, Some(n)) if n == 0 || get(n).is_some() => Err("that board id is taken".into()),
+        (None, Some(n)) if n == 0 || get(n).is_some() => Err("that id is taken".into()),
         (None, _) => Ok(None),
-        (Some(o), Some(n)) if o != n => Err("board id changed".into()),
-        (Some(o), _) => get(o).cloned().map(Some).ok_or_else(|| "it is not on the board".into()),
+        (Some(o), Some(n)) if o != n => Err("id changed".into()),
+        (Some(o), _) => get(o).cloned().map(Some).ok_or_else(|| "it is not there any more".into()),
     }
 }
 
@@ -626,6 +639,53 @@ fn clean_opening(o: Opening, edge: EdgeCoord, layer: &Layer) -> Result<Opening, 
     Ok(Opening { ty: o.ty, hinge_end: hinged && o.hinge_end, outward: turns && o.outward, open: if opens { o.open.min(MAX_OPEN) } else { 0 } })
 }
 
+fn clean_light(l: &mut ObjLight) -> Result<(), String> {
+    if ![l.offset.0, l.offset.1, l.bright, l.dim, l.intensity].iter().all(|v| v.is_finite()) {
+        return Err("light has a bad offset or radius".into());
+    }
+    l.dim = l.dim.clamp(0.0, MAX_LIGHT_RADIUS);
+    l.bright = l.bright.clamp(0.0, l.dim);
+    l.intensity = l.intensity.clamp(0.0, 1.0);
+    l.color &= 0xffffff;
+    Ok(())
+}
+
+fn clean_particles(p: &mut ObjParticles) -> Result<(), String> {
+    if ![p.offset.0, p.offset.1, p.radius, p.density].iter().all(|v| v.is_finite()) {
+        return Err("particles have a bad offset, radius or density".into());
+    }
+    if p.effect.is_empty() {
+        return Err("particles need an effect".into());
+    }
+    p.radius = p.radius.clamp(0.0, MAX_PARTICLE_RADIUS);
+    p.density = p.density.clamp(0.0, 1.0);
+    p.tint = p.tint.map(|c| c & 0xffffff);
+    Ok(())
+}
+
+/// Checks a PC or NPC from a view and clamps its values (design/tokens.md).
+fn clean_character(mut c: Character) -> Result<Character, String> {
+    c.name = c.name.trim().to_owned();
+    c.role = c.role.trim().to_owned();
+    c.color &= 0xffffff;
+    if !c.at.is_none_or(|(x, y)| x.is_finite() && y.is_finite()) {
+        return Err("token has a bad position".into());
+    }
+    if !TOKEN_SIZES.contains(&c.size) {
+        return Err("token has a bad size".into());
+    }
+    if let Some(p) = &mut c.picture {
+        if !crate::maps::plain_file_name(&p.file) || ![p.center.0, p.center.1, p.zoom].iter().all(|v| v.is_finite()) {
+            return Err("token has a bad picture".into());
+        }
+        p.center = (p.center.0.clamp(0.0, 1.0), p.center.1.clamp(0.0, 1.0));
+        p.zoom = p.zoom.clamp(PICTURE_ZOOM.0, PICTURE_ZOOM.1);
+    }
+    c.light.as_mut().map_or(Ok(()), clean_light)?;
+    c.particles.as_mut().map_or(Ok(()), clean_particles)?;
+    Ok(c)
+}
+
 /// Checks an object from a view and clamps its values (design/hierarchy.md).
 fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
     let finite = [o.pos.0, o.pos.1, o.rotation, o.scale].iter().all(|v| v.is_finite());
@@ -638,26 +698,8 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
     o.name = o.name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     o.rotation = o.rotation.rem_euclid(360.0);
     o.scale = o.scale.clamp(OBJECT_SCALE.0, OBJECT_SCALE.1);
-    if let Some(l) = &mut o.light {
-        if ![l.offset.0, l.offset.1, l.bright, l.dim, l.intensity].iter().all(|v| v.is_finite()) {
-            return Err("light has a bad offset or radius".into());
-        }
-        l.dim = l.dim.clamp(0.0, MAX_LIGHT_RADIUS);
-        l.bright = l.bright.clamp(0.0, l.dim);
-        l.intensity = l.intensity.clamp(0.0, 1.0);
-        l.color &= 0xffffff;
-    }
-    if let Some(p) = &mut o.particles {
-        if ![p.offset.0, p.offset.1, p.radius, p.density].iter().all(|v| v.is_finite()) {
-            return Err("particles have a bad offset, radius or density".into());
-        }
-        if p.effect.is_empty() {
-            return Err("particles need an effect".into());
-        }
-        p.radius = p.radius.clamp(0.0, MAX_PARTICLE_RADIUS);
-        p.density = p.density.clamp(0.0, 1.0);
-        p.tint = p.tint.map(|c| c & 0xffffff);
-    }
+    o.light.as_mut().map_or(Ok(()), clean_light)?;
+    o.particles.as_mut().map_or(Ok(()), clean_particles)?;
     if let Some(p) = &mut o.point {
         if p.tools.iter().flat_map(|t| &t.files).chain(&p.handouts).any(|f| !crate::maps::plain_file_name(f)) {
             return Err("point has a bad file name".into());

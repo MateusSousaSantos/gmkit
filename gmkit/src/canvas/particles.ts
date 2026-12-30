@@ -14,6 +14,8 @@ const BUDGET = 4000;
 const MARGIN = 2;
 /** Longest frame step simulated, seconds: after a stall the effect doesn't jump. */
 const MAX_DT = 0.1;
+/** Stands for the layer of tokens' effects. */
+export const TOKENS: LayerId = -1;
 /** Hidden (GM-only) objects' effects are see-through in the editor. */
 const HIDDEN_ALPHA = 0.5;
 /** Tiles per second the strongest wind pushes a particle with `wind` 1 (design/weather.md). */
@@ -77,6 +79,9 @@ export class ParticlePass {
   /** An effect being dragged in from the Effects tab, shown like a placed one. */
   ghost: MapObject | null = null;
 
+  /** Effects carried by tokens, as objects (design/tokens.md); their layer is `TOKENS`. MapView fills it. */
+  tokens: MapObject[] = [];
+
   constructor(
     private mirror: MapMirror,
     private textures: PropTextures,
@@ -128,6 +133,7 @@ export class ParticlePass {
     const seen = new Set<ObjectId>();
     let live = 0;
     const objects: [LayerId, MapObject][] = this.mirror.layers.flatMap((l) => l.objects.map((o): [LayerId, MapObject] => [l.id, o]));
+    for (const o of this.tokens) objects.push([TOKENS, o]);
     const ghostLayer = this.mirror.layers[0]?.id;
     if (this.ghost?.particles && ghostLayer !== undefined) objects.push([ghostLayer, { ...this.ghost, id: -1 }]);
     for (const [layer, o] of objects) {

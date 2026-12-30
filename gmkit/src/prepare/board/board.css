@@ -167,6 +167,21 @@
   width: 84px;
 }
 
+.board-card.of-character .head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  background: #1d3152;
+  color: #dbe3f0;
+  overflow-wrap: anywhere;
+}
+
+.board-card.of-character .head b {
+  color: #fff;
+  font-size: 13px;
+}
+
 .board-card.of-handout {
   background: #3d6664;
   color: #fff;

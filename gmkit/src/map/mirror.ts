@@ -1,7 +1,7 @@
 import { SLOT_SIDE } from "./grass";
 import { decodeSlots } from "./slots";
 import { CHUNK_SIZE, chunkKey, parseKey, splitTile } from "./types";
-import type { Area, AreaId, Board, Card, Command, EdgeCoord, EdgeWall, Handout, Layer, LayerId, LayerView, Light, Line, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
+import type { Area, AreaId, Board, Card, Character, CharacterId, Command, EdgeCoord, EdgeWall, Handout, Layer, LayerId, LayerView, Light, Line, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass" | "trees"> {
@@ -57,6 +57,8 @@ export interface MirrorListener {
   playArea?(): void;
   /** The list of handouts changed. */
   handouts?(): void;
+  /** A PC or NPC was added, changed, moved or deleted (`null` = all, e.g. on load). */
+  character?(id: CharacterId | null): void;
   /** A card or line on the board changed. */
   board?(): void;
   /** A layer was shown or hidden: hidden layers cast no shadows. */
@@ -91,6 +93,8 @@ export class MapMirror {
   playVersion = 0;
   /** Files the GM can hand to players (design/prepare.md, Handouts). */
   handouts: Handout[] = [];
+  /** PCs and NPCs, oldest first (design/tokens.md). */
+  characters: Character[] = [];
   /** The GM's plan of the story (design/board.md). */
   board: Board = { cards: [], lines: [] };
   private drawn: { version: number; ids: Set<AreaId> } | null = null;
@@ -113,11 +117,13 @@ export class MapMirror {
     this.playChunks = new Map(map.play_area.map(([[cx, cy], rows]) => [chunkKey(cx, cy), Uint32Array.from(rows)]));
     this.playVersion++;
     this.handouts = map.handouts;
+    this.characters = [...map.characters].sort((a, b) => a.id - b.id);
     this.board = map.board;
     this.notify("structure");
     this.listeners.forEach((s) => s.playArea?.());
     this.listeners.forEach((s) => s.object?.(null));
     this.listeners.forEach((s) => s.area?.(null));
+    this.listeners.forEach((s) => s.character?.(null));
   }
 
   get(layer: LayerId | LayerMirror, x: number, y: number): TerrainId | null {
@@ -364,6 +370,16 @@ export class MapMirror {
     this.listeners.forEach((s) => s.area?.(id));
   }
 
+  character(id: CharacterId) {
+    return this.characters.find((c) => c.id === id);
+  }
+
+  /** Puts `character` in place of the one with its id (adding it if new), or removes it. Also previews drags and sliders. */
+  setCharacter(id: CharacterId, character: Character | null) {
+    this.characters = swap(this.characters, id, character);
+    this.listeners.forEach((s) => s.character?.(id));
+  }
+
   /** Puts `card` in place of the one with its id (adding it if new), or takes card `id` off the board. */
   setCard(id: number, card: Card | null) {
     this.board = { ...this.board, cards: swap(this.board.cards, id, card) };
@@ -461,6 +477,11 @@ export class MapMirror {
         this.listeners.forEach((s) => s.handouts?.());
         break;
       }
+      case "EditCharacter": {
+        const c = cmd.new ?? cmd.old;
+        if (c) this.setCharacter(c.id, cmd.new);
+        break;
+      }
       case "EditCard": {
         const card = cmd.new ?? cmd.old;
         if (card) this.setCard(card.id, cmd.new);
@@ -478,7 +499,7 @@ export class MapMirror {
         for (const c of cmd.cells) this.setPlayable(c.pos[0], c.pos[1], c.new);
         break;
     }
-    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea", "EditHandout", "EditCard", "EditLine"];
+    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea", "EditHandout", "EditCharacter", "EditCard", "EditLine"];
     return !local.includes(cmd.type);
   }
 

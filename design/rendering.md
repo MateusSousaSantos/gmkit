@@ -14,11 +14,11 @@ flowchart TD
   Layers --> Trees[Tree trunks below walls, crowns above particles, trees.md]
   Layers --> Props[Props container, in object list order]
   Layers --> Fx[Lit particles, per layer above props]
-  World --> Tokens
   World --> LightPass[Light / fog sprite]
   World --> Glow[Glow particles, then roofs]
   World --> Weather[Weather quad, particles.md / weather.md]
   World --> Barrier[Fog barrier quad, fog-barrier.md]
+  World --> Tokens[Tokens, unlit, tokens.md]
 ```
 
 | Decision | Why |
