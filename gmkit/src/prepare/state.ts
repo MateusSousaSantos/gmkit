@@ -54,18 +54,19 @@ export const resume = (s: PrepareState): PrepareState => ({ ...s, placing: null 
 export function reduce(s: PrepareState, e: PrepareEvent): PrepareState {
   switch (e.type) {
     case "object":
-      // Picking something shows its card; clicking empty ground leaves the open tab alone.
+      // Picking something shows its card, also when it was already picked; clicking empty ground leaves the open tab alone.
       return {
         ...s,
         object: e.id,
         area: e.area === undefined ? s.area : e.area,
         options: e.id !== null && s.options,
-        tab: e.id !== null && e.id !== s.object ? "point" : s.tab,
+        tab: e.id !== null ? "point" : s.tab,
       };
     case "objectsChanged":
       return s.object === null || e.exists(s.object) ? s : { ...s, object: null, options: false };
     case "area":
-      return { ...s, area: e.id, tab: "scene" };
+      // One selection at a time: the area takes over from the object.
+      return { ...s, area: e.id, object: null, options: false, tab: "scene" };
     case "toggleArea":
       return { ...s, collapsed: s.collapsed.includes(e.id) ? s.collapsed.filter((a) => a !== e.id) : [...s.collapsed, e.id] };
     case "areasChanged":

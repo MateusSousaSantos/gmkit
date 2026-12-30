@@ -544,8 +544,9 @@ td > .cut {
   background: #3a4a66;
 }
 
+/* Opens down: the panel scrolls to show it, but can't scroll above its top. */
 .add-row .card-menu {
-  bottom: 32px;
+  top: 32px;
   left: 50%;
   width: 150px;
   transform: translateX(-50%);

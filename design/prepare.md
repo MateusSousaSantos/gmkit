@@ -197,6 +197,7 @@ Home  Map name  Save | Edit  [Prepare]
 | The card sits in the sidebar, not in a window | It is long, and must not cover the map. |
 | Drag the "Point of interest" card onto a prop to describe it, or onto the map for a bare point. A selected prop without one also shows Add description in the Point tab | One gesture for both cases, same as placing a light. |
 | Selecting on the map or in the list is the same selection; picking in the list also centers the map on it | The list finds a point on a big map. |
+| One thing is selected at a time, an area or an object; picking an object always shows its card | Going area, room, prop and back never leaves the wrong tab open. |
 | Markers: a numbered badge at a bare point, or on a prop's top-right corner; constant size, unlit | Readable at night and zoomed out. The editor shows them too, smaller. |
 | A prop's options stay in the window opened from its button, without Add light, Add effect and Delete | Same tool as in the editor, minus what this screen can't do. |
 | The camera, undo history and open map carry over between the two screens; no save needed | Going back to fix a wall is one click. |

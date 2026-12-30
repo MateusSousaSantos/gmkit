@@ -7,7 +7,10 @@ export function Menu({ className = "", onClose, children }: { className?: string
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    ref.current!.scrollIntoView({ block: "nearest" });
+    // In a panel too short for all of it, its first items show.
+    const el = ref.current!;
+    const panel = el.closest(".sidebar-scroll");
+    el.scrollIntoView({ block: panel && el.offsetHeight > panel.clientHeight ? "start" : "nearest" });
     const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close.current();
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
