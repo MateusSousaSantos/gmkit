@@ -60,7 +60,7 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
 
   const addCheck = (i: number) => {
     focus.current = `dt-${i}-${point.skills[i].checks.length}`;
-    editSkill(i, (s) => ({ ...s, checks: [...s.checks, { dt: null, info: "" }] }));
+    editSkill(i, (s) => ({ ...s, checks: [...s.checks, { id: 0, dt: null, info: "" }] }));
   };
   const addSkill = (name: string) => {
     setAdding(null);
@@ -68,7 +68,7 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
     const at = point.skills.findIndex((s) => s.name === name);
     if (at >= 0) return addCheck(at);
     focus.current = `dt-${point.skills.length}-0`;
-    edit((p) => ({ ...p, skills: [...p.skills, { name, checks: [{ dt: null, info: "" }] }] }));
+    edit((p) => ({ ...p, skills: [...p.skills, { name, checks: [{ id: 0, dt: null, info: "" }] }] }));
   };
   const editChallenge = (i: number, change: (c: Challenge) => Challenge) => edit((p) => ({ ...p, access: replace(p.access, i, change) }));
   const addChallenge = (name: ChallengeName) => {
@@ -79,7 +79,7 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
   const addTool = (name: string, setup: ToolSetup | null) => {
     setAdding(null);
     focus.current = `tool-${point.tools.length}`;
-    edit((p) => ({ ...p, tools: [...p.tools, { name, info: "", files: [], setup }] }));
+    edit((p) => ({ ...p, tools: [...p.tools, { id: 0, name, info: "", files: [], setup }] }));
   };
   const removeCheck = (i: number, j: number) =>
     edit((p) => {

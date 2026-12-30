@@ -1,5 +1,6 @@
 //! Owns the map and its undo/redo history.
 
+use crate::board;
 use crate::command::Command;
 use crate::map::{MAX_SLOT_TYPES, Map, OpeningType, PlantType, Terrain, WallType};
 use crate::maps;
@@ -86,6 +87,13 @@ impl Editor {
         }
         let Some(cmd) = cmd.prepare(&mut self.map)? else { return Ok(None) };
         cmd.apply(&mut self.map);
+        let mut loose = board::loose_ends(&mut self.map);
+        let cmd = if loose.is_empty() {
+            cmd
+        } else {
+            loose.insert(0, cmd);
+            Command::Batch { commands: loose }
+        };
         self.undo.push(cmd.clone());
         self.redo.clear();
         Ok(Some(cmd))
@@ -489,18 +497,18 @@ mod tests {
         assert_eq!(placed.point.as_ref().unwrap().number, 2, "next number");
         let mut full = placed.clone();
         full.pos = (4.0, 4.0);
-        let tool = |setup| PointTool { name: "x".into(), info: String::new(), files: vec![], setup: Some(setup) };
+        let tool = |setup| PointTool { id: 0, name: "x".into(), info: String::new(), files: vec![], setup: Some(setup) };
         let skill = |checks| PointSkill { name: " Medicina ".into(), checks };
         *full.point.as_mut().unwrap() = Point {
             number: 2,
             summary: "Olhos abertos".into(),
-            skills: vec![skill(vec![Check { dt: Some(8), info: "a".into() }, Check { dt: None, info: String::new() }]), skill(vec![])],
+            skills: vec![skill(vec![Check { id: 0, dt: Some(8), info: "a".into() }, Check { id: 0, dt: None, info: String::new() }]), skill(vec![])],
             access: vec![
                 Challenge { kind: ChallengeKind::Lock { dice: 0, die: 6, tries: Some(5), dt: Some(10), goal: None }, notes: "d".into() },
                 Challenge { kind: ChallengeKind::Balance, notes: String::new() },
             ],
             tools: vec![
-                PointTool { name: "EMF".into(), info: "b".into(), files: vec!["a.mp3".into()], setup: None },
+                PointTool { id: 0, name: "EMF".into(), info: "b".into(), files: vec!["a.mp3".into()], setup: None },
                 tool(ToolSetup::Lab { dice: 9 }),
                 tool(ToolSetup::Radio { phrases: vec![vec!["a casa".into(), " ".into(), "caiu".into()], vec![]], decoys: vec!["nunca".into()] }),
                 tool(ToolSetup::Thermometer { reading: Reading::Colder }),
@@ -544,7 +552,7 @@ mod tests {
         assert!(ed.apply(edit(None, Some(Handout { file: "../map.ron".into(), name: "x".into() }))).is_err());
 
         let files = vec!["carta.png".to_string(), "b.mp3".into()];
-        let tool = PointTool { name: "Câmera".into(), info: String::new(), files: files.clone(), setup: None };
+        let tool = PointTool { id: 0, name: "Câmera".into(), info: String::new(), files: files.clone(), setup: None };
         let point = Point { handouts: files.clone(), tools: vec![tool], ..Point::default() };
         ed.apply(Command::EditObject { layer: 1, index: 0, old: None, new: Some(MapObject { point: Some(point), ..torch() }) }).unwrap();
         let scene = Scene { handouts: files.clone(), ..Scene::default() };

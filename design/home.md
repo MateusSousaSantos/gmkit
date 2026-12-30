@@ -37,7 +37,7 @@ Maps folder  [Change] |
 | Decision | Why |
 |---|---|
 | Thumbnail = the whole painted map (bounds of all chunks and objects) rendered unlit, longest side 800 px | Shows the full map, and its true shape gives the cards their varied heights for free. Unlit so night maps still read. |
-| Rendered by the editor's Pixi view when the map is saved, stored as `thumb.png` | The renderer is already there; listing stays a cheap file read. |
+| Rendered by the editor's Pixi view when the map is saved (on the board, the last one taken: [board.md](board.md)), stored as `thumb.png` | The renderer is already there; listing stays a cheap file read. |
 | Card aspect ratio = the thumbnail's, clamped to 1:2 … 2:1 (extra cropped) | Keeps a long corridor map from becoming one huge or one tiny card. |
 | Card width follows map size (Mateus): a grid of ~160 px columns; a card spans 1, 2 or 3 of them when the map's longest painted side is ≤ 32, ≤ 80 or more tiles. Empty maps span 1 | Big maps read as big at a glance. Spans on a fine grid keep the masonry packed. |
 | Masonry by JS: each card goes where its columns sit highest (leftmost on ties) | Keeps newest maps at the top-left reading order; CSS `columns` can't do spans. |

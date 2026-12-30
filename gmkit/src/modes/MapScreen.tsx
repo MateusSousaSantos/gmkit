@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { LayoutGrid, Save } from "lucide-react";
-import type { Camera, MapView } from "../canvas/MapView";
+import type { Camera, MapPicture, MapView } from "../canvas/MapView";
 import { api, connect } from "../map/api";
 import { MapMirror } from "../map/mirror";
 import { MODES } from "./modes";
@@ -24,6 +24,7 @@ export function MapScreen({ onHome }: Props) {
   const [items, setItems] = useState<HTMLElement | null>(null);
   const view = useRef<MapView>(null);
   const camera = useRef<Camera>(null);
+  const picture = useRef<Promise<MapPicture | null>>(null);
 
   useEffect(() => {
     const name = () => setMapName(mirror.settings.name);
@@ -36,7 +37,7 @@ export function MapScreen({ onHome }: Props) {
   }, [mirror]);
 
   const run = useCallback((p: Promise<unknown>) => void p.then(() => setStatus("")).catch((e) => setStatus(String(e))), []);
-  const session = useMemo<MapSession>(() => ({ mirror, view, camera, states: new Map(), run, setStatus }), [mirror, run]);
+  const session = useMemo<MapSession>(() => ({ mirror, view, camera, picture, states: new Map(), run, setStatus }), [mirror, run]);
   const topBar = useCallback((node: ReactNode) => items && createPortal(node, items), [items]);
 
   // Saves map.ron, then the gallery picture (design/home.md).
@@ -44,9 +45,11 @@ export function MapScreen({ onHome }: Props) {
     // A field still being typed in commits when it loses focus.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     await api.settled();
-    const thumb = (await view.current?.thumbnail()) ?? null;
+    // The board has no map canvas: the last one left its picture.
+    const thumb = await (view.current?.thumbnail() ?? picture.current);
     await api.save();
-    await api.saveThumbnail(thumb);
+    // None was taken if the map closed before its art came: the saved one stays.
+    if (view.current || picture.current) await api.saveThumbnail(thumb?.png ?? null);
   };
   useMapKeys(() => run(save()), run);
 

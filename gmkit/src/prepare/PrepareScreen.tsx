@@ -1,17 +1,20 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { BookOpen, Paperclip, Search, Settings } from "lucide-react";
+import { BookOpen, Map as MapIcon, Paperclip, Search, Settings, Workflow } from "lucide-react";
 import { MapCanvas } from "../canvas/MapCanvas";
 import { areaCenter } from "../canvas/areas";
 import { ObjectWindow } from "../ObjectWindow";
 import { api } from "../map/api";
 import { barePoint, objectName } from "../map/mirror";
-import type { AreaId, MapObject, ObjectId, SkillType } from "../map/types";
+import type { AreaId, CardOf, MapObject, ObjectId, SkillType } from "../map/types";
 import { VIEW_KEYS, ViewToggles } from "../modes/ViewToggles";
 import { useModeState } from "../modes/session";
 import type { ModeProps } from "../modes/session";
 import { isTyping } from "../modes/useMapKeys";
 import { ConfigTab } from "../tabs/ConfigTab";
 import { useLibrary } from "../tabs/ObjectInspector";
+import { Board } from "./board/Board";
+import type { BoardHandle } from "./board/Board";
+import { findCard, missing } from "./board/edits";
 import { HandoutMenu } from "./Handout";
 import { HandoutsTab } from "./HandoutsTab";
 import { PointCard } from "./PointCard";
@@ -27,7 +30,7 @@ const TABS = [
   ["point", Search, "Point", "The selected point of interest"],
   ["scene", BookOpen, "Scene", "The selected area as the place of an investigation"],
   ["handouts", Paperclip, "Handouts", "Files to give the players"],
-  ["map", Settings, "Map", "Map settings"],
+  ["config", Settings, "Config", "Map settings"],
 ] as const;
 
 /** Prepare mode: a finished map gets its points of interest and is set up for play (design/prepare.md). */
@@ -35,6 +38,7 @@ export function PrepareScreen({ session }: ModeProps) {
   const { mirror, run, setStatus } = session;
   const [state, dispatch] = useModeState(session, "prepare", reduce, initialState, resume);
   const { tab, snap, placing, view } = state;
+  const board = useRef<BoardHandle>(null);
   const library = useLibrary();
   const [skills, setSkills] = useState<SkillType[]>([]);
   useEffect(() => run(api.skills().then(setSkills)), [run]);
@@ -56,10 +60,10 @@ export function PrepareScreen({ session }: ModeProps) {
     // What another mode removed.
     changed();
     areas();
-    return mirror.subscribe({ object: changed, structure: changed, props: refresh, area: areas, areaCell: refresh, handouts: refresh });
+    return mirror.subscribe({ object: changed, structure: changed, props: refresh, area: areas, areaCell: refresh, handouts: refresh, board: refresh, settings: refresh });
   }, [mirror]);
 
-  usePrepareKeys(dispatch, () => {
+  usePrepareKeys(state.board, dispatch, () => {
     const o = state.object === null ? undefined : mirror.object(state.object);
     if (o && barePoint(o)) run(deletePoint(mirror, o.id));
   });
@@ -67,7 +71,7 @@ export function PrepareScreen({ session }: ModeProps) {
   const nameOf = (o: MapObject) => objectName(o, o.sprite ? library[o.sprite]?.name : undefined, o.particles ? library[o.particles.effect]?.name : undefined);
   const object = state.object === null ? undefined : mirror.object(state.object);
   const locked = !!object && !barePoint(object) && !!mirror.objectLayer(object.id)?.locked;
-  const hasOptions = !!object && !barePoint(object);
+  const hasOptions = !state.board && !!object && !barePoint(object);
   const points = mirror
     .allObjects()
     .map(({ object }) => object)
@@ -79,73 +83,118 @@ export function PrepareScreen({ session }: ModeProps) {
   };
   const showObject = (id: ObjectId) => {
     select(id);
+    if (state.board) return board.current?.show({ Point: id });
     const o = mirror.object(id);
     if (o) session.view.current?.centerOn(o.pos);
   };
   const showArea = (id: AreaId) => {
     dispatch({ type: "area", id });
+    if (state.board) return board.current?.show({ Area: id });
     const center = areaCenter(mirror, id);
     if (center) session.view.current?.centerOn(center);
   };
   const area = state.area === null ? undefined : mirror.area(state.area);
   /** The selected area if it has no space on the map: new points can't land in it, so they are put in it. */
   const group = state.area !== null && !mirror.drawnAreas().has(state.area) ? mirror.area(state.area) : undefined;
+  /** A card was picked on the board. */
+  const selectCard = (of: CardOf | null) => {
+    if (of === null) select(null);
+    else if (of === "Map" || "Note" in of) return;
+    else if ("Point" in of) select(of.Point);
+    else if ("Area" in of) dispatch({ type: "area", id: of.Area });
+    else dispatch({ type: "tab", tab: "handouts" });
+  };
+  const toBoard = state.board
+    ? {
+        has: (of: CardOf) => !!findCard(mirror, of),
+        drop: (of: CardOf, x: number, y: number) => board.current?.place(of, x, y),
+        missing: missing(mirror).length,
+        placeMissing: () => board.current?.placeMissing(),
+      }
+    : undefined;
   const newPoint = { ...NEW_POINT, area: group?.id ?? null };
 
   return (
     <>
-      <MapCanvas
-        mirror={mirror}
-        // No tool: a click selects, a drag moves, and doors open and shut.
-        brush={{
-          layer: mirror.layers[mirror.layers.length - 1]?.id ?? 0,
-          terrain: null,
-          shape: "none",
-          target: "props",
-          wall: null,
-          opening: 0,
-          plants: { mix: [], size: 1, density: 1 },
-          snap,
-          area: state.area,
-          erase: false,
-        }}
-        points="full"
-        showAreas={view.areas}
-        outlineAreas
-        roofs={view.roofs}
-        showBarrier={view.barrier}
-        showGrid={view.grid}
-        lighting={view.lighting}
-        effects={view.effects}
-        crowns={view.crowns}
-        onStatus={setStatus}
-        viewRef={session.view}
-        cameraRef={session.camera}
-        selectedObject={state.object}
-        onSelectObject={select}
-        optionsFor={hasOptions ? object.id : null}
-        optionsOpen={state.options}
-        onToggleOptions={() => dispatch({ type: "options" })}
-        placing={placing}
-        onPlaceEnd={(err) => {
-          dispatch({ type: "placeEnd" });
-          if (err) setStatus(String(err));
-        }}
-      />
-      <div className="canvas-hint">
-        {placing
-          ? `Drop on a prop to describe it, or on the map to mark a place${group ? `. It goes in ${group.name}` : ""}`
-          : locked
-            ? `${mirror.objectLayer(object!.id)!.name} is locked: only descriptions can change`
-            : object
-              ? snap
-                ? "Snap mode: press S to move freely"
-                : "Press S to snap to the grid"
-              : "Drag props and points to move them. Click a door to open or shut it"}
-      </div>
+      {state.board ? (
+        <Board
+          ref={board}
+          mirror={mirror}
+          session={session}
+          skills={skills}
+          nameOf={nameOf}
+          selectedObject={state.object}
+          onSelect={selectCard}
+          onOpenMap={() => dispatch({ type: "board", on: false })}
+          run={run}
+        />
+      ) : (
+        <>
+          <MapCanvas
+            mirror={mirror}
+            // No tool: a click selects, a drag moves, and doors open and shut.
+            brush={{
+              layer: mirror.layers[mirror.layers.length - 1]?.id ?? 0,
+              terrain: null,
+              shape: "none",
+              target: "props",
+              wall: null,
+              opening: 0,
+              plants: { mix: [], size: 1, density: 1 },
+              snap,
+              area: state.area,
+              erase: false,
+            }}
+            points="full"
+            showAreas={view.areas}
+            outlineAreas
+            roofs={view.roofs}
+            showBarrier={view.barrier}
+            showGrid={view.grid}
+            lighting={view.lighting}
+            effects={view.effects}
+            crowns={view.crowns}
+            onStatus={setStatus}
+            viewRef={session.view}
+            cameraRef={session.camera}
+            pictureRef={session.picture}
+            selectedObject={state.object}
+            onSelectObject={select}
+            optionsFor={hasOptions ? object.id : null}
+            optionsOpen={state.options}
+            onToggleOptions={() => dispatch({ type: "options" })}
+            placing={placing}
+            onPlaceEnd={(err) => {
+              dispatch({ type: "placeEnd" });
+              if (err) setStatus(String(err));
+            }}
+          />
+          <div className="canvas-hint">
+            {placing
+              ? `Drop on a prop to describe it, or on the map to mark a place${group ? `. It goes in ${group.name}` : ""}`
+              : locked
+                ? `${mirror.objectLayer(object!.id)!.name} is locked: only descriptions can change`
+                : object
+                  ? snap
+                    ? "Snap mode: press S to move freely"
+                    : "Press S to snap to the grid"
+                  : "Drag props and points to move them. Click a door to open or shut it"}
+          </div>
+        </>
+      )}
 
       <aside className="sidebar panels">
-        <ViewToggles view={view} onToggle={(flag) => dispatch({ type: "view", flag })} />
+        <nav className="tabs" aria-label="View">
+          <button className={state.board ? "" : "on"} aria-pressed={!state.board} title="Where things are (B)" onClick={() => dispatch({ type: "board", on: false })}>
+            <MapIcon size={16} />
+            <span>Map</span>
+          </button>
+          <button className={state.board ? "on" : ""} aria-pressed={state.board} title="What leads to what (B)" onClick={() => dispatch({ type: "board", on: true })}>
+            <Workflow size={16} />
+            <span>Board</span>
+          </button>
+        </nav>
+        {!state.board && <ViewToggles view={view} onToggle={(flag) => dispatch({ type: "view", flag })} />}
         <PointsList
           mirror={mirror}
           points={points}
@@ -159,6 +208,7 @@ export function PrepareScreen({ session }: ModeProps) {
           onToggleArea={(id) => dispatch({ type: "toggleArea", id })}
           outlines={view.areas}
           onToggleOutlines={() => dispatch({ type: "view", flag: "areas" })}
+          board={toBoard}
           onStartPlace={() => dispatch({ type: "placeStart", draft: { ...POINT_DRAFT, point: newPoint } })}
           run={run}
         />
@@ -171,7 +221,7 @@ export function PrepareScreen({ session }: ModeProps) {
           ))}
         </nav>
         <div className="sidebar-scroll">
-          {tab === "map" ? (
+          {tab === "config" ? (
             <div className="tab">
               <ConfigTab mirror={mirror} run={run} />
             </div>
@@ -182,6 +232,7 @@ export function PrepareScreen({ session }: ModeProps) {
                 points={points}
                 prop={object?.point ? undefined : object}
                 newPoint={newPoint}
+                board={toBoard}
                 nameOf={nameOf}
                 onSelect={showObject}
                 onSelectArea={showArea}
@@ -210,7 +261,9 @@ export function PrepareScreen({ session }: ModeProps) {
                     <button className="add" aria-haspopup="menu" onClick={() => setLinking(true)}>
                       Add handout
                     </button>
-                    {linking && <HandoutMenu mirror={mirror} linked={[]} run={run} onClose={() => setLinking(false)} onPick={(files) => run(linkObject(mirror, object.id, files, newPoint))} />}
+                    {linking && (
+                      <HandoutMenu mirror={mirror} linked={[]} run={run} onClose={() => setLinking(false)} onPick={(files) => run(linkObject(mirror, object.id, files, newPoint))} />
+                    )}
                   </span>
                 </div>
               ) : (
@@ -226,18 +279,21 @@ export function PrepareScreen({ session }: ModeProps) {
   );
 }
 
-/** Esc, S (snap), Delete (a bare point) and the view flags; save, undo and redo work in every mode. */
-function usePrepareKeys(dispatch: (e: PrepareEvent) => void, onDelete: () => void) {
-  const ref = useRef(onDelete);
-  ref.current = onDelete;
+/** B (board or map), and on the map Esc, S (snap), Delete (a bare point) and the view flags; save, undo and redo work in every mode. */
+function usePrepareKeys(board: boolean, dispatch: (e: PrepareEvent) => void, onDelete: () => void) {
+  const ref = useRef({ board, onDelete });
+  ref.current = { board, onDelete };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.altKey || e.repeat || isTyping(e.target)) return;
       const key = e.key.toLowerCase();
-      if (e.shiftKey && VIEW_KEYS[key]) dispatch({ type: "view", flag: VIEW_KEYS[key] });
+      if (key === "b" && !e.shiftKey) dispatch({ type: "board" });
+      else if (ref.current.board)
+        return; // the board has its own (board/Board.tsx)
+      else if (e.shiftKey && VIEW_KEYS[key]) dispatch({ type: "view", flag: VIEW_KEYS[key] });
       else if (key === "escape") dispatch({ type: "escape" });
       else if (key === "s" && !e.shiftKey) dispatch({ type: "snap" });
-      else if (key === "delete" || key === "backspace") ref.current();
+      else if (key === "delete" || key === "backspace") ref.current.onDelete();
       else return;
       e.preventDefault();
       // A slider commits on key up; the shortcut's key up must not reach it.

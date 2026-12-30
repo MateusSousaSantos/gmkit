@@ -1,14 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
-import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, MapPin, Paperclip, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, Map as MapIcon, MapPin, Paperclip, Plus, Search, StickyNote, Trash2 } from "lucide-react";
 import { areaColors } from "../canvas/areas";
 import { api } from "../map/api";
 import { barePoint } from "../map/mirror";
 import type { MapMirror } from "../map/mirror";
-import type { Area, AreaId, MapObject, ObjectId } from "../map/types";
+import type { Area, AreaId, CardOf, MapObject, ObjectId } from "../map/types";
 import { hex } from "../tabs/LightsTab";
 import { useListHeight } from "../useListHeight";
+import { dragToBoard } from "./board/drag";
 import { newArea, pointArea, putInArea } from "./edits";
+
+/** The board, while it is shown: rows can be dragged onto it (design/board.md). */
+export interface ToBoard {
+  has(of: CardOf): boolean;
+  /** Dropped at a screen point. */
+  drop(of: CardOf, x: number, y: number): void;
+  /** How many things aren't on it. */
+  missing: number;
+  placeMissing(): void;
+}
 
 interface Props {
   mirror: MapMirror;
@@ -23,6 +34,7 @@ interface Props {
   /** Areas whose points are folded away. */
   collapsed: AreaId[];
   onToggleArea(id: AreaId): void;
+  board?: ToBoard;
   outlines: boolean;
   onToggleOutlines(): void;
   /** The card for a new point was grabbed. */
@@ -42,7 +54,7 @@ const SCROLL_SPEED = 300;
  * (design/prepare.md, Points by area). A point is listed where it stands until it is dragged to another area.
  */
 export function PointsList(props: Props) {
-  const { mirror, points, nameOf, selected, onSelect, onDelete, selectedArea, onSelectArea, collapsed, onToggleArea, outlines, onToggleOutlines, onStartPlace, run } = props;
+  const { mirror, points, nameOf, selected, onSelect, onDelete, selectedArea, onSelectArea, collapsed, onToggleArea, board, outlines, onToggleOutlines, onStartPlace, run } = props;
   const { height, handle } = useListHeight("gmkit.pointsHeight", 220);
   const [renaming, setRenaming] = useState<AreaId | null>(null);
 
@@ -140,16 +152,18 @@ export function PointsList(props: Props) {
     <li
       key={o.id}
       className={`object-row${o.id === selected ? " on" : ""}${o.id === drag?.id ? " dragging" : ""}`}
-      title={mirror.areas.length ? "Click to show it, drag to put it in another area" : undefined}
+      title={board ? "Click to show it, drag it onto the board or to another area" : mirror.areas.length ? "Click to show it, drag to put it in another area" : undefined}
       onPointerDown={(e) => {
         if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
         press.current = { id: o.id, x: e.clientX, y: e.clientY };
         dragged.current = false;
+        if (board) dragToBoard(e, { Point: o.id }, nameOf(o), board.drop);
       }}
       onClick={() => dragged.current || onSelect(o.id)}
     >
       <b>{o.point!.number}</b>
       <span className="name">{nameOf(o)}</span>
+      {board && !board.has({ Point: o.id }) && <span className="tag not-placed">not on the board</span>}
       {o.point!.access.length > 0 && <Lock size={12} className="tag" aria-label="Behind an access challenge" />}
       {(o.point!.handouts.length > 0 || o.point!.tools.some((t) => t.files.length)) && <Paperclip size={12} className="tag" aria-label="Has handouts" />}
       {barePoint(o) && <MapPin size={12} className="tag" aria-label="A place, not a prop" />}
@@ -183,6 +197,7 @@ export function PointsList(props: Props) {
           className={`area-row${a.id === selectedArea ? " on" : ""}`}
           style={{ "--area-color": hex(colors.get(a.id) ?? a.color) } as CSSProperties}
           title={drawn.has(a.id) ? "Click to show it on the map, double-click to rename" : "No space on the map. While selected, new points go in it. Double-click to rename"}
+          onPointerDown={(e) => board && !(e.target as HTMLElement).closest("button, input") && dragToBoard(e, { Area: a.id }, a.name, board.drop)}
           onClick={() => onSelectArea(a.id)}
           onDoubleClick={() => setRenaming(a.id)}
         >
@@ -223,6 +238,7 @@ export function PointsList(props: Props) {
               {!open && count > 0 && <span className="count"> ({count})</span>}
             </span>
           )}
+          {board && !board.has({ Area: a.id }) && <span className="tag not-placed">not on the board</span>}
           {dummy && (
             <button
               className="icon delete"
@@ -255,24 +271,44 @@ export function PointsList(props: Props) {
           <button className="icon labelled" title="Add an area with no space on the map, to group points" onClick={addArea}>
             <Plus size={14} /> Area
           </button>
-          <button className={`icon toggle-overlay ${outlines ? "" : "off"}`} title={outlines ? "Hide area outlines on the map" : "Show area outlines on the map"} onClick={onToggleOutlines}>
-            {outlines ? <Eye size={14} /> : <EyeOff size={14} />}
-          </button>
+          {!board && (
+            <button
+              className={`icon toggle-overlay ${outlines ? "" : "off"}`}
+              title={outlines ? "Hide area outlines on the map" : "Show area outlines on the map"}
+              onClick={onToggleOutlines}
+            >
+              {outlines ? <Eye size={14} /> : <EyeOff size={14} />}
+            </button>
+          )}
         </span>
       </div>
-      <div
-        className="light-card"
-        title="Drag onto a prop to describe it, or onto the map to mark a place"
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.preventDefault(); // no text selection while dragging
-          onStartPlace();
-        }}
-      >
-        <Search size={14} />
-        Point of interest
-        <span className="tag">drag onto a prop or the map</span>
-      </div>
+      {board ? (
+        <div className="board-adds">
+          <div className="light-card" title="Drag onto the board to write a note" onPointerDown={(e) => dragToBoard(e, { Note: "" }, "Note", board.drop)}>
+            <StickyNote size={14} /> Note
+          </div>
+          <div className="light-card" title="Drag onto the board for a picture of the map" onPointerDown={(e) => dragToBoard(e, "Map", "Map", board.drop)}>
+            <MapIcon size={14} /> Map
+          </div>
+          <button disabled={!board.missing} title="Puts every area, point and handout that isn't on the board beside what is there" onClick={board.placeMissing}>
+            Place all missing
+          </button>
+        </div>
+      ) : (
+        <div
+          className="light-card"
+          title="Drag onto a prop to describe it, or onto the map to mark a place"
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault(); // no text selection while dragging
+            onStartPlace();
+          }}
+        >
+          <Search size={14} />
+          Point of interest
+          <span className="tag">drag onto a prop or the map</span>
+        </div>
+      )}
       <ul ref={list} className="points-list" style={{ height }} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}>
         {buildings.map(areaGroup)}
         {!buildings.length

@@ -1,7 +1,7 @@
 import { SLOT_SIDE } from "./grass";
 import { decodeSlots } from "./slots";
 import { CHUNK_SIZE, chunkKey, parseKey, splitTile } from "./types";
-import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Handout, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
+import type { Area, AreaId, Board, Card, Command, EdgeCoord, EdgeWall, Handout, Layer, LayerId, LayerView, Light, Line, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass" | "trees"> {
@@ -57,6 +57,8 @@ export interface MirrorListener {
   playArea?(): void;
   /** The list of handouts changed. */
   handouts?(): void;
+  /** A card or line on the board changed. */
+  board?(): void;
   /** A layer was shown or hidden: hidden layers cast no shadows. */
   visible?(): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
@@ -89,6 +91,8 @@ export class MapMirror {
   playVersion = 0;
   /** Files the GM can hand to players (design/prepare.md, Handouts). */
   handouts: Handout[] = [];
+  /** The GM's plan of the story (design/board.md). */
+  board: Board = { cards: [], lines: [] };
   private drawn: { version: number; ids: Set<AreaId> } | null = null;
   private listeners = new Set<MirrorListener>();
 
@@ -109,6 +113,7 @@ export class MapMirror {
     this.playChunks = new Map(map.play_area.map(([[cx, cy], rows]) => [chunkKey(cx, cy), Uint32Array.from(rows)]));
     this.playVersion++;
     this.handouts = map.handouts;
+    this.board = map.board;
     this.notify("structure");
     this.listeners.forEach((s) => s.playArea?.());
     this.listeners.forEach((s) => s.object?.(null));
@@ -359,6 +364,17 @@ export class MapMirror {
     this.listeners.forEach((s) => s.area?.(id));
   }
 
+  /** Puts `card` in place of the one with its id (adding it if new), or takes card `id` off the board. */
+  setCard(id: number, card: Card | null) {
+    this.board = { ...this.board, cards: swap(this.board.cards, id, card) };
+    this.listeners.forEach((s) => s.board?.());
+  }
+
+  setLine(id: number, line: Line | null) {
+    this.board = { ...this.board, lines: swap(this.board.lines, id, line) };
+    this.listeners.forEach((s) => s.board?.());
+  }
+
   /** Live settings while a slider moves; an `EditMap` command commits them. */
   previewSettings(settings: MapSettings) {
     this.setSettings(settings);
@@ -445,6 +461,16 @@ export class MapMirror {
         this.listeners.forEach((s) => s.handouts?.());
         break;
       }
+      case "EditCard": {
+        const card = cmd.new ?? cmd.old;
+        if (card) this.setCard(card.id, cmd.new);
+        break;
+      }
+      case "EditLine": {
+        const line = cmd.new ?? cmd.old;
+        if (line) this.setLine(line.id, cmd.new);
+        break;
+      }
       case "PaintAreas":
         for (const c of cmd.cells) this.setAreaAt(c.pos[0], c.pos[1], c.new);
         break;
@@ -452,7 +478,7 @@ export class MapMirror {
         for (const c of cmd.cells) this.setPlayable(c.pos[0], c.pos[1], c.new);
         break;
     }
-    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea", "EditHandout"];
+    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea", "EditHandout", "EditCard", "EditLine"];
     return !local.includes(cmd.type);
   }
 
@@ -461,6 +487,12 @@ export class MapMirror {
     this.listeners.forEach((s) => s[event]?.());
   }
 }
+
+/** `list` with `item` in place of the one with its id, sorted by id; null takes `id` out. */
+const swap = <T extends { id: number }>(list: T[], id: number, item: T | null) => {
+  const rest = list.filter((t) => t.id !== id);
+  return item ? [...rest, item].sort((a, b) => a.id - b.id) : rest;
+};
 
 /** Layer metadata without tiles, for commands where Rust fills in the contents. */
 export const layerMeta = ({ chunks: _, wallChunks: __, grassChunks: ___, treeChunks: ____, ...meta }: LayerMirror): Layer => ({ ...meta, tiles: [], walls: [], grass: [], trees: [], objects: [] });

@@ -180,6 +180,7 @@ export function EditScreen({ session, topBar }: ModeProps) {
         onStatus={setStatus}
         viewRef={session.view}
         cameraRef={session.camera}
+        pictureRef={session.picture}
         showEdges={view.edges}
         showGrid={view.grid}
         lighting={view.lighting}

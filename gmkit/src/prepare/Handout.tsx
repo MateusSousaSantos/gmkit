@@ -82,6 +82,25 @@ export function useHandout(file: string, name: string, run: Run) {
   };
 }
 
+/** The picture of an image handout. */
+export function useThumb(file: string) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (kindOf(file) !== "image") return;
+    let made: string | null = null;
+    let alive = true;
+    api
+      .readHandout(file)
+      .then((blob) => alive && setUrl((made = URL.createObjectURL(blob))))
+      .catch(() => {}); // the icon stays; opening it says what is wrong
+    return () => {
+      alive = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [file]);
+  return url;
+}
+
 /** A linked handout on a card: a click shows it, to the GM only. */
 function HandoutLinkRow({ file, name, onRemove, run }: { file: string; name: string; onRemove(): void; run: Run }) {
   const h = useHandout(file, name, run);

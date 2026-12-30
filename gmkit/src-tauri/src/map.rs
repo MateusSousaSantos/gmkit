@@ -1,5 +1,6 @@
 //! Map data model. See design/map-data.md.
 
+use crate::board::{Board, ClueId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -648,6 +649,9 @@ pub struct PointSkill {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Check {
+    /// For lines on the board (board.rs).
+    #[serde(default)]
+    pub id: ClueId,
     /// Difficulty; `None` until it is filled in.
     pub dt: Option<u32>,
     pub info: String,
@@ -656,6 +660,9 @@ pub struct Check {
 /// What using a tool (ferramenta) there finds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PointTool {
+    /// For lines on the board (board.rs).
+    #[serde(default)]
+    pub id: ClueId,
     pub name: String,
     pub info: String,
     /// Files it hands out (`Handout::file`).
@@ -883,6 +890,9 @@ pub struct Map {
     /// Files the GM can hand to players (design/prepare.md, Handouts). GM only.
     #[serde(default)]
     pub handouts: Vec<Handout>,
+    /// The GM's plan of the story (design/board.md). GM only.
+    #[serde(default)]
+    pub board: Board,
 }
 
 /// A file in the map's `handouts` folder (maps.rs). Points, tools and scenes link to it by `file`, which never changes.
@@ -931,6 +941,7 @@ impl Map {
             next_area_id: 1,
             play_area: HashMap::new(),
             handouts: Vec::new(),
+            board: Board::default(),
         }
     }
 

@@ -1,5 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
+use crate::board::{self, Card, Line};
 use crate::map::{Ambient, Area, AreaId, ChallengeKind, EdgeCoord, EdgeWall, Handout, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, Opening, PlantType, PlantTypeId, Side, SlotCoord, Terrain, TerrainId, TileCoord, ToolSetup};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -82,6 +83,10 @@ pub enum Command {
     /// Adds (`old: None`), renames or removes (`new: None`) a handout (design/prepare.md, Handouts).
     /// Removing one also unlinks it everywhere; the file stays, so undo brings it back.
     EditHandout { old: Option<Handout>, new: Option<Handout> },
+    /// Puts a card on the board (`old: None`), changes it or takes it off (`new: None`) (design/board.md).
+    EditCard { old: Option<Card>, new: Option<Card> },
+    /// Draws, changes or removes a line on the board.
+    EditLine { old: Option<Line>, new: Option<Line> },
     /// Several commands as one undo step, applied in order (e.g. erasing cells and the props on them).
     Batch { commands: Vec<Command> },
 }
@@ -441,6 +446,22 @@ impl Command {
                     }
                 }
             }
+            Self::EditCard { old, new } => {
+                let new = new.map(|c| board::clean_card(map, c)).transpose()?;
+                let old = swap_by_id(old, new.as_ref(), |c| c.id, |id| map.board.card(id))?;
+                if old == new {
+                    return Ok(None);
+                }
+                Self::EditCard { old, new }
+            }
+            Self::EditLine { old, new } => {
+                let new = new.map(|l| board::clean_line(map, l)).transpose()?;
+                let old = swap_by_id(old, new.as_ref(), |l| l.id, |id| map.board.line(id))?;
+                if old == new {
+                    return Ok(None);
+                }
+                Self::EditLine { old, new }
+            }
         };
         Ok(Some(cmd))
     }
@@ -530,6 +551,8 @@ impl Command {
                 (Some(o), None) => map.handouts.retain(|h| h.file != o.file),
                 (None, None) => {}
             },
+            Self::EditCard { old, new } => put(&mut map.board.cards, old, new, |c| c.id),
+            Self::EditLine { old, new } => put(&mut map.board.lines, old, new, |l| l.id),
         }
     }
 
@@ -559,10 +582,33 @@ impl Command {
                 cells: cells.into_iter().map(|c| AreaCell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
             Self::EditHandout { old, new } => Self::EditHandout { old: new, new: old },
+            Self::EditCard { old, new } => Self::EditCard { old: new, new: old },
+            Self::EditLine { old, new } => Self::EditLine { old: new, new: old },
             Self::PaintPlayArea { cells } => Self::PaintPlayArea {
                 cells: cells.into_iter().map(|c| PlayCell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
         }
+    }
+}
+
+/// What is on the board now for an edit from a view: an added item needs a free id, a changed one must exist and keep its id.
+fn swap_by_id<'a, T: Clone + 'a>(old: Option<T>, new: Option<&T>, id: impl Fn(&T) -> u32, get: impl Fn(u32) -> Option<&'a T>) -> Result<Option<T>, String> {
+    match (old.as_ref().map(&id), new.map(&id)) {
+        (None, Some(n)) if n == 0 || get(n).is_some() => Err("that board id is taken".into()),
+        (None, _) => Ok(None),
+        (Some(o), Some(n)) if o != n => Err("board id changed".into()),
+        (Some(o), _) => get(o).cloned().map(Some).ok_or_else(|| "it is not on the board".into()),
+    }
+}
+
+fn put<T: Clone>(list: &mut Vec<T>, old: &Option<T>, new: &Option<T>, id: impl Fn(&T) -> u32) {
+    match (old, new) {
+        (_, Some(n)) => match list.iter_mut().find(|t| id(t) == id(n)) {
+            Some(slot) => *slot = n.clone(),
+            None => list.push(n.clone()),
+        },
+        (Some(o), None) => list.retain(|t| id(t) != id(o)),
+        (None, None) => {}
     }
 }
 
@@ -615,6 +661,9 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
     if let Some(p) = &mut o.point {
         if p.tools.iter().flat_map(|t| &t.files).chain(&p.handouts).any(|f| !crate::maps::plain_file_name(f)) {
             return Err("point has a bad file name".into());
+        }
+        if !board::clue_ids_unique(p) {
+            return Err("two clues have the same id".into());
         }
         // A skill's block is its rows: without any there is nothing to show.
         p.skills.retain(|s| !s.checks.is_empty());

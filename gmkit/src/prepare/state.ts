@@ -2,9 +2,11 @@
 import type { AreaId, ObjectDraft, ObjectId } from "../map/types";
 import type { ViewFlag, ViewFlags } from "../modes/ViewToggles";
 
-export type PrepareTab = "point" | "scene" | "handouts" | "map";
+export type PrepareTab = "point" | "scene" | "handouts" | "config";
 
 export interface PrepareState {
+  /** The board is shown in place of the map (design/board.md). */
+  board: boolean;
   object: ObjectId | null;
   /** The highlighted area; a new point goes in it if it has no space on the map. */
   area: AreaId | null;
@@ -29,6 +31,8 @@ export type PrepareEvent =
   | { type: "area"; id: AreaId }
   | { type: "toggleArea"; id: AreaId }
   | { type: "areasChanged"; exists(id: AreaId): boolean }
+  /** Shows the board or the map; without `on`, the other one. */
+  | { type: "board"; on?: boolean }
   | { type: "options" }
   | { type: "tab"; tab: PrepareTab }
   | { type: "snap" }
@@ -39,6 +43,7 @@ export type PrepareEvent =
 
 /** Opens as the map will be played: lit, without the grid. */
 export const initialState: PrepareState = {
+  board: false,
   object: null,
   area: null,
   collapsed: [],
@@ -71,6 +76,8 @@ export function reduce(s: PrepareState, e: PrepareEvent): PrepareState {
       return { ...s, collapsed: s.collapsed.includes(e.id) ? s.collapsed.filter((a) => a !== e.id) : [...s.collapsed, e.id] };
     case "areasChanged":
       return s.area === null || e.exists(s.area) ? s : { ...s, area: null };
+    case "board":
+      return { ...s, board: e.on ?? !s.board, options: false, placing: null };
     case "options":
       return { ...s, options: !s.options };
     case "tab":

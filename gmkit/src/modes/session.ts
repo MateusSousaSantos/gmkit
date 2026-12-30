@@ -2,7 +2,7 @@
 import { useEffect, useReducer } from "react";
 import type { ComponentType, ReactNode, RefObject } from "react";
 import type { LucideIcon } from "lucide-react";
-import type { Camera, MapView } from "../canvas/MapView";
+import type { Camera, MapPicture, MapView } from "../canvas/MapView";
 import type { MapMirror } from "../map/mirror";
 
 /** The open map, kept while the mode changes. */
@@ -12,6 +12,8 @@ export interface MapSession {
   view: RefObject<MapView | null>;
   /** Where the last mode left the camera; the next one starts there. */
   camera: RefObject<Camera | null>;
+  /** The map as the last canvas showed it, for screens without one. */
+  picture: RefObject<Promise<MapPicture | null> | null>;
   /** Each mode's own state by mode id, so coming back finds it as it was. */
   states: Map<string, unknown>;
   /** Runs a Rust call: clears the status, or shows the error. */

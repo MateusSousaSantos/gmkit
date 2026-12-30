@@ -21,6 +21,7 @@ flowchart TD
 |---|---|
 | `mirror`, connected once per open map | Switching modes reloads nothing; undo history is Rust's, so it runs across modes. |
 | `camera` | The next mode starts looking at the same spot. |
+| `picture`: the whole map, taken when a canvas closes | Screens without a map canvas can show and save it ([board.md](board.md)). |
 | `states`: each mode's own state, by mode id | A mode comes back as it was left (tool, tab, selection). |
 | `run`, `setStatus` | One place for errors. |
 | Top bar: Home, name, Save, one button per mode, then the mode's own items | Always in the same place. |

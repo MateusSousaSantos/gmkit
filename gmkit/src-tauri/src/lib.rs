@@ -1,4 +1,5 @@
 mod areas;
+mod board;
 mod command;
 mod edges;
 mod editor;

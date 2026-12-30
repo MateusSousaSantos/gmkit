@@ -269,10 +269,13 @@ export interface Point {
 
 export interface PointSkill {
   name: string;
-  checks: { dt: number | null; info: string }[];
+  /** `id` marks a check that a line on the board is attached to; 0 = none has been (design/board.md). */
+  checks: { id: number; dt: number | null; info: string }[];
 }
 
 export interface PointTool {
+  /** Like a check's: unique among the point's checks and tools, or 0. */
+  id: number;
   name: string;
   info: string;
   /** Files it hands out (`Handout.file`). */
@@ -377,6 +380,42 @@ export interface Handout {
   name: string;
 }
 
+/** The GM's plan of the story (design/board.md). GM only. */
+export interface Board {
+  cards: Card[];
+  lines: Line[];
+}
+
+export interface Card {
+  /** Chosen by the view: any free one. Later cards are drawn on top. */
+  id: number;
+  /** Top left corner, px at zoom 1. */
+  pos: [number, number];
+  /** Null = its own size. The height counts only for areas. */
+  size: [number, number] | null;
+  of: CardOf;
+}
+
+/** What a card stands for; `Handout` holds its file, `Note` its text. */
+export type CardOf = { Area: AreaId } | { Point: ObjectId } | { Handout: string } | "Map" | { Note: string };
+
+/** An arrow drawn by the GM. */
+export interface Line {
+  id: number;
+  from: End;
+  to: End;
+  label: string;
+}
+
+export interface End {
+  card: number;
+  /** The row it is attached to; null = the card itself. */
+  clue: Clue | null;
+}
+
+/** A check or tool of a point by its id, or an area's Recapitular or Compartilhar. */
+export type Clue = { Row: number } | "Recap" | "Share";
+
 export interface MapData {
   settings: MapSettings;
   layers: Layer[];
@@ -385,6 +424,7 @@ export interface MapData {
   /** Playable cells, a bit per cell and a number per row; empty = no limit (design/fog-barrier.md). */
   play_area: [ChunkCoord, number[]][];
   handouts: Handout[];
+  board: Board;
 }
 
 export interface Cell {
@@ -452,6 +492,8 @@ export type Command =
   | { type: "EditHandout"; old: Handout | null; new: Handout | null }
   | { type: "PaintAreas"; cells: AreaCell[] }
   | { type: "PaintPlayArea"; cells: PlayCell[] }
+  | { type: "EditCard"; old: Card | null; new: Card | null }
+  | { type: "EditLine"; old: Line | null; new: Line | null }
   /** Several commands as one undo step (e.g. erasing cells and the props on them). */
   | { type: "Batch"; commands: Command[] };
 

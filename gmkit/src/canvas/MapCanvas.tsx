@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { Application } from "pixi.js";
 import { MapView } from "./MapView";
-import type { Camera } from "./MapView";
+import type { Camera, MapPicture } from "./MapView";
 import type { PointStyle } from "./points";
 import { ObjectButton } from "./ObjectButton";
 import { api } from "../map/api";
@@ -94,6 +94,8 @@ interface Props {
   points?: PointStyle;
   /** The camera starts here, and is left here for the next mode (design/modes.md). */
   cameraRef?: RefObject<Camera | null>;
+  /** Gets the map's picture when the canvas closes, for screens without one (design/board.md). */
+  pictureRef?: RefObject<Promise<MapPicture | null> | null>;
   /** Filled with the map view while mounted, e.g. to render the gallery thumbnail on save. */
   viewRef?: RefObject<MapView | null>;
 }
@@ -200,6 +202,12 @@ export function MapCanvas(props: Props) {
           updateCursor.current = null;
           inputRef.current = null;
           if (camera) camera.current = v.getCamera();
+          const pictures = propsRef.current.pictureRef;
+          // Closed before its art came: the picture before is the better one.
+          if (pictures && v.ready) {
+            const last = pictures.current;
+            pictures.current = v.thumbnail().catch(() => last);
+          }
           v.destroy();
           view.current = null;
           app.destroy(true, { children: true });

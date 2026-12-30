@@ -1,0 +1,410 @@
+/* The board (design/board.md): flat cards with the point card's colors, joined by lines. */
+.board {
+  grid-area: canvas;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #1b1d22 radial-gradient(circle, #3a3e47 1px, transparent 1.5px);
+  font-size: 12px;
+  line-height: 1.35;
+  user-select: none;
+  touch-action: none;
+}
+
+.board.can-pan,
+.board.can-pan * {
+  cursor: grab !important;
+}
+
+.board.panning,
+.board.panning * {
+  cursor: grabbing !important;
+}
+
+.board .world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+.board .canvas-hint {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.board-card {
+  position: absolute;
+  box-sizing: border-box;
+  box-shadow: 0 2px 8px #0006;
+}
+
+.board-card.on {
+  outline: 2px solid #8ab4ff;
+}
+
+.board-card p {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.board-card table {
+  width: 100%;
+  border-collapse: collapse;
+  color: #15171b;
+}
+
+.board-card td {
+  padding: 4px 8px;
+  background: var(--row);
+  border: 1px solid #1b1d2288;
+  vertical-align: middle;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.board-card tr {
+  position: relative;
+}
+
+.board-card td:first-child {
+  border-left: 0;
+}
+
+.board-card td:last-child {
+  border-right: 0;
+}
+
+.board-card td.name {
+  width: 74px;
+  text-align: right;
+  font-weight: 600;
+  overflow-wrap: normal;
+}
+
+.board-card td.dt {
+  width: 16px;
+  padding: 4px 6px;
+  text-align: center;
+}
+
+.board-card .tool {
+  --row: #4a74a3;
+  color: #fff;
+}
+
+.board-card tr.aim {
+  outline: 2px solid #8ab4ff;
+  outline-offset: -1px;
+}
+
+.board-card.of-point .head {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 7px;
+  background: #1d3152;
+  color: #dbe3f0;
+}
+
+.board-card.of-point .head b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #fff;
+  font-size: 14px;
+}
+
+.board-card.of-point .number {
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+/* An area is a frame: only its title, clues, border and corner can be grabbed; the rest is the board. */
+.board-card.of-area {
+  border: 1.5px solid var(--area-color);
+  background: color-mix(in srgb, var(--area-color) 6%, transparent);
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.board-card.of-area > * {
+  pointer-events: auto;
+}
+
+.board-card.of-area .head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  font-size: 14px;
+}
+
+.board-card.of-area .swatch-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.board-card.of-area table {
+  --row: #2c2f36;
+  width: calc(100% - 40px);
+  margin: 0 20px;
+  color: #e6e6e6;
+}
+
+.board-card.of-area td.name {
+  width: 84px;
+}
+
+.board-card.of-handout {
+  background: #3d6664;
+  color: #fff;
+}
+
+.board-card.of-map {
+  background: #2c2f36;
+}
+
+.board-card img {
+  display: block;
+  width: 100%;
+}
+
+.board-card .caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.board-card .caption > :first-child {
+  flex: none;
+}
+
+.board-card .caption button.icon {
+  padding: 0;
+  color: inherit;
+}
+
+.board-card .picture {
+  position: relative;
+}
+
+.board-card .badge-point {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  transform: translate(-50%, -50%);
+  background: #000;
+  color: #fff;
+  border: 1.5px solid #fff;
+  border-radius: 10px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
+.board-card .badge-point.on {
+  background: #24406f;
+  border-color: #8ab4ff;
+}
+
+.board-card.of-note {
+  background: #c4c1bb;
+  color: #15171b;
+}
+
+.board-card .note-text {
+  min-height: 16px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.board-card .note-text .empty {
+  opacity: 0.55;
+}
+
+.board-card .edit-text:focus {
+  box-shadow: none;
+}
+
+.board-card .resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+/* Where lines start; shown while the card or its row is hovered. */
+.board .port {
+  position: absolute;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  background: #8ab4ff;
+  border: 2px solid #1b1d22;
+  border-radius: 50%;
+  opacity: 0;
+  cursor: crosshair;
+}
+
+/* Easier to hit than to see. */
+.board .port::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.board .port.left {
+  left: -5px;
+  top: calc(50% - 5px);
+}
+
+.board .port.right {
+  right: -5px;
+  top: calc(50% - 5px);
+}
+
+.board .port.top {
+  top: -5px;
+  left: calc(50% - 5px);
+}
+
+.board .port.bottom {
+  bottom: -5px;
+  left: calc(50% - 5px);
+}
+
+.board:not(.drawing, .panning) .board-card:hover > .port,
+.board:not(.drawing, .panning) .board-card:hover > div > .port,
+.board:not(.drawing, .panning) tr:hover .port {
+  opacity: 1;
+}
+
+.board .lines {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.board .lines path {
+  fill: none;
+}
+
+.board .lines .link {
+  stroke: #6b717d;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.board .lines .line {
+  stroke: #aeb4c0;
+  stroke-width: 2;
+}
+
+.board .lines .hit {
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+
+.board .lines g:hover .line,
+.board .lines .on .line,
+.board .lines .line.drawing {
+  stroke: #8ab4ff;
+}
+
+.board .lines marker path {
+  fill: #aeb4c0;
+}
+
+.board .lines marker.on path {
+  fill: #8ab4ff;
+}
+
+.board .line-label {
+  position: absolute;
+  max-width: 220px;
+  width: max-content;
+  padding: 1px 6px;
+  transform: translate(-50%, -50%);
+  background: #1b1d22;
+  color: #d8dbe0;
+  text-align: center;
+}
+
+.board .line-label.writing {
+  width: 180px;
+}
+
+.board .band {
+  position: absolute;
+  background: #8ab4ff22;
+  outline: 1px solid #8ab4ff;
+}
+
+/* The name of what is dragged from the sidebar. */
+.board-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 20;
+  padding: 4px 8px;
+  background: #1d3152;
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 2px 8px #0008;
+  pointer-events: none;
+}
+
+/* In the sidebar. */
+.board-adds {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.board-adds .light-card {
+  flex: 1;
+  margin: 0;
+}
+
+.board-adds button {
+  background: #2c2f36;
+  border: 1px solid #4a4f59;
+  font-size: 12px;
+}
+
+.board-adds button:hover:not(:disabled) {
+  border-color: #8ab4ff;
+}
+
+.points .not-placed {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Beside the name, in its corner. */
+.handouts-tab .not-placed {
+  float: right;
+}

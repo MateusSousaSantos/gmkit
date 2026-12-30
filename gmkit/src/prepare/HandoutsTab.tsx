@@ -1,16 +1,17 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { api } from "../map/api";
 import type { MapMirror } from "../map/mirror";
 import type { AreaId, Handout, MapObject, ObjectId, Point } from "../map/types";
+import { dragToBoard } from "./board/drag";
 import { EditText } from "./EditText";
 import { Cut } from "./Fields";
-import { useHandout } from "./Handout";
+import { useHandout, useThumb } from "./Handout";
 import { Menu } from "./Menu";
 import { editArea, editPoint } from "./edits";
-import { handoutList, kindOf, linkArea, linkObject, pickHandouts, removeHandout, renameHandout } from "./handouts";
+import { handoutList, linkArea, linkObject, pickHandouts, removeHandout, renameHandout } from "./handouts";
 import type { HandoutLink } from "./handouts";
 import { replace } from "./list";
+import type { ToBoard } from "./PointsList";
 
 interface Props {
   mirror: MapMirror;
@@ -20,6 +21,7 @@ interface Props {
   prop?: MapObject;
   /** The point a prop becomes when it gets its first handout. */
   newPoint: Point;
+  board?: ToBoard;
   nameOf(o: MapObject): string;
   onSelect(id: ObjectId): void;
   onSelectArea(id: AreaId): void;
@@ -45,7 +47,7 @@ export function HandoutsTab(props: Props) {
   );
 }
 
-function HandoutItem({ mirror, points, prop, newPoint, nameOf, onSelect, onSelectArea, run, handout, links }: Props & { handout: Handout; links: HandoutLink[] }) {
+function HandoutItem({ mirror, points, prop, newPoint, board, nameOf, onSelect, onSelectArea, run, handout, links }: Props & { handout: Handout; links: HandoutLink[] }) {
   const { file, name } = handout;
   const [linking, setLinking] = useState(false);
   const h = useHandout(file, name, run);
@@ -67,11 +69,15 @@ function HandoutItem({ mirror, points, prop, newPoint, nameOf, onSelect, onSelec
   const places = points.filter((o) => !o.point!.handouts.includes(file));
 
   return (
-    <li>
+    <li
+      title={board && "Drag it onto the board"}
+      onPointerDown={(e) => board && !(e.target as HTMLElement).closest(".body button, .body textarea, .delete, .dialog") && dragToBoard(e, { Handout: file }, name, board.drop)}
+    >
       <button className="thumb" title={h.title} onClick={h.toggle}>
-        {thumb ? <img src={thumb} alt="" /> : <h.Icon size={18} fill={h.filled ? "currentColor" : "none"} />}
+        {thumb ? <img src={thumb} alt="" draggable={false} /> : <h.Icon size={18} fill={h.filled ? "currentColor" : "none"} />}
       </button>
       <div className="body">
+        {board && !board.has({ Handout: file }) && <span className="tag not-placed">not on the board</span>}
         <EditText label="Name" value={name} onCommit={(text) => text && run(renameHandout(handout, text))} />
         <div className="links">
           {links.map((link) => {
@@ -130,23 +136,4 @@ function HandoutItem({ mirror, points, prop, newPoint, nameOf, onSelect, onSelec
       {h.view}
     </li>
   );
-}
-
-/** A small picture of an image handout. */
-function useThumb(file: string) {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (kindOf(file) !== "image") return;
-    let made: string | null = null;
-    let alive = true;
-    api
-      .readHandout(file)
-      .then((blob) => alive && setUrl((made = URL.createObjectURL(blob))))
-      .catch(() => {}); // the icon stays; opening it says what is wrong
-    return () => {
-      alive = false;
-      if (made) URL.revokeObjectURL(made);
-    };
-  }, [file]);
-  return url;
 }

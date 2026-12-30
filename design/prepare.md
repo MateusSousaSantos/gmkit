@@ -173,17 +173,18 @@ Rule texts, tables and the lists of tools and challenges are in `src/prepare/rul
 
 ## Screen
 
-Same skeleton as the editor: map in the middle, list on top of the right sidebar, tabs under it. No left toolbar, since nothing is painted.
+Same skeleton as the editor: map in the middle, list on top of the right sidebar, tabs under it. No left toolbar, since nothing is painted. Board, at the top of the sidebar, swaps the map for the planning board ([board.md](board.md)).
 
 ```
 Home  Map name  Save | Edit  [Prepare]
 ┌──────────────────────────┬─────────────────────┐
+│                          │ [Map] Board         │
 │                          │ view toggles        │
 │      ①                   │ POINTS   (+ drag me)│
 │   [prop]                 │  1 Braços           │
 │            ③             │  3 Rosto            │
 │                          │ Point Scene         │
-│                          │ Handouts Map        │
+│                          │ Handouts Config     │
 │                          │  card / map settings│
 └──────────────────────────┴─────────────────────┘
 ```

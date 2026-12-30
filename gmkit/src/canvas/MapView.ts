@@ -240,6 +240,15 @@ export interface Camera {
   zoom: number;
 }
 
+/** The whole map as a picture, and the box of tiles it shows. */
+export interface MapPicture {
+  png: Blob | null;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 /** Pixi scene for the map: camera, dual grid chunks, grid, hover, edge overlay. See design/rendering.md. */
 export class MapView {
   private world = new Container();
@@ -301,6 +310,8 @@ export class MapView {
   /** Code-only switch for the noise tint on every layer (no UI yet). */
   private variationEnabled = true;
   private loading = new Set<string>();
+  /** Atlases still on their way: until then the map shows plain colors. */
+  private pending = 0;
   private range: Range = { x0: 0, y0: 0, x1: -1, y1: -1 };
   private dirty = true;
   private lastSize = "";
@@ -399,7 +410,7 @@ export class MapView {
 
   /** The whole map, unlit and without editor overlays, as a PNG at most THUMB_PX on its long side;
    * null for an empty map. Fits the camera to the map for one render, then puts it back. */
-  async thumbnail(): Promise<Blob | null> {
+  async thumbnail(): Promise<MapPicture | null> {
     const b = this.contentBounds();
     if (!b) return null;
     const { width, height } = this.app.screen;
@@ -437,7 +448,8 @@ export class MapView {
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(canvas, 0, 0, out.width, out.height);
-    return new Promise((resolve) => out.toBlob(resolve, "image/png"));
+    const png = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
+    return { png, x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad };
   }
 
   destroy() {
@@ -940,12 +952,23 @@ export class MapView {
       if (ready) return ready;
       if (!this.loading.has(t.atlas)) {
         this.loading.add(t.atlas);
-        void this.loadAtlas(t.atlas);
+        void this.track(this.loadAtlas(t.atlas));
       }
     }
     let textures = this.atlases.get(placeholder);
     if (!textures) this.atlases.set(placeholder, (textures = sliceAtlas(placeholderAtlas(t.color))));
     return textures;
+  }
+
+  private async track(load: Promise<void>) {
+    this.pending++;
+    await load;
+    this.pending--;
+  }
+
+  /** Every tile, wall and door is drawn with its art. */
+  get ready() {
+    return this.pending === 0;
   }
 
   private async loadAtlas(id: string) {
@@ -979,7 +1002,7 @@ export class MapView {
       if (ready) return ready;
       if (!this.loading.has(w.atlas)) {
         this.loading.add(w.atlas);
-        void this.loadWallAtlas(w.atlas);
+        void this.track(this.loadWallAtlas(w.atlas));
       }
     }
     const placeholder = `color:${w.color}`;
@@ -1005,7 +1028,7 @@ export class MapView {
       if (ready) return ready;
       if (!this.loading.has(o.atlas)) {
         this.loading.add(o.atlas);
-        void this.loadOpening(o.atlas);
+        void this.track(this.loadOpening(o.atlas));
       }
     }
     const placeholder = `color:${o.color}:${o.motion}`;
