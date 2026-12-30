@@ -1,7 +1,7 @@
 import { SLOT_SIDE } from "./grass";
 import { decodeSlots } from "./slots";
 import { CHUNK_SIZE, chunkKey, parseKey, splitTile } from "./types";
-import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
+import type { Area, AreaId, Command, EdgeCoord, EdgeWall, Handout, Layer, LayerId, LayerView, Light, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass" | "trees"> {
@@ -55,6 +55,8 @@ export interface MirrorListener {
   area?(id: AreaId | null): void;
   /** The playable area changed. */
   playArea?(): void;
+  /** The list of handouts changed. */
+  handouts?(): void;
   /** A layer was shown or hidden: hidden layers cast no shadows. */
   visible?(): void;
   /** A command from Rust was applied (Rust's state now matches the mirror). */
@@ -85,6 +87,8 @@ export class MapMirror {
   playChunks = new Map<string, Uint32Array>();
   /** Bumped when the playable area changes. */
   playVersion = 0;
+  /** Files the GM can hand to players (design/prepare.md, Handouts). */
+  handouts: Handout[] = [];
   private drawn: { version: number; ids: Set<AreaId> } | null = null;
   private listeners = new Set<MirrorListener>();
 
@@ -104,6 +108,7 @@ export class MapMirror {
     this.areaChunks = new Map(map.area_cells.map(([[cx, cy], a]) => [chunkKey(cx, cy), a]));
     this.playChunks = new Map(map.play_area.map(([[cx, cy], rows]) => [chunkKey(cx, cy), Uint32Array.from(rows)]));
     this.playVersion++;
+    this.handouts = map.handouts;
     this.notify("structure");
     this.listeners.forEach((s) => s.playArea?.());
     this.listeners.forEach((s) => s.object?.(null));
@@ -433,6 +438,13 @@ export class MapMirror {
         if (area) this.setArea(area.id, cmd.new);
         break;
       }
+      case "EditHandout": {
+        const { old, new: next } = cmd;
+        const rest = this.handouts.filter((h) => h.file !== (next ?? old)?.file);
+        this.handouts = next ? [...rest, next] : rest;
+        this.listeners.forEach((s) => s.handouts?.());
+        break;
+      }
       case "PaintAreas":
         for (const c of cmd.cells) this.setAreaAt(c.pos[0], c.pos[1], c.new);
         break;
@@ -440,7 +452,7 @@ export class MapMirror {
         for (const c of cmd.cells) this.setPlayable(c.pos[0], c.pos[1], c.new);
         break;
     }
-    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea"];
+    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea", "EditHandout"];
     return !local.includes(cmd.type);
   }
 

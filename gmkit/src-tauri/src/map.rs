@@ -623,7 +623,13 @@ pub struct Point {
     /// What anyone sees, without a roll.
     pub summary: String,
     pub skills: Vec<PointSkill>,
+    /// What stands between the characters and the point (desafios de acesso).
+    #[serde(default)]
+    pub access: Vec<Challenge>,
     pub tools: Vec<PointTool>,
+    /// Files linked to the place itself (`Handout::file`).
+    #[serde(default)]
+    pub handouts: Vec<String>,
     /// Background for the GM.
     pub notes: String,
     /// The area it is listed under when the GM put it there; `None` = the one it stands in
@@ -652,8 +658,58 @@ pub struct Check {
 pub struct PointTool {
     pub name: String,
     pub info: String,
-    /// Audio and images in the map's `handouts` folder (maps.rs).
+    /// Files it hands out (`Handout::file`).
     pub files: Vec<String>,
+    /// What the tool's own mechanic needs; `None` = `info` alone says how it works there.
+    #[serde(default)]
+    pub setup: Option<ToolSetup>,
+}
+
+/// The tools of the system that are more than a text (design/prepare.md, Tools).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ToolSetup {
+    /// Laboratório Portátil: how many dice must come up in rising order.
+    Lab { dice: u8 },
+    /// Medidor EMF: the frequency its beeps stand for in the Compêndio.
+    Emf { frequency: String },
+    /// Rádio Modificado: each phrase as its word groups in the right order, and the false groups.
+    Radio { phrases: Vec<Vec<String>>, decoys: Vec<String> },
+    /// Termômetro Diferencial: the point against the room around it.
+    Thermometer { reading: Reading },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Reading {
+    Colder,
+    Same,
+    Hotter,
+}
+
+/// One obstacle in front of a point (design/prepare.md, Access challenges).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Challenge {
+    pub kind: ChallengeKind,
+    /// What it is, and what happens on a failure.
+    pub notes: String,
+}
+
+/// Numbers are `None` until filled in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ChallengeKind {
+    /// Picked by guessing `dice` dice of `die` sides in `tries` tries, or forced: `dt` and a `goal` to add up to.
+    Lock { dice: u8, die: u8, tries: Option<u32>, dt: Option<u32>, goal: Option<u32> },
+    Reach { dt: Option<u32> },
+    Balance,
+    Climb { dt: Option<u32>, goal: Option<u32> },
+    /// Broken into with `dice` rising dice, or by answering `questions` about its owner.
+    Hack { dice: u8, questions: Vec<Question> },
+    Hold { dt: Option<u32> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Question {
+    pub ask: String,
+    pub answer: String,
 }
 
 /// Something placed on a layer: a prop (sprite), a light, a point of interest, or a mix (design/hierarchy.md).
@@ -718,6 +774,33 @@ pub struct Area {
     pub open: bool,
     /// Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms).
     pub parent: Option<AreaId>,
+    #[serde(default)]
+    pub scene: Scene,
+}
+
+/// An area as the place of an investigation (design/prepare.md, Scene). GM only: never sent to players.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    /// Read out when the scene begins.
+    pub intro: String,
+    pub mood: Mood,
+    /// The clue for a good Recapitular.
+    pub recap: String,
+    /// The clue for a good Compartilhar.
+    pub share: String,
+    /// Files linked to the area (`Handout::file`).
+    #[serde(default)]
+    pub handouts: Vec<String>,
+}
+
+/// How hard a place weighs on whoever investigates it: sets the damage of sobrecarga mental.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Mood {
+    #[default]
+    Normal,
+    Unpleasant,
+    Disturbing,
+    Abominable,
 }
 
 /// Overlay colors handed to new areas in turn.
@@ -736,6 +819,7 @@ impl Area {
             roof: None,
             open: false,
             parent: None,
+            scene: Scene::default(),
         }
     }
 }
@@ -796,6 +880,17 @@ pub struct Map {
     /// Cells inside the fog barrier; empty = the map has no limit (design/fog-barrier.md).
     #[serde(default, with = "chunk_list")]
     pub play_area: HashMap<ChunkCoord, PlayChunk>,
+    /// Files the GM can hand to players (design/prepare.md, Handouts). GM only.
+    #[serde(default)]
+    pub handouts: Vec<Handout>,
+}
+
+/// A file in the map's `handouts` folder (maps.rs). Points, tools and scenes link to it by `file`, which never changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Handout {
+    pub file: String,
+    /// What the GM calls it.
+    pub name: String,
 }
 
 /// Not cryptographic; only needs to differ between maps.
@@ -835,6 +930,7 @@ impl Map {
             area_cells: HashMap::new(),
             next_area_id: 1,
             play_area: HashMap::new(),
+            handouts: Vec::new(),
         }
     }
 

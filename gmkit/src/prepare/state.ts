@@ -2,7 +2,7 @@
 import type { AreaId, ObjectDraft, ObjectId } from "../map/types";
 import type { ViewFlag, ViewFlags } from "../modes/ViewToggles";
 
-export type PrepareTab = "point" | "map";
+export type PrepareTab = "point" | "scene" | "handouts" | "map";
 
 export interface PrepareState {
   object: ObjectId | null;
@@ -65,7 +65,7 @@ export function reduce(s: PrepareState, e: PrepareEvent): PrepareState {
     case "objectsChanged":
       return s.object === null || e.exists(s.object) ? s : { ...s, object: null, options: false };
     case "area":
-      return { ...s, area: e.id };
+      return { ...s, area: e.id, tab: "scene" };
     case "toggleArea":
       return { ...s, collapsed: s.collapsed.includes(e.id) ? s.collapsed.filter((a) => a !== e.id) : [...s.collapsed, e.id] };
     case "areasChanged":

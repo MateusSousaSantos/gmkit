@@ -1,6 +1,6 @@
 //! Every map change is a `Command`. See design/commands.md.
 
-use crate::map::{Ambient, Area, AreaId, EdgeCoord, EdgeWall, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, Opening, PlantType, PlantTypeId, Side, SlotCoord, Terrain, TerrainId, TileCoord};
+use crate::map::{Ambient, Area, AreaId, ChallengeKind, EdgeCoord, EdgeWall, Handout, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, Opening, PlantType, PlantTypeId, Side, SlotCoord, Terrain, TerrainId, TileCoord, ToolSetup};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -79,6 +79,9 @@ pub enum Command {
     PaintAreas { cells: Vec<AreaCell> },
     /// Adds cells to the playable area or removes them (design/fog-barrier.md).
     PaintPlayArea { cells: Vec<PlayCell> },
+    /// Adds (`old: None`), renames or removes (`new: None`) a handout (design/prepare.md, Handouts).
+    /// Removing one also unlinks it everywhere; the file stays, so undo brings it back.
+    EditHandout { old: Option<Handout>, new: Option<Handout> },
     /// Several commands as one undo step, applied in order (e.g. erasing cells and the props on them).
     Batch { commands: Vec<Command> },
 }
@@ -314,6 +317,9 @@ impl Command {
                             return Err("area name is empty".into());
                         }
                         a.color &= 0xffffff;
+                        if a.scene.handouts.iter().any(|f| !crate::maps::plain_file_name(f)) {
+                            return Err("scene has a bad file name".into());
+                        }
                         if let Some(p) = a.parent {
                             let parent = map.area(p).ok_or("unknown parent area")?;
                             if p == a.id || parent.parent.is_some() {
@@ -409,6 +415,32 @@ impl Command {
                 }
                 Self::PaintPlayArea { cells: merged }
             }
+            Self::EditHandout { old, new } => {
+                let Some(file) = new.as_ref().or(old.as_ref()).map(|h| h.file.clone()) else { return Ok(None) };
+                let current = map.handouts.iter().find(|h| h.file == file).cloned();
+                match new {
+                    Some(mut n) => {
+                        n.name = n.name.trim().to_owned();
+                        if n.name.is_empty() || !crate::maps::plain_file_name(&n.file) {
+                            return Err("a handout needs a name and a file".into());
+                        }
+                        // The same file added again keeps the name it has.
+                        if current.as_ref() == Some(&n) || (old.is_none() && current.is_some()) {
+                            return Ok(None);
+                        }
+                        Self::EditHandout { old: current, new: Some(n) }
+                    }
+                    None => {
+                        let mut commands = unlink_handout(map, &file);
+                        commands.extend(current.map(|h| Self::EditHandout { old: Some(h), new: None }));
+                        match commands.len() {
+                            0 => return Ok(None),
+                            1 => commands.pop().unwrap(),
+                            _ => Self::Batch { commands },
+                        }
+                    }
+                }
+            }
         };
         Ok(Some(cmd))
     }
@@ -490,6 +522,14 @@ impl Command {
                     map.set_playable(c.pos, c.new);
                 }
             }
+            Self::EditHandout { old, new } => match (old, new) {
+                (_, Some(n)) => match map.handouts.iter_mut().find(|h| h.file == n.file) {
+                    Some(h) => *h = n.clone(),
+                    None => map.handouts.push(n.clone()),
+                },
+                (Some(o), None) => map.handouts.retain(|h| h.file != o.file),
+                (None, None) => {}
+            },
         }
     }
 
@@ -518,6 +558,7 @@ impl Command {
             Self::PaintAreas { cells } => Self::PaintAreas {
                 cells: cells.into_iter().map(|c| AreaCell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
+            Self::EditHandout { old, new } => Self::EditHandout { old: new, new: old },
             Self::PaintPlayArea { cells } => Self::PaintPlayArea {
                 cells: cells.into_iter().map(|c| PlayCell { pos: c.pos, old: c.new, new: c.old }).collect(),
             },
@@ -572,15 +613,56 @@ fn clean_object(mut o: MapObject) -> Result<MapObject, String> {
         p.tint = p.tint.map(|c| c & 0xffffff);
     }
     if let Some(p) = &mut o.point {
-        if p.tools.iter().flat_map(|t| &t.files).any(|f| !crate::maps::plain_file_name(f)) {
+        if p.tools.iter().flat_map(|t| &t.files).chain(&p.handouts).any(|f| !crate::maps::plain_file_name(f)) {
             return Err("point has a bad file name".into());
         }
         // A skill's block is its rows: without any there is nothing to show.
         p.skills.retain(|s| !s.checks.is_empty());
         p.skills.iter_mut().for_each(|s| s.name = s.name.trim().to_owned());
-        p.tools.iter_mut().for_each(|t| t.name = t.name.trim().to_owned());
+        for t in &mut p.tools {
+            t.name = t.name.trim().to_owned();
+            match &mut t.setup {
+                Some(ToolSetup::Lab { dice }) => *dice = (*dice).clamp(4, 6),
+                Some(ToolSetup::Radio { phrases, decoys }) => {
+                    phrases.iter_mut().chain([decoys]).for_each(|groups| groups.retain(|g| !g.trim().is_empty()));
+                    phrases.retain(|p| !p.is_empty());
+                }
+                Some(ToolSetup::Emf { .. } | ToolSetup::Thermometer { .. }) | None => {}
+            }
+        }
+        for c in &mut p.access {
+            match &mut c.kind {
+                ChallengeKind::Lock { dice, die, .. } => {
+                    if ![4, 6, 8, 10, 12].contains(die) {
+                        return Err("a lock has a bad die".into());
+                    }
+                    *dice = (*dice).clamp(1, 9);
+                }
+                ChallengeKind::Hack { dice, .. } => *dice = (*dice).clamp(4, 7),
+                _ => {}
+            }
+        }
     }
     Ok(o)
+}
+
+/// Prepared edits that take a handout off every point, tool and scene.
+fn unlink_handout(map: &Map, file: &str) -> Vec<Command> {
+    let gone = |files: &mut Vec<String>| files.retain(|f| f != file);
+    let objects = map.layers.iter().flat_map(|l| l.objects.iter().enumerate().map(|(i, o)| (l.id, i, o)));
+    let objects = objects.filter_map(|(layer, index, old)| {
+        let mut new = old.clone();
+        let p = new.point.as_mut()?;
+        gone(&mut p.handouts);
+        p.tools.iter_mut().for_each(|t| gone(&mut t.files));
+        (new != *old).then(|| Command::EditObject { layer, index, old: Some(old.clone()), new: Some(new) })
+    });
+    let areas = map.areas.iter().filter_map(|old| {
+        let mut new = old.clone();
+        gone(&mut new.scene.handouts);
+        (new != *old).then(|| Command::EditArea { old: Some(old.clone()), new: Some(new) })
+    });
+    objects.chain(areas).collect()
 }
 
 /// Whether an object edit only writes about the map: a bare point, or an object whose name and point alone

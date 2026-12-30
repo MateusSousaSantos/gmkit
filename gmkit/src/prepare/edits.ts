@@ -4,7 +4,7 @@ import { barePoint } from "../map/mirror";
 import type { MapMirror } from "../map/mirror";
 import type { Area, AreaId, Command, MapObject, ObjectDraft, ObjectId, Point } from "../map/types";
 
-export const NEW_POINT: Point = { number: 0, summary: "", skills: [], tools: [], notes: "", area: null };
+export const NEW_POINT: Point = { number: 0, summary: "", skills: [], access: [], tools: [], handouts: [], notes: "", area: null };
 
 /** A bare point: an object with only a point part. */
 export const POINT_DRAFT: ObjectDraft = { name: null, rotation: 0, scale: 1, hidden: false, sprite: null, light: null, particles: null, point: NEW_POINT, blocks_light: false };
@@ -25,6 +25,18 @@ export function editObject(mirror: MapMirror, id: ObjectId, change: (o: MapObjec
 
 export const editPoint = (mirror: MapMirror, id: ObjectId, change: (p: Point) => Point) =>
   editObject(mirror, id, (o) => (o.point ? { ...o, point: change(o.point) } : o));
+
+/** Changes an area, shown at once and put back if Rust refuses. */
+export function editArea(mirror: MapMirror, id: AreaId, change: (a: Area) => Area): Promise<unknown> {
+  const old = mirror.area(id);
+  if (!old) return Promise.resolve();
+  const next = change(old);
+  mirror.setArea(id, next);
+  return api.apply({ type: "EditArea", old, new: next }).catch((e) => {
+    mirror.setArea(id, old);
+    throw e;
+  });
+}
 
 /** Renumbers a point; one that already has the number takes the old one. */
 export function renumber(mirror: MapMirror, id: ObjectId, number: number): Promise<unknown> {
@@ -74,4 +86,5 @@ export const newArea = (mirror: MapMirror): Area => ({
   roof: null,
   open: false,
   parent: null,
+  scene: { intro: "", mood: "Normal", recap: "", share: "", handouts: [] },
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
-import { ChevronDown, ChevronRight, Eye, EyeOff, MapPin, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, MapPin, Paperclip, Plus, Search, Trash2 } from "lucide-react";
 import { areaColors } from "../canvas/areas";
 import { api } from "../map/api";
 import { barePoint } from "../map/mirror";
@@ -150,6 +150,8 @@ export function PointsList(props: Props) {
     >
       <b>{o.point!.number}</b>
       <span className="name">{nameOf(o)}</span>
+      {o.point!.access.length > 0 && <Lock size={12} className="tag" aria-label="Behind an access challenge" />}
+      {(o.point!.handouts.length > 0 || o.point!.tools.some((t) => t.files.length)) && <Paperclip size={12} className="tag" aria-label="Has handouts" />}
       {barePoint(o) && <MapPin size={12} className="tag" aria-label="A place, not a prop" />}
       <button
         className="icon delete"

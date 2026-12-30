@@ -188,7 +188,25 @@ fn set_skills(list: Vec<SkillType>, settings: Shared<AppSettings>) -> Result<Vec
     skills::write(settings.lock().unwrap().root()?, list)
 }
 
-/// Copies an audio or image file into the open map's folder; returns its name there.
+/// Whether the Compêndio da Ordem was added (design/prepare.md, Compêndio).
+#[tauri::command]
+fn has_compendium(settings: Shared<AppSettings>) -> Result<bool, String> {
+    Ok(maps::compendium(settings.lock().unwrap().root()?).is_some())
+}
+
+#[tauri::command]
+fn set_compendium(path: PathBuf, settings: Shared<AppSettings>) -> Result<(), String> {
+    maps::set_compendium(settings.lock().unwrap().root()?, &path)
+}
+
+/// Shows it in the system's PDF reader.
+#[tauri::command]
+fn open_compendium(settings: Shared<AppSettings>) -> Result<(), String> {
+    let file = maps::compendium(settings.lock().unwrap().root()?).ok_or("the compêndio was not added yet")?;
+    tauri_plugin_opener::open_path(file, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Copies an image, audio file or PDF into the open map's folder; returns its name there.
 #[tauri::command]
 fn import_handout(path: PathBuf, state: Shared<Editor>) -> Result<String, String> {
     let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
@@ -199,6 +217,20 @@ fn import_handout(path: PathBuf, state: Shared<Editor>) -> Result<String, String
 fn read_handout(name: String, state: Shared<Editor>) -> Result<Response, String> {
     let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
     maps::read_handout(&dir, &name).map(Response::new)
+}
+
+/// Shows a handout in the system's own app: PDFs have no view here. Never runs anything, whatever a map links to.
+#[tauri::command]
+fn open_handout(name: String, state: Shared<Editor>) -> Result<(), String> {
+    if !name.to_lowercase().ends_with(".pdf") {
+        return Err("only PDFs open outside".into());
+    }
+    let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
+    let file = maps::handout_path(&dir, &name)?;
+    if !file.is_file() {
+        return Err(format!("{name} is missing from the map's handouts folder"));
+    }
+    tauri_plugin_opener::open_path(file, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -318,8 +350,12 @@ pub fn run() {
             delete_map,
             skills,
             set_skills,
+            has_compendium,
+            set_compendium,
+            open_compendium,
             import_handout,
             read_handout,
+            open_handout,
             blocking_edges,
             light_edges,
             sun_shadows,

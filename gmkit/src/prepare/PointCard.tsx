@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { Plus, X } from "lucide-react";
-import { open } from "@tauri-apps/plugin-dialog";
-import { api } from "../map/api";
+import { Plus } from "lucide-react";
 import type { MapMirror } from "../map/mirror";
-import type { MapObject, Point, PointSkill, PointTool, SkillType } from "../map/types";
+import type { Challenge, MapObject, Point, PointSkill, PointTool, SkillType, ToolSetup } from "../map/types";
 import { hex } from "../tabs/LightsTab";
 import { EditText } from "./EditText";
-import { HANDOUT_FILTERS, Handout } from "./Handout";
+import { ChallengeRow } from "./ChallengeRow";
+import { Cut } from "./Fields";
+import { HandoutMenu, HandoutsRow } from "./Handout";
+import { Menu } from "./Menu";
 import { SkillMenu } from "./SkillMenu";
+import { ToolRow } from "./ToolRow";
 import { editObject, editPoint, renumber } from "./edits";
+import { linkObject } from "./handouts";
+import { replace, without } from "./list";
+import { CHALLENGES, TOOLS, passiveDie } from "./rules";
+import type { ChallengeName } from "./rules";
 
 interface Props {
   mirror: MapMirror;
@@ -25,19 +31,16 @@ interface Props {
 /** Rows of a skill that left the list. */
 const NO_COLOR = 0xb4b6ba;
 
-const replace = <T,>(list: T[], i: number, change: (item: T) => T) => list.map((item, j) => (j === i ? change(item) : item));
-const without = <T,>(list: T[], i: number) => list.filter((_, j) => j !== i);
-
 /**
- * A point of interest as one table, edited in place (design/prepare.md, Screen): header, then a colored
- * block of DT rows per perícia, the tools, and the GM's notes.
+ * A point of interest as one table, edited in place (design/prepare.md, Screen): header, what bars the
+ * way to it, a colored block of DT rows per perícia, the tools, and the GM's notes.
  */
 export function PointCard({ mirror, object, fallback, skills, onSkills, run }: Props) {
   const id = object.id;
   const point = object.point!;
   const root = useRef<HTMLDivElement>(null);
   /** The + Add menu, or the row it started: that row isn't on the map until it has a name. */
-  const [adding, setAdding] = useState<"menu" | "skill" | "tool" | null>(null);
+  const [adding, setAdding] = useState<"menu" | "skill" | "access" | "tool" | "handout" | null>(null);
   /** The perícia whose skill list is open. */
   const [picking, setPicking] = useState<number | null>(null);
 
@@ -55,21 +58,6 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
     el.scrollIntoView({ block: "nearest" });
   });
 
-  useEffect(() => {
-    if (adding !== "menu") return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key !== "Escape" : (e.target as Element).closest(".add-row")) return;
-      e.stopPropagation();
-      setAdding(null);
-    };
-    window.addEventListener("pointerdown", close, true);
-    window.addEventListener("keydown", close, true);
-    return () => {
-      window.removeEventListener("pointerdown", close, true);
-      window.removeEventListener("keydown", close, true);
-    };
-  }, [adding]);
-
   const addCheck = (i: number) => {
     focus.current = `dt-${i}-${point.skills[i].checks.length}`;
     editSkill(i, (s) => ({ ...s, checks: [...s.checks, { dt: null, info: "" }] }));
@@ -82,24 +70,28 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
     focus.current = `dt-${point.skills.length}-0`;
     edit((p) => ({ ...p, skills: [...p.skills, { name, checks: [{ dt: null, info: "" }] }] }));
   };
-  const addTool = (name: string) => {
+  const editChallenge = (i: number, change: (c: Challenge) => Challenge) => edit((p) => ({ ...p, access: replace(p.access, i, change) }));
+  const addChallenge = (name: ChallengeName) => {
+    setAdding(null);
+    focus.current = `access-${point.access.length}`;
+    edit((p) => ({ ...p, access: [...p.access, { kind: CHALLENGES[name].kind, notes: "" }] }));
+  };
+  const addTool = (name: string, setup: ToolSetup | null) => {
     setAdding(null);
     focus.current = `tool-${point.tools.length}`;
-    edit((p) => ({ ...p, tools: [...p.tools, { name, info: "", files: [] }] }));
+    edit((p) => ({ ...p, tools: [...p.tools, { name, info: "", files: [], setup }] }));
   };
   const removeCheck = (i: number, j: number) =>
     edit((p) => {
       const checks = without(p.skills[i].checks, j);
       return { ...p, skills: checks.length ? replace(p.skills, i, (s) => ({ ...s, checks })) : without(p.skills, i) };
     });
-  const attach = async (i: number) => {
-    const paths = await open({ multiple: true, filters: HANDOUT_FILTERS });
-    const names = await Promise.all((paths ?? []).map((p) => api.importHandout(p)));
-    await editPoint(mirror, id, (p) => ({ ...p, tools: replace(p.tools, i, (t) => ({ ...t, files: [...t.files, ...names.filter((n) => !t.files.includes(n))] })) }));
-  };
-
   const colorOf = (name: string) => skills.find((s) => s.name === name)?.color ?? NO_COLOR;
-  const untouched = object.name === null && !point.summary && !point.skills.length && !point.tools.length && !point.notes;
+  const attributeOf = (name: string) => {
+    const attribute = skills.find((s) => s.name === name)?.attribute;
+    return attribute ? `Teste com ${attribute}. ` : "";
+  };
+  const untouched = object.name === null && !point.summary && !point.access.length && !point.skills.length && !point.tools.length && !point.handouts.length && !point.notes;
 
   return (
     <div ref={root} className="point-card">
@@ -122,7 +114,7 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
                     autoFocus={untouched}
                     onCommit={(name) => run(editObject(mirror, id, (o) => ({ ...o, name: name || null })))}
                   />
-                  <EditText multiline label="What anyone sees, without a roll" placeholder="What anyone sees" value={point.summary} onCommit={(summary) => edit((p) => ({ ...p, summary }))} />
+                  <EditText multiline label="Read out on the first action here" placeholder="Descrição básica" value={point.summary} onCommit={(summary) => edit((p) => ({ ...p, summary }))} />
                 </div>
                 <EditText
                   className="number"
@@ -134,14 +126,38 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
               </div>
             </td>
           </tr>
-          {(point.skills.length > 0 || adding === "skill") && (
-            <tr className="cols">
+        </tbody>
+
+        {point.access.map((c, i) => (
+          <ChallengeRow key={i} challenge={c} focusKey={`access-${i}`} onChange={(change) => editChallenge(i, change)} onRemove={() => edit((p) => ({ ...p, access: without(p.access, i) }))} />
+        ))}
+        {adding === "access" && (
+          <tbody className="access">
+            <tr>
+              <td className="name">
+                Desafio
+                <Menu className="pick-menu" onClose={() => setAdding(null)}>
+                  {(Object.keys(CHALLENGES) as ChallengeName[]).map((name) => (
+                    <button key={name} role="menuitem" onClick={() => addChallenge(name)}>
+                      {CHALLENGES[name].name}
+                    </button>
+                  ))}
+                </Menu>
+              </td>
+              <td colSpan={2} />
+            </tr>
+          </tbody>
+        )}
+
+        {(point.skills.length > 0 || adding === "skill") && (
+          <tbody className="cols">
+            <tr>
               <th>Perícia</th>
               <th>DT</th>
               <th>Informação</th>
             </tr>
-          )}
-        </tbody>
+          </tbody>
+        )}
 
         {point.skills.map((s, i) => (
           <tbody key={i} className="skill" style={{ "--row": hex(colorOf(s.name)) } as CSSProperties}>
@@ -149,7 +165,7 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
               <tr key={j}>
                 {j === 0 && (
                   <td className="name" rowSpan={s.checks.length}>
-                    <button className="pick" title="Change the perícia" onClick={() => setPicking(picking === i ? null : i)}>
+                    <button className="pick" title={`${attributeOf(s.name)}Change the perícia`} onClick={() => setPicking(picking === i ? null : i)}>
                       {s.name}
                     </button>
                     {picking === i && (
@@ -168,7 +184,7 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
                 <td className="dt">
                   <EditText
                     digits={3}
-                    label="DT"
+                    label={passiveDie(c.dt)}
                     placeholder="–"
                     focusKey={`dt-${i}-${j}`}
                     value={c.dt === null ? "" : String(c.dt)}
@@ -183,14 +199,12 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
                 <td>
                   <EditText
                     multiline
-                    label="What a roll of this DT finds"
-                    placeholder="What it finds"
+                    label="What this DT finds"
+                    placeholder="O que descobre"
                     value={c.info}
                     onCommit={(info) => editSkill(i, (cur) => ({ ...cur, checks: replace(cur.checks, j, (k) => ({ ...k, info })) }))}
                   />
-                  <button className="cut" title={s.checks.length > 1 ? "Remove this DT" : `Remove ${s.name}`} onClick={() => removeCheck(i, j)}>
-                    <X size={12} />
-                  </button>
+                  <Cut title={s.checks.length > 1 ? "Remove this DT" : `Remove ${s.name}`} onClick={() => removeCheck(i, j)} />
                 </td>
               </tr>
             ))}
@@ -217,31 +231,54 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
           </tbody>
         )}
         {point.tools.map((t, i) => (
-          <tbody key={i} className="tool">
-            <tr>
-              <td className="name">
-                <EditText label="Tool" value={t.name} onCommit={(name) => name && editTool(i, (cur) => ({ ...cur, name }))} />
-                <button className="edge-add" title="Attach audio or images to this tool" onClick={() => run(attach(i))}>
-                  + File
-                </button>
-              </td>
-              <td colSpan={2}>
-                <EditText multiline label="What it does here" placeholder="What it does here" focusKey={`tool-${i}`} value={t.info} onCommit={(info) => editTool(i, (cur) => ({ ...cur, info }))} />
-                {t.files.map((f) => (
-                  <Handout key={f} name={f} run={run} onRemove={() => editTool(i, (cur) => ({ ...cur, files: cur.files.filter((n) => n !== f) }))} />
-                ))}
-                <button className="cut" title={`Remove ${t.name}`} onClick={() => edit((p) => ({ ...p, tools: without(p.tools, i) }))}>
-                  <X size={12} />
-                </button>
-              </td>
-            </tr>
-          </tbody>
+          <ToolRow
+            key={i}
+            mirror={mirror}
+            tool={t}
+            focusKey={`tool-${i}`}
+            onChange={(change) => editTool(i, change)}
+            onRemove={() => edit((p) => ({ ...p, tools: without(p.tools, i) }))}
+            run={run}
+          />
         ))}
         {adding === "tool" && (
           <tbody className="tool">
             <tr>
               <td className="name">
-                <EditText autoFocus label="Tool" placeholder="Name" value="" onCommit={addTool} onLeave={() => setAdding(null)} />
+                Ferramenta
+                <Menu className="pick-menu" onClose={() => setAdding(null)}>
+                  {TOOLS.map((t) => (
+                    <button key={t.name} role="menuitem" onClick={() => addTool(t.name, t.setup ?? null)}>
+                      {t.name}
+                    </button>
+                  ))}
+                  <form
+                    className="skill-item"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const name = String(new FormData(e.currentTarget).get("name")).trim();
+                      if (name) addTool(name, null);
+                    }}
+                  >
+                    <input name="name" placeholder="Another tool" aria-label="Another tool" />
+                    <button className="icon" title="Add it">
+                      <Plus size={14} />
+                    </button>
+                  </form>
+                </Menu>
+              </td>
+              <td colSpan={2} />
+            </tr>
+          </tbody>
+        )}
+
+        {point.handouts.length > 0 && <HandoutsRow mirror={mirror} files={point.handouts} onChange={(handouts) => edit((p) => ({ ...p, handouts }))} run={run} />}
+        {adding === "handout" && (
+          <tbody className="handouts">
+            <tr>
+              <td className="name">
+                Handout
+                <HandoutMenu mirror={mirror} linked={point.handouts} run={run} onClose={() => setAdding(null)} onPick={(files) => run(linkObject(mirror, id, files))} />
               </td>
               <td colSpan={2} />
             </tr>
@@ -250,27 +287,33 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
 
         <tbody className="notes">
           <tr>
-            <td className="name">Notas</td>
+            <td className="name">Descrição contextual</td>
             <td colSpan={2}>
-              <EditText multiline label="Only for the GM" placeholder="Only for you" value={point.notes} onCommit={(notes) => edit((p) => ({ ...p, notes }))} />
+              <EditText multiline label="Only for the GM" placeholder="Só para você: o que há aqui, o que ajuda e o que machuca" value={point.notes} onCommit={(notes) => edit((p) => ({ ...p, notes }))} />
             </td>
           </tr>
         </tbody>
       </table>
 
       <div className="add-row">
-        <button aria-haspopup="menu" aria-expanded={adding === "menu"} onClick={() => setAdding(adding === "menu" ? null : "menu")}>
+        <button aria-haspopup="menu" aria-expanded={adding === "menu"} onClick={() => setAdding("menu")}>
           <Plus size={14} /> Add
         </button>
         {adding === "menu" && (
-          <div className="card-menu" role="menu">
+          <Menu onClose={() => setAdding(null)}>
             <button role="menuitem" onClick={() => setAdding("skill")}>
               Perícia
             </button>
             <button role="menuitem" onClick={() => setAdding("tool")}>
               Ferramenta
             </button>
-          </div>
+            <button role="menuitem" onClick={() => setAdding("access")}>
+              Desafio de acesso
+            </button>
+            <button role="menuitem" onClick={() => setAdding("handout")}>
+              Handout
+            </button>
+          </Menu>
         )}
       </div>
     </div>

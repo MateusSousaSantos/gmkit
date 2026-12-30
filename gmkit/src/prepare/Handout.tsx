@@ -1,31 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { Image, Play, Square, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { FileText, Image, Play, Plus, Square } from "lucide-react";
 import { api } from "../map/api";
+import type { MapMirror } from "../map/mirror";
 import { VariantsDialog } from "../tabs/Variants";
+import { Cut } from "./Fields";
+import { Menu } from "./Menu";
+import { handoutList, handoutName, kindOf, pickHandouts } from "./handouts";
 
-const IMAGES = ["png", "jpg", "jpeg", "webp", "gif"];
-const AUDIO = ["mp3", "ogg", "wav", "m4a", "flac", "opus"];
-/** File types a tool can hold (maps.rs, HANDOUT_TYPES). */
-export const HANDOUT_FILTERS = [
-  { name: "Audio and images", extensions: [...AUDIO, ...IMAGES] },
-  { name: "Audio", extensions: AUDIO },
-  { name: "Images", extensions: IMAGES },
-];
-
-interface Props {
-  name: string;
-  onRemove(): void;
-  run(p: Promise<unknown>): void;
-}
+type Run = (p: Promise<unknown>) => void;
 
 /** Stops whatever is playing: one sound at a time. */
 let stopCurrent: (() => void) | null = null;
 
-/** A file on a tool: a click plays the sound or shows the image, to the GM only (design/prepare.md, Files). */
-export function Handout({ name, onRemove, run }: Props) {
-  const dot = name.lastIndexOf(".");
-  const title = name.slice(0, dot);
-  const image = IMAGES.includes(name.slice(dot + 1).toLowerCase());
+/** Shows a handout to the GM: plays a sound, shows an image, opens a PDF in the system's reader. `view` goes in the page. */
+export function useHandout(file: string, name: string, run: Run) {
+  const kind = kindOf(file);
   /** Blob URL of the image being shown or the sound being played. */
   const [url, setUrl] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -39,16 +29,18 @@ export function Handout({ name, onRemove, run }: Props) {
   useEffect(() => {
     if (!url) return;
     const stop = () => setUrl(null);
-    if (!image) {
+    if (kind === "audio") {
       stopCurrent?.();
       stopCurrent = stop;
       const a = (audio.current = new Audio(url));
       a.onended = stop;
-      run(a.play().catch((e) => {
-        if (audio.current !== a) return; // stopped before it began
-        stop();
-        throw new Error(`${name} can't be played: ${e.message}`);
-      }));
+      run(
+        a.play().catch((e) => {
+          if (audio.current !== a) return; // stopped before it began
+          stop();
+          throw new Error(`${name} can't be played: ${e.message}`);
+        }),
+      );
     }
     return () => {
       const a = audio.current;
@@ -61,7 +53,7 @@ export function Handout({ name, onRemove, run }: Props) {
 
   // Esc closes the image alone, not also the selection under it.
   useEffect(() => {
-    if (!url || !image) return;
+    if (!url || kind !== "image") return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
@@ -72,25 +64,109 @@ export function Handout({ name, onRemove, run }: Props) {
   }, [url]);
 
   const toggle = () => {
+    if (kind === "pdf") return run(api.openHandout(file));
     if (url) return setUrl(null);
-    run(api.readHandout(name).then((blob) => alive.current && setUrl(URL.createObjectURL(blob))));
+    run(api.readHandout(file).then((blob) => alive.current && setUrl(URL.createObjectURL(blob))));
   };
+  const view: ReactNode = kind === "image" && url && (
+    <VariantsDialog title={name} className="handout-dialog" onClose={() => setUrl(null)}>
+      <img src={url} alt={name} />
+    </VariantsDialog>
+  );
+  return {
+    toggle,
+    view,
+    Icon: kind === "image" ? Image : kind === "pdf" ? FileText : url ? Square : Play,
+    filled: kind === "audio",
+    title: kind === "image" ? `Show ${name}` : kind === "pdf" ? `Open ${name} in the PDF reader` : url ? "Stop" : `Play ${name}`,
+  };
+}
 
-  const Icon = image ? Image : url ? Square : Play;
+/** A linked handout on a card: a click shows it, to the GM only. */
+function HandoutLinkRow({ file, name, onRemove, run }: { file: string; name: string; onRemove(): void; run: Run }) {
+  const h = useHandout(file, name, run);
   return (
     <div className="handout">
-      <button className="link" title={image ? `Show ${name}` : url ? "Stop" : `Play ${name}`} onClick={toggle}>
-        <Icon size={13} fill={image ? "none" : "currentColor"} />
-        <span>{title}</span>
+      <button className="link" title={h.title} onClick={h.toggle}>
+        <h.Icon size={13} fill={h.filled ? "currentColor" : "none"} />
+        <span>{name}</span>
       </button>
-      <button className="cut" title="Take the file off this tool" onClick={onRemove}>
-        <X size={12} />
-      </button>
-      {image && url && (
-        <VariantsDialog title={title} className="handout-dialog" onClose={() => setUrl(null)}>
-          <img src={url} alt={title} />
-        </VariantsDialog>
-      )}
+      <Cut title="Unlink it here; it stays in Handouts" onClick={onRemove} />
+      {h.view}
     </div>
+  );
+}
+
+interface LinksProps {
+  mirror: MapMirror;
+  files: string[];
+  onChange(files: string[]): void;
+  run: Run;
+}
+
+export function HandoutLinks({ mirror, files, onChange, run }: LinksProps) {
+  return files.map((f) => <HandoutLinkRow key={f} file={f} name={handoutName(mirror, f)} run={run} onRemove={() => onChange(files.filter((n) => n !== f))} />);
+}
+
+/** Links one of the map's handouts, or files picked now. */
+export function HandoutMenu({ mirror, linked, onPick, onClose, run }: { mirror: MapMirror; linked: string[]; onPick(files: string[]): void; onClose(): void; run: Run }) {
+  const others = handoutList(mirror).filter(({ handout }) => !linked.includes(handout.file));
+  return (
+    <Menu className="pick-menu" onClose={onClose}>
+      <button
+        role="menuitem"
+        className="menu-new"
+        onClick={() => {
+          onClose();
+          run(pickHandouts().then((files) => files.length && onPick(files)));
+        }}
+      >
+        <Plus size={14} /> New from file
+      </button>
+      <div className="menu-scroll">
+        {others.map(({ handout }) => (
+          <button
+            key={handout.file}
+            role="menuitem"
+            onClick={() => {
+              onClose();
+              onPick([handout.file]);
+            }}
+          >
+            {handout.name}
+          </button>
+        ))}
+      </div>
+    </Menu>
+  );
+}
+
+/** The handouts row of a scene or a point. */
+export function HandoutsRow({ mirror, files, onChange, run }: LinksProps) {
+  const [adding, setAdding] = useState(false);
+  // Picking a file takes a while: what is linked by then counts.
+  const latest = useRef({ files, onChange });
+  latest.current = { files, onChange };
+  return (
+    <tbody className="handouts">
+      <tr>
+        <td className="name">Handouts</td>
+        <td colSpan={2}>
+          <HandoutLinks mirror={mirror} files={files} onChange={onChange} run={run} />
+          <button className="text-button" aria-haspopup="menu" onClick={() => setAdding(true)}>
+            + Handout
+          </button>
+          {adding && (
+            <HandoutMenu
+              mirror={mirror}
+              linked={files}
+              run={run}
+              onClose={() => setAdding(false)}
+              onPick={(picked) => latest.current.onChange([...latest.current.files, ...picked.filter((f) => !latest.current.files.includes(f))])}
+            />
+          )}
+        </td>
+      </tr>
+    </tbody>
   );
 }

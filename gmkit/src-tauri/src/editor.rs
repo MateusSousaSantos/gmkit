@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn points_number_themselves_and_ignore_the_lock() {
-        use crate::map::{Check, MapObject, Point, PointSkill, PointTool};
+        use crate::map::{Challenge, ChallengeKind, Check, MapObject, Point, PointSkill, PointTool, Reading, ToolSetup};
         let mut ed = Editor::new(crate::map::test_terrains());
         let edit = |old: Option<&MapObject>, new: Option<MapObject>| Command::EditObject { layer: 1, index: 99, old: old.cloned(), new };
         let prop = match ed.apply(edit(None, Some(torch()))).unwrap() {
@@ -489,18 +489,33 @@ mod tests {
         assert_eq!(placed.point.as_ref().unwrap().number, 2, "next number");
         let mut full = placed.clone();
         full.pos = (4.0, 4.0);
+        let tool = |setup| PointTool { name: "x".into(), info: String::new(), files: vec![], setup: Some(setup) };
         let skill = |checks| PointSkill { name: " Medicina ".into(), checks };
         *full.point.as_mut().unwrap() = Point {
             number: 2,
             summary: "Olhos abertos".into(),
             skills: vec![skill(vec![Check { dt: Some(8), info: "a".into() }, Check { dt: None, info: String::new() }]), skill(vec![])],
-            tools: vec![PointTool { name: "EMF".into(), info: "b".into(), files: vec!["a.mp3".into()] }],
+            access: vec![
+                Challenge { kind: ChallengeKind::Lock { dice: 0, die: 6, tries: Some(5), dt: Some(10), goal: None }, notes: "d".into() },
+                Challenge { kind: ChallengeKind::Balance, notes: String::new() },
+            ],
+            tools: vec![
+                PointTool { name: "EMF".into(), info: "b".into(), files: vec!["a.mp3".into()], setup: None },
+                tool(ToolSetup::Lab { dice: 9 }),
+                tool(ToolSetup::Radio { phrases: vec![vec!["a casa".into(), " ".into(), "caiu".into()], vec![]], decoys: vec!["nunca".into()] }),
+                tool(ToolSetup::Thermometer { reading: Reading::Colder }),
+            ],
+            handouts: vec![],
             notes: "c".into(),
             area: Some(7),
         };
         ed.apply(edit(Some(&placed), Some(full.clone()))).unwrap();
         let now = ed.map.layers[0].objects[1].clone();
         assert_eq!((now.pos, now.point.as_ref().unwrap().skills.len(), now.point.as_ref().unwrap().skills[0].name.as_str()), ((4.0, 4.0), 1, "Medicina"));
+        let p = now.point.as_ref().unwrap();
+        assert!(matches!(p.access[0].kind, ChallengeKind::Lock { dice: 1, .. }), "at least one die");
+        assert_eq!(p.tools[1].setup, Some(ToolSetup::Lab { dice: 6 }), "4 to 6 dice");
+        assert_eq!(p.tools[2].setup, Some(ToolSetup::Radio { phrases: vec![vec!["a casa".into(), "caiu".into()]], decoys: vec!["nunca".into()] }), "empty groups go");
         full.point.as_mut().unwrap().tools[0].files = vec!["../map.ron".into()];
         assert!(ed.apply(edit(Some(&now), Some(full))).is_err(), "files stay in the handouts folder");
 
@@ -514,6 +529,42 @@ mod tests {
         assert_eq!(ed.map.layers[0].objects.len(), 1);
         ed.undo();
         assert_eq!(ed.map.layers[0].objects[1], now);
+    }
+
+    #[test]
+    fn handouts_are_named_linked_and_removed_everywhere() {
+        use crate::map::{Area, Handout, MapObject, Point, PointTool, Scene};
+        let mut ed = Editor::new(crate::map::test_terrains());
+        let handout = |name: &str| Handout { file: "carta.png".into(), name: name.into() };
+        let edit = |old: Option<Handout>, new| Command::EditHandout { old, new };
+        ed.apply(edit(None, Some(handout(" Carta ")))).unwrap();
+        assert_eq!(ed.map.handouts, [handout("Carta")]);
+        assert!(ed.apply(edit(None, Some(handout("carta")))).unwrap().is_none(), "adding the file again keeps its name");
+        ed.apply(edit(Some(handout("Carta")), Some(handout("Carta de Bruno")))).unwrap();
+        assert!(ed.apply(edit(None, Some(Handout { file: "../map.ron".into(), name: "x".into() }))).is_err());
+
+        let files = vec!["carta.png".to_string(), "b.mp3".into()];
+        let tool = PointTool { name: "Câmera".into(), info: String::new(), files: files.clone(), setup: None };
+        let point = Point { handouts: files.clone(), tools: vec![tool], ..Point::default() };
+        ed.apply(Command::EditObject { layer: 1, index: 0, old: None, new: Some(MapObject { point: Some(point), ..torch() }) }).unwrap();
+        let scene = Scene { handouts: files.clone(), ..Scene::default() };
+        ed.apply(Command::EditArea { old: None, new: Some(Area { scene, ..Area::new(0) }) }).unwrap();
+        let bad = Scene { handouts: vec!["a/b".into()], ..Scene::default() };
+        assert!(ed.apply(Command::EditArea { old: None, new: Some(Area { scene: bad, ..Area::new(0) }) }).is_err());
+
+        // Works on a locked layer: it only changes what is written there.
+        ed.map.layers[0].locked = true;
+        let links = |ed: &Editor| {
+            let p = ed.map.layers[0].objects[0].point.clone().unwrap();
+            [p.handouts.len(), p.tools[0].files.len(), ed.map.areas[0].scene.handouts.len()]
+        };
+        ed.apply(edit(Some(handout("Carta de Bruno")), None)).unwrap();
+        assert_eq!((ed.map.handouts.len(), links(&ed)), (0, [1, 1, 1]));
+        ed.undo();
+        assert_eq!((ed.map.handouts.clone(), links(&ed)), (vec![handout("Carta de Bruno")], [2, 2, 2]), "one undo brings all links back");
+        // A file linked without being in the list can go too.
+        ed.apply(edit(Some(Handout { file: "b.mp3".into(), name: "b".into() }), None)).unwrap();
+        assert_eq!((ed.map.handouts.len(), links(&ed)), (1, [1, 1, 1]));
     }
 
     #[test]

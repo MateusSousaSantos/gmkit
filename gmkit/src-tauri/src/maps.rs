@@ -126,19 +126,19 @@ pub fn follow_name(dir: &Path, name: &str) -> Result<PathBuf, String> {
 
 /// Holds the audio and images the open map's points of interest use (design/prepare.md, Files).
 const HANDOUTS_DIR: &str = "handouts";
-const HANDOUT_TYPES: [&str; 11] = ["png", "jpg", "jpeg", "webp", "gif", "mp3", "ogg", "wav", "m4a", "flac", "opus"];
+const HANDOUT_TYPES: [&str; 12] = ["pdf", "png", "jpg", "jpeg", "webp", "gif", "mp3", "ogg", "wav", "m4a", "flac", "opus"];
 
 /// A file name with no folder in it.
 pub fn plain_file_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
-/// Copies an audio or image file into the map's `handouts` folder; returns its name there (`_2`, `_3`… if
+/// Copies an image, audio file or PDF into the map's `handouts` folder; returns its name there (`_2`, `_3`… if
 /// another file has it; the same file again is reused).
 pub fn import_handout(dir: &Path, path: &Path) -> Result<String, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
     if !HANDOUT_TYPES.contains(&ext.as_str()) {
-        return Err("only audio and image files can be added".into());
+        return Err("only images, audio and PDFs can be added".into());
     }
     let stem = folder_name(&path.file_stem().unwrap_or_default().to_string_lossy());
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
@@ -157,11 +157,37 @@ pub fn import_handout(dir: &Path, path: &Path) -> Result<String, String> {
     Ok(name)
 }
 
-pub fn read_handout(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+/// Where a handout is.
+pub fn handout_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
     if !plain_file_name(name) {
         return Err("bad file name".into());
     }
-    fs::read(dir.join(HANDOUTS_DIR).join(name)).map_err(|e| format!("{name}: {e}"))
+    Ok(dir.join(HANDOUTS_DIR).join(name))
+}
+
+pub fn read_handout(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    fs::read(handout_path(dir, name)?).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The Compêndio da Ordem, one for all maps (design/prepare.md, Compêndio).
+const COMPENDIUM_FILE: &str = "compendio.pdf";
+
+/// Where it is, once the GM has added it.
+pub fn compendium(root: &Path) -> Option<PathBuf> {
+    Some(root.join(COMPENDIUM_FILE)).filter(|p| p.is_file())
+}
+
+/// Copies a PDF into the maps folder as the compêndio, in place of the one before.
+pub fn set_compendium(root: &Path, path: &Path) -> Result<(), String> {
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        return Err("the compêndio must be a PDF".into());
+    }
+    let to = root.join(COMPENDIUM_FILE);
+    // Copying a file onto itself would empty it.
+    if path.canonicalize().ok() == to.canonicalize().ok() {
+        return Ok(());
+    }
+    fs::copy(path, to).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Renames a map that is not open: its name and its folder. Returns the new folder.
@@ -243,6 +269,21 @@ mod tests {
         assert!(import_handout(&map, &a.join("run.exe")).is_err());
         assert_eq!(read_handout(&map, "EMF 1_2.mp3").unwrap(), b"two");
         assert!(read_handout(&map, "../../a/EMF 1.MP3").is_err());
+    }
+
+    #[test]
+    fn compendium_is_one_pdf_for_all_maps() {
+        let root = root("gmkit-test-compendium");
+        assert_eq!(compendium(&root), None);
+        let from = root.join("Livro.PDF");
+        fs::write(&from, "a").unwrap();
+        set_compendium(&root, &from).unwrap();
+        let at = compendium(&root).unwrap();
+        set_compendium(&root, &at).unwrap();
+        assert_eq!(fs::read(&at).unwrap(), b"a", "picking the copy itself keeps it");
+        assert!(set_compendium(&root, &root.join("missing.pdf")).is_err());
+        assert!(set_compendium(&root, &root.join("a.png")).is_err());
+        assert!(list(&root).unwrap().is_empty(), "not taken for a map");
     }
 
     #[test]

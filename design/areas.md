@@ -17,6 +17,7 @@ struct Area {
   roof: Option<LibraryId>,     // a terrain atlas from the library
   open: bool,                  // roof not drawn for players
   parent: Option<AreaId>,      // Some = a room of that area
+  scene: Scene,                // investigation scene, GM only (prepare.md)
 }
 struct AreaChunk(Vec<Option<AreaId>>);   // 32×32, like tile chunks
 struct Map { ..., areas: Vec<Area>, area_cells: HashMap<ChunkCoord, AreaChunk>, next_area_id: AreaId }

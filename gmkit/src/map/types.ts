@@ -257,7 +257,11 @@ export interface Point {
   number: number;
   summary: string;
   skills: PointSkill[];
+  /** What stands between the characters and the point (desafios de acesso). */
+  access: Challenge[];
   tools: PointTool[];
+  /** Files linked to the place itself (`Handout.file`). */
+  handouts: string[];
   notes: string;
   /** The area it is listed under when the GM put it there; null = the one it stands in. The area may be gone. */
   area: AreaId | null;
@@ -271,14 +275,50 @@ export interface PointSkill {
 export interface PointTool {
   name: string;
   info: string;
-  /** Audio and images in the map's `handouts` folder. */
+  /** Files it hands out (`Handout.file`). */
   files: string[];
+  /** What the tool's own mechanic needs; null = `info` alone says how it works there. */
+  setup: ToolSetup | null;
 }
+
+/** Point against the room around it. */
+export type Reading = "Colder" | "Same" | "Hotter";
+
+/** The system's tools that are more than a text (design/prepare.md, Tools). */
+export type ToolSetup =
+  | { Lab: { dice: number } }
+  | { Emf: { frequency: string } }
+  /** Each phrase is its word groups in the right order; `decoys` are the false groups. */
+  | { Radio: { phrases: string[][]; decoys: string[] } }
+  | { Thermometer: { reading: Reading } };
+
+/** One obstacle in front of a point (design/prepare.md, Access challenges). */
+export interface Challenge {
+  kind: ChallengeKind;
+  notes: string;
+}
+
+export interface Question {
+  ask: string;
+  answer: string;
+}
+
+/** Numbers are null until filled in; `goal` is the meta de pontuação. */
+export type ChallengeKind =
+  | { Lock: { dice: number; die: number; tries: number | null; dt: number | null; goal: number | null } }
+  | { Reach: { dt: number | null } }
+  | "Balance"
+  | { Climb: { dt: number | null; goal: number | null } }
+  | { Hack: { dice: number; questions: Question[] } }
+  | { Hold: { dt: number | null } };
 
 /** A skill (perícia) of the list shared by every map; `color` is 0xRRGGBB. */
 export interface SkillType {
   name: string;
   color: number;
+  attribute: "Físico" | "Mente" | "Emoção";
+  /** Added by the GM; the system's own can't be removed. */
+  custom: boolean;
 }
 
 /** An object before it is placed: everything but its id and position. */
@@ -313,6 +353,28 @@ export interface Area {
   open: boolean;
   /** Set for a room: it uses this area's ambient, roof and color (design/areas.md, Rooms). */
   parent: AreaId | null;
+  scene: Scene;
+}
+
+export type Mood = "Normal" | "Unpleasant" | "Disturbing" | "Abominable";
+
+/** An area as the place of an investigation (design/prepare.md, Scene). GM only. */
+export interface Scene {
+  /** Read out when the scene begins. */
+  intro: string;
+  /** Sets the damage of sobrecarga mental. */
+  mood: Mood;
+  /** The clues for a good Recapitular and Compartilhar. */
+  recap: string;
+  share: string;
+  /** Files linked to the area (`Handout.file`). */
+  handouts: string[];
+}
+
+/** A file the GM can hand to players (design/prepare.md, Handouts). `file` is its key and never changes. */
+export interface Handout {
+  file: string;
+  name: string;
 }
 
 export interface MapData {
@@ -322,6 +384,7 @@ export interface MapData {
   area_cells: [ChunkCoord, (AreaId | null)[]][];
   /** Playable cells, a bit per cell and a number per row; empty = no limit (design/fog-barrier.md). */
   play_area: [ChunkCoord, number[]][];
+  handouts: Handout[];
 }
 
 export interface Cell {
@@ -386,6 +449,7 @@ export type Command =
   | { type: "MoveObject"; from_layer: LayerId; from: number; to_layer: LayerId; to: number }
   /** Add (`old: null`), change, or remove (`new: null`, also clears its cells) an area. */
   | { type: "EditArea"; old: Area | null; new: Area | null }
+  | { type: "EditHandout"; old: Handout | null; new: Handout | null }
   | { type: "PaintAreas"; cells: AreaCell[] }
   | { type: "PaintPlayArea"; cells: PlayCell[] }
   /** Several commands as one undo step (e.g. erasing cells and the props on them). */

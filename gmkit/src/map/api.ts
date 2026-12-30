@@ -41,9 +41,15 @@ export const api = {
   /** The skill list shared by every map (design/prepare.md). */
   skills: () => invoke<SkillType[]>("skills"),
   setSkills: (list: SkillType[]) => invoke<SkillType[]>("set_skills", { list }),
-  /** Copies an audio or image file into the open map's folder; resolves to its name there. */
+  /** The Compêndio da Ordem, one PDF for all maps (design/prepare.md, Compêndio). */
+  hasCompendium: () => invoke<boolean>("has_compendium"),
+  setCompendium: (path: string) => invoke<void>("set_compendium", { path }),
+  openCompendium: () => invoke<void>("open_compendium"),
+  /** Copies an image, audio file or PDF into the open map's folder; resolves to its name there. */
   importHandout: (path: string) => invoke<string>("import_handout", { path }),
   readHandout: (name: string) => invoke<ArrayBuffer>("read_handout", { name }).then((b) => new Blob([b])),
+  /** Shows a PDF handout in the system's reader. */
+  openHandout: (name: string) => invoke<void>("open_handout", { name }),
   blockingEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<Edge[]>("blocking_edges", { min, max }),
   lightEdges: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, Seg[]][]>("light_edges", { min, max }),
   sunShadows: (min: ChunkCoord, max: ChunkCoord) => invoke<[ChunkCoord, SunShadows][]>("sun_shadows", { min, max }),

@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Search, Settings } from "lucide-react";
+import { BookOpen, Paperclip, Search, Settings } from "lucide-react";
 import { MapCanvas } from "../canvas/MapCanvas";
 import { areaCenter } from "../canvas/areas";
 import { ObjectWindow } from "../ObjectWindow";
@@ -12,15 +12,21 @@ import type { ModeProps } from "../modes/session";
 import { isTyping } from "../modes/useMapKeys";
 import { ConfigTab } from "../tabs/ConfigTab";
 import { useLibrary } from "../tabs/ObjectInspector";
+import { HandoutMenu } from "./Handout";
+import { HandoutsTab } from "./HandoutsTab";
 import { PointCard } from "./PointCard";
 import { PointsList } from "./PointsList";
+import { SceneCard } from "./SceneCard";
 import { NEW_POINT, POINT_DRAFT, deletePoint, editObject, pointArea } from "./edits";
+import { linkObject } from "./handouts";
 import { initialState, reduce, resume } from "./state";
 import type { PrepareEvent } from "./state";
 import "./prepare.css";
 
 const TABS = [
   ["point", Search, "Point", "The selected point of interest"],
+  ["scene", BookOpen, "Scene", "The selected area as the place of an investigation"],
+  ["handouts", Paperclip, "Handouts", "Files to give the players"],
   ["map", Settings, "Map", "Map settings"],
 ] as const;
 
@@ -32,6 +38,8 @@ export function PrepareScreen({ session }: ModeProps) {
   const library = useLibrary();
   const [skills, setSkills] = useState<SkillType[]>([]);
   useEffect(() => run(api.skills().then(setSkills)), [run]);
+  /** The handout menu of a prop without a description is open. */
+  const [linking, setLinking] = useState(false);
   const saveSkills = (list: SkillType[]) => run(api.setSkills(list).then(setSkills));
 
   // Objects are read from the mirror on every render; a change of any asks for one.
@@ -48,7 +56,7 @@ export function PrepareScreen({ session }: ModeProps) {
     // What another mode removed.
     changed();
     areas();
-    return mirror.subscribe({ object: changed, structure: changed, props: refresh, area: areas, areaCell: refresh });
+    return mirror.subscribe({ object: changed, structure: changed, props: refresh, area: areas, areaCell: refresh, handouts: refresh });
   }, [mirror]);
 
   usePrepareKeys(dispatch, () => {
@@ -69,6 +77,17 @@ export function PrepareScreen({ session }: ModeProps) {
     const o = id === null ? undefined : mirror.object(id);
     dispatch({ type: "object", id, area: o?.point ? pointArea(mirror, o) : undefined });
   };
+  const showObject = (id: ObjectId) => {
+    select(id);
+    const o = mirror.object(id);
+    if (o) session.view.current?.centerOn(o.pos);
+  };
+  const showArea = (id: AreaId) => {
+    dispatch({ type: "area", id });
+    const center = areaCenter(mirror, id);
+    if (center) session.view.current?.centerOn(center);
+  };
+  const area = state.area === null ? undefined : mirror.area(state.area);
   /** The selected area if it has no space on the map: new points can't land in it, so they are put in it. */
   const group = state.area !== null && !mirror.drawnAreas().has(state.area) ? mirror.area(state.area) : undefined;
   const newPoint = { ...NEW_POINT, area: group?.id ?? null };
@@ -132,18 +151,10 @@ export function PrepareScreen({ session }: ModeProps) {
           points={points}
           nameOf={nameOf}
           selected={state.object}
-          onSelect={(id) => {
-            select(id);
-            const o = mirror.object(id);
-            if (o) session.view.current?.centerOn(o.pos);
-          }}
+          onSelect={showObject}
           onDelete={(id) => run(deletePoint(mirror, id))}
           selectedArea={state.area}
-          onSelectArea={(id: AreaId) => {
-            dispatch({ type: "area", id });
-            const center = areaCenter(mirror, id);
-            if (center) session.view.current?.centerOn(center);
-          }}
+          onSelectArea={showArea}
           collapsed={state.collapsed}
           onToggleArea={(id) => dispatch({ type: "toggleArea", id })}
           outlines={view.areas}
@@ -164,6 +175,27 @@ export function PrepareScreen({ session }: ModeProps) {
             <div className="tab">
               <ConfigTab mirror={mirror} run={run} />
             </div>
+          ) : tab === "handouts" ? (
+            <div className="tab">
+              <HandoutsTab
+                mirror={mirror}
+                points={points}
+                prop={object?.point ? undefined : object}
+                newPoint={newPoint}
+                nameOf={nameOf}
+                onSelect={showObject}
+                onSelectArea={showArea}
+                run={run}
+              />
+            </div>
+          ) : tab === "scene" ? (
+            <div className="tab">
+              {area ? (
+                <SceneCard key={area.id} mirror={mirror} area={area} skills={skills} run={run} />
+              ) : (
+                <p className="note">Select an area to prepare it as an investigation scene. + Area makes one without space on the map.</p>
+              )}
+            </div>
           ) : (
             <div className="tab">
               {object?.point ? (
@@ -174,6 +206,12 @@ export function PrepareScreen({ session }: ModeProps) {
                   <button className="add" onClick={() => run(editObject(mirror, object.id, (o) => ({ ...o, point: newPoint })))}>
                     Add description
                   </button>
+                  <span className="menu-anchor">
+                    <button className="add" aria-haspopup="menu" onClick={() => setLinking(true)}>
+                      Add handout
+                    </button>
+                    {linking && <HandoutMenu mirror={mirror} linked={[]} run={run} onClose={() => setLinking(false)} onPick={(files) => run(linkObject(mirror, object.id, files, newPoint))} />}
+                  </span>
                 </div>
               ) : (
                 <p className="note">Select a point or a prop to read and write its description.</p>

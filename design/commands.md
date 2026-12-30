@@ -15,6 +15,7 @@ enum Command {
   EditMap     { old: MapSettings, new: MapSettings },  // map-settings.md
   EditArea    { old: Option<Area>, new: Option<Area> }, PaintAreas { cells },  // areas.md
   PaintPlayArea { cells: Vec<PlayCell> },                   // fog-barrier.md
+  EditHandout { old: Option<Handout>, new: Option<Handout> },  // prepare.md
   MoveToken   { id, from, to },                       // planned, play-mode.md
   Batch       { commands: Vec<Command> },   // e.g. erasing cells and the props on them as one step
 }

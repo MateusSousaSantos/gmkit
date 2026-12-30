@@ -90,7 +90,7 @@
 }
 
 .point-card .skill-col {
-  width: 104px;
+  width: 112px;
 }
 
 .point-card .dt-col {
@@ -120,6 +120,7 @@
 
 .point-card .top td {
   border: 0;
+  vertical-align: top;
 }
 
 .point-card .heading {
@@ -129,7 +130,7 @@
 }
 
 .point-card .cols th {
-  padding: 0 10px 5px;
+  padding: 5px 10px;
   background: var(--head);
   color: #fff;
   font-size: 12px;
@@ -142,7 +143,7 @@
 }
 
 .point-card .cols th:nth-child(2) {
-  padding: 0 0 5px;
+  padding: 5px 0;
   text-align: center;
 }
 
@@ -153,6 +154,7 @@
 
 .point-card td.dt {
   padding: 6px 0;
+  text-align: center;
 }
 
 .point-card .tools-band,
@@ -170,6 +172,185 @@
 
 .point-card .notes {
   --row: #c4c1bb;
+}
+
+.point-card .handouts {
+  --row: #3d6664;
+  color: #fff;
+}
+
+.point-card .access {
+  --row: #7d4a3c;
+  color: #fff;
+}
+
+/* The numbers of a challenge or tool, in a line above its text. */
+.point-card .fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-bottom: 3px;
+  padding-right: 14px;
+}
+
+.point-card .fields b {
+  flex: none;
+  min-width: 64px;
+}
+
+.point-card .fields label {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.point-card .fields .wide {
+  flex: 1;
+}
+
+.point-card .num-field .edit-text {
+  width: 3ch;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 1px 0 #ffffff70;
+}
+
+.point-card select {
+  padding: 1px 4px;
+  font-weight: 600;
+  background: #0003;
+  border-radius: 3px;
+}
+
+.point-card .dice select {
+  appearance: none;
+  padding: 1px 6px;
+}
+
+.point-card .dice select + select {
+  margin-left: 2px;
+}
+
+/* An open rule makes the row tall: the name stays at its top. */
+.point-card tr:has(.rule, .actions) > .name {
+  vertical-align: top;
+}
+
+.point-card .notes select {
+  background: #0002;
+}
+
+.point-card select option {
+  color: #e6e6e6;
+  background: #1b1d22;
+}
+
+.point-card .aside {
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.point-card select + .aside {
+  margin-left: 6px;
+}
+
+.point-card .segmented {
+  margin-bottom: 4px;
+  color: #e6e6e6;
+}
+
+.text-button {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.point-card .questions {
+  margin: 0 0 4px;
+  padding-left: 18px;
+}
+
+.point-card .questions li {
+  position: relative;
+  padding-right: 18px;
+}
+
+.point-card .questions .answer {
+  font-weight: 600;
+}
+
+.point-card .questions .cut {
+  position: absolute;
+  top: 1px;
+  right: 0;
+}
+
+.linked:hover .cut,
+.point-card .questions li:hover .cut {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* A small table inside a row: damage by round, word groups by result. */
+.point-card .results {
+  margin-top: 3px;
+  table-layout: auto;
+  color: inherit;
+  font-size: 12px;
+}
+
+.point-card .results th,
+.point-card .results td {
+  padding: 2px 4px;
+  background: none;
+  border: 1px solid #0003;
+  text-align: center;
+  font-weight: 400;
+}
+
+.point-card .results td {
+  font-weight: 700;
+}
+
+.point-card .rule {
+  margin: 6px 0 0;
+  padding-top: 5px;
+  border-top: 1px solid currentColor;
+  font-size: 12px;
+}
+
+.point-card .rule p {
+  margin: 0 0 4px;
+}
+
+.point-card .rule-button {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  padding: 2px;
+  line-height: 0;
+  opacity: 0.6;
+}
+
+.point-card .rule-button:hover,
+.point-card .rule-button[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.point-card .actions,
+.point-card .actions dd {
+  margin: 0;
+}
+
+.point-card .actions div + div {
+  margin-top: 5px;
+}
+
+.point-card .actions dt {
+  font-weight: 600;
 }
 
 /* Text edited where it is read: looks like text until the cursor is in it. */
@@ -225,7 +406,7 @@
   overflow-wrap: anywhere;
 }
 
-/* + DT and + File sit on the bottom edge of their column while the row is hovered, so nothing shifts. */
+/* + DT and + Handout sit on the bottom edge of their column while the row is hovered, so nothing shifts. */
 .edge-add {
   position: absolute;
   z-index: 2;
@@ -370,10 +551,140 @@ td > .cut {
   transform: translateX(-50%);
 }
 
-.skill-menu {
+.skill-menu,
+.pick-menu {
   top: calc(100% - 4px);
   left: 10px;
-  width: 210px;
+  width: 230px;
+}
+
+.pick-menu {
+  text-align: left;
+}
+
+.menu-scroll {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.card-menu button.menu-new[role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-menu .note {
+  margin: 6px 10px;
+  font-size: 12px;
+}
+
+.menu-anchor {
+  position: relative;
+}
+
+.menu-anchor .pick-menu {
+  left: 0;
+}
+
+/* Handouts tab (design/prepare.md, Handouts). */
+.add-files {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 28px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  background: #2c2f36;
+  border: 1px solid #4a4f59;
+}
+
+.add-files:hover {
+  border-color: #8ab4ff;
+}
+
+.handouts-tab ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+}
+
+.handouts-tab li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid #33363d;
+}
+
+.handouts-tab .thumb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  overflow: hidden;
+  background: #1b1d22;
+  border-radius: 3px;
+}
+
+.handouts-tab .thumb:hover {
+  outline: 1px solid #8ab4ff;
+}
+
+.handouts-tab .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.handouts-tab .body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.handouts-tab .body > .edit-text {
+  font-weight: 600;
+}
+
+.handouts-tab .links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 3px;
+}
+
+.handouts-tab .linked {
+  display: inline-flex;
+  align-items: center;
+}
+
+.handouts-tab .linked .text-button {
+  font-weight: 400;
+  text-align: left;
+}
+
+.handouts-tab .link-add {
+  color: #8ab4ff;
+  text-decoration: none;
+}
+
+.handouts-tab .body .pick-menu {
+  top: 100%;
+  left: 0;
+}
+
+.menu-scroll h3 {
+  margin: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  color: #8b8f98;
 }
 
 .skill-item {
