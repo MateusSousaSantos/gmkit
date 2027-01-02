@@ -6,7 +6,7 @@ Built 2026-12-29. The [map mode](modes.md) between editing and play: the map is 
 flowchart LR
   Home -- open map --> Edit
   Edit <-- mode buttons --> Prepare
-  Prepare -. later .-> Play[Play: play-mode.md]
+  Prepare --> Play[Play: play.md]
 ```
 
 | Can | Can't |
@@ -165,7 +165,7 @@ flowchart LR
 | Linking to a prop without a description makes it a point of interest | A handout is something to find there. |
 | Removing a handout unlinks it everywhere in one undo step; the file stays in the folder | Undo brings it back whole. |
 | PDFs open in the system's reader; images and audio in the app | No PDF viewer to build. |
-| Shown only to the GM for now | Sending to players comes with play mode. |
+| Shown only to the GM for now | Sending to players comes with the player screen ([play.md](play.md)). |
 
 ### Rules
 

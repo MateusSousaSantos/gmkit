@@ -34,6 +34,8 @@ export interface MapMode {
   icon: LucideIcon;
   /** Tooltip of its top bar button. */
   title: string;
+  /** Used at the table (design/play.md): only for a session's maps, with an undo history of its own, and it saves by itself. */
+  live?: boolean;
   /** Fills the grid areas `tools`, `canvas` and `panels` of the map screen (App.css); any may be left out. */
   Screen: ComponentType<ModeProps>;
 }

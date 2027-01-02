@@ -8,6 +8,7 @@ import { EditText } from "./EditText";
 import { RuleButton } from "./Fields";
 import { HandoutsRow } from "./Handout";
 import { editArea } from "./edits";
+import { useReadOnly } from "./readOnly";
 import { ACTIONS, MOODS, ROUNDS } from "./rules";
 
 interface Props {
@@ -26,9 +27,11 @@ const CLUES = [
 /** An area as an investigation scene: what is read out, how it wears the characters down, and its loose clues (design/prepare.md, Scene). */
 export function SceneCard({ mirror, area, skills, run }: Props) {
   const { scene } = area;
+  const readOnly = useReadOnly();
   const [rules, setRules] = useState(false);
   const edit = (next: Partial<Scene>) => run(editArea(mirror, area.id, (a) => ({ ...a, scene: { ...a.scene, ...next } })));
-  const [, , where, damage] = MOODS.find(([mood]) => mood === scene.mood)!;
+  const clues = CLUES.filter(([key]) => scene[key] || !readOnly);
+  const [, mood, where, damage] = MOODS.find(([mood]) => mood === scene.mood)!;
   return (
     <div className="point-card">
       <table>
@@ -49,13 +52,17 @@ export function SceneCard({ mirror, area, skills, run }: Props) {
           <tr>
             <td className="name">Ambiente</td>
             <td colSpan={2}>
-              <select aria-label="Ambiente" value={scene.mood} onChange={(e) => edit({ mood: e.target.value as Mood })}>
-                {MOODS.map(([mood, name]) => (
-                  <option key={mood} value={mood}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              {readOnly ? (
+                <b>{mood} </b>
+              ) : (
+                <select aria-label="Ambiente" value={scene.mood} onChange={(e) => edit({ mood: e.target.value as Mood })}>
+                  {MOODS.map(([mood, name]) => (
+                    <option key={mood} value={mood}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <span className="aside">{where}</span>
             </td>
           </tr>
@@ -81,14 +88,16 @@ export function SceneCard({ mirror, area, skills, run }: Props) {
             </td>
           </tr>
         </tbody>
-        <tbody className="cols">
-          <tr>
-            <th>Ação</th>
-            <th>DT</th>
-            <th>Pista</th>
-          </tr>
-        </tbody>
-        {CLUES.map(([key, action, skill, hint]) => (
+        {clues.length > 0 && (
+          <tbody className="cols">
+            <tr>
+              <th>Ação</th>
+              <th>DT</th>
+              <th>Pista</th>
+            </tr>
+          </tbody>
+        )}
+        {clues.map(([key, action, skill, hint]) => (
           <tbody key={key} style={{ "--row": hex(skills.find((s) => s.name === skill)?.color ?? 0xb4b6ba) } as CSSProperties}>
             <tr>
               <td className="name">
@@ -107,7 +116,7 @@ export function SceneCard({ mirror, area, skills, run }: Props) {
           <tr>
             <td className="name">Compêndio da Ordem</td>
             <td colSpan={2}>
-              <CompendiumLink run={run} replaceable />
+              <CompendiumLink run={run} replaceable={!readOnly} />
             </td>
           </tr>
         </tbody>

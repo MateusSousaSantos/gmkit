@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
+import type { Cast } from "../../map/cast";
 import type { Character, Sheet, SkillType } from "../../map/types";
 import { PROFILES } from "../../map/types";
 import { Cut } from "../../prepare/Fields";
@@ -8,7 +9,6 @@ import { EditText } from "../../prepare/EditText";
 import { Menu } from "../../prepare/Menu";
 import { hex } from "../../tabs/LightsTab";
 import { useWindowDrag } from "../../windowDrag";
-import type { SessionStore } from "../store";
 import { Boxes } from "./Boxes";
 import { DiePicker, sidesOf } from "./DieIcon";
 import { PoolBar, PoolSymbol } from "./PoolBar";
@@ -28,7 +28,7 @@ const ATTRIBUTE_ICONS = {
 const LIGHT = "var(--light)";
 
 interface Props {
-  store: SessionStore;
+  cast: Cast;
   /** A player: it has a sheet. */
   character: Character;
   skills: SkillType[];
@@ -41,7 +41,7 @@ interface Props {
 }
 
 interface PageProps {
-  store: SessionStore;
+  cast: Cast;
   character: Character;
   sheet: Sheet;
   edit(change: Partial<Sheet>): void;
@@ -49,19 +49,19 @@ interface PageProps {
 }
 
 /** A player's ficha in a window over the board (design/sheets.md). */
-export function SheetWindow({ store, character, skills, place, onPlace, onFront, onClose, run }: Props) {
+export function SheetWindow({ cast, character, skills, place, onPlace, onFront, onClose, run }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<(typeof PAGES)[number]>("Ficha");
   const drag = useWindowDrag(ref, place, onPlace);
   const editCharacter = (change: Partial<Character>) => {
-    const old = store.character(character.id);
-    if (old) run(store.saveCharacter(old, { ...old, ...change }));
+    const old = cast.character(character.id);
+    if (old) run(cast.saveCharacter(old, { ...old, ...change }));
   };
   const edit = (change: Partial<Sheet>) => {
-    const sheet = store.character(character.id)?.sheet;
+    const sheet = cast.character(character.id)?.sheet;
     if (sheet) editCharacter({ sheet: { ...sheet, ...change } });
   };
-  const props = { store, character, sheet: character.sheet!, edit, editCharacter };
+  const props = { cast, character, sheet: character.sheet!, edit, editCharacter };
 
   return (
     <div ref={ref} className={`sheet-window perfil ${character.sheet!.profile ?? ""}`} role="dialog" aria-label={`Ficha: ${character.name}`} onPointerDownCapture={onFront}>
@@ -135,7 +135,7 @@ function Head({ character, sheet, edit, editCharacter }: PageProps) {
 }
 
 function MainPage(props: PageProps & { skills: SkillType[]; run(p: Promise<unknown>): void }) {
-  const { store, character, sheet, skills, edit, editCharacter, run } = props;
+  const { cast, character, sheet, skills, edit, editCharacter, run } = props;
   const setSkill = (name: string, die: Sheet["attributes"][0]) => edit({ skills: { ...sheet.skills, [name]: die } });
   const setAbility = (i: number, change: Partial<Sheet["abilities"][0]>) => edit({ abilities: sheet.abilities.map((a, j) => (j === i ? { ...a, ...change } : a)) });
   /** The Aptidões, which are listed only once trained, and still are not. */
@@ -233,7 +233,7 @@ function MainPage(props: PageProps & { skills: SkillType[]; run(p: Promise<unkno
         </button>
       </div>
 
-      <Portrait store={store} character={character} onPick={(picture) => editCharacter({ picture })} onCrop={(portrait) => edit({ portrait })} run={run} />
+      <Portrait cast={cast} character={character} onPick={(picture) => editCharacter({ picture })} onCrop={(portrait) => edit({ portrait })} run={run} />
     </div>
   );
 }
@@ -291,8 +291,8 @@ function EquipmentPage(props: PageProps) {
 }
 
 function StoryPage(props: PageProps) {
-  const { store, character, sheet, edit } = props;
-  const others = store.characters.filter((c) => c.kind === "Pc" && c.id !== character.id);
+  const { cast, character, sheet, edit } = props;
+  const others = cast.characters.filter((c) => c.kind === "Pc" && c.id !== character.id);
   const setRelation = (to: number, change: Partial<Sheet["relations"][0]>) => {
     const old = sheet.relations.find((r) => r.to === to) ?? { to, points: 0, text: "" };
     edit({ relations: [...sheet.relations.filter((r) => r.to !== to), { ...old, ...change }] });

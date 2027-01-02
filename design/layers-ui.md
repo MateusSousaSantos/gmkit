@@ -88,7 +88,7 @@ flowchart LR
 ## Lock
 
 - `MapCanvas` reads the active layer's `locked` flag through the brush ref. On a locked layer, `pointerdown` starts no stroke, and the cursor shows `not-allowed`. Panning still works.
-- A locked layer can't be painted, removed or dragged (user decision). Rust's `prepare` rejects `PaintCells`, `RemoveLayer` and `ReorderLayer` on a locked layer; the panel disables its grip and the Remove button. Other layers can still move past it.
+- A locked layer can't be painted, removed or dragged (user decision). Rust's `prepare` rejects `PaintCells`, `RemoveLayer` and `ReorderLayer` on a locked layer; the panel disables its grip and the Remove button. Other layers can still move past it. Doors still open and lamps still switch in Play ([play.md](play.md)).
 
 ## Rename
 

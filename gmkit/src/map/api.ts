@@ -55,6 +55,8 @@ export const api = {
   settled: () => lastEdit.catch(() => {}),
   undo: () => invoke<void>("undo"),
   redo: () => invoke<void>("redo"),
+  /** Empties the undo history: play and the other modes never undo each other's edits (design/play.md). */
+  forgetHistory: () => invoke<void>("forget_history"),
   setLayerView: (view: LayerView) => invoke<void>("set_layer_view", { view }),
   /** Saves the open map to its folder; resolves to the folder (it follows the map's name). */
   save: () => invoke<string>("save_map"),

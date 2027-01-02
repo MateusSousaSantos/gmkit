@@ -1,0 +1,39 @@
+/* Play mode, the GM's side (design/play.md, Screen). */
+.play-tokens {
+  flex: none;
+  overflow-y: auto;
+}
+
+.play-tokens .hide.off,
+.points .area-row .lamps {
+  opacity: 1;
+}
+
+.play .lamps.lit {
+  color: #ffcf70;
+}
+
+.play .points-list {
+  overflow: visible;
+}
+
+.play .perfil {
+  margin-bottom: 12px;
+}
+
+.play .perfil .player-stats {
+  margin-top: 4px;
+  background: #2c2f36;
+  border: 2px solid var(--color);
+}
+
+.several-tokens p {
+  margin: 0 0 8px;
+}
+
+.several-tokens button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+}

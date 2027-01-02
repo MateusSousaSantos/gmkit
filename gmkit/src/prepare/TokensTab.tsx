@@ -1,13 +1,11 @@
 import { useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
-import { EyeOff, Plus } from "lucide-react";
-import { characterName, newCharacter } from "../map/characters";
+import { EyeOff } from "lucide-react";
+import { newCharacter } from "../map/characters";
 import type { MapMirror } from "../map/mirror";
 import type { Character, CharacterId } from "../map/types";
-import { DRAG_PX, dragToBoard } from "./board/drag";
 import type { ToBoard } from "./PointsList";
 import { TokenCard } from "./TokenCard";
-import { TokenFace } from "./TokenFace";
+import { TokenList } from "./TokenList";
 
 interface Props {
   mirror: MapMirror;
@@ -34,49 +32,18 @@ export function TokensTab({ mirror, selected, onSelect, onShow, onStartPlace, sn
     setAdded(c.id);
     onSelect(c.id);
   };
-  const press = (e: ReactPointerEvent, c: Character) => {
-    if (e.button !== 0) return;
-    if (board) return dragToBoard(e, { Character: c.id }, characterName(c), board.drop);
-    dragToMap(e, () => onStartPlace(c.id));
-  };
-
-  const group = (kind: Character["kind"], title: string, label: string) => (
-    <section>
-      <div className="section-head">
-        <h2>{title}</h2>
-        <button className="icon labelled" title={`Add a${kind === "Pc" ? "" : "n"} ${label}`} onClick={() => add(newCharacter(mirror, kind))}>
-          <Plus size={14} /> {label}
-        </button>
-      </div>
-      <ul className="token-list">
-        {mirror.characters
-          .filter((c) => c.kind === kind)
-          .map((c) => (
-            <li
-              key={c.id}
-              className={`area-row${c.id === selected ? " on" : ""}`}
-              title={board ? "Drag it onto the board" : c.at ? "Click to show it, drag to move it" : "Drag it onto the map"}
-              onPointerDown={(e) => press(e, c)}
-              onClick={() => onShow(c.id)}
-            >
-              <TokenFace cast={mirror} character={c} size={24} />
-              <span className="name">
-                {characterName(c)}
-                {c.role && <span className="role">{c.role}</span>}
-              </span>
-              {board ? !board.has({ Character: c.id }) && <span className="tag not-placed">not on the board</span> : <span className={`tag${c.at ? "" : " not-placed"}`}>{whereIs(mirror, c)}</span>}
-              {c.hidden && <EyeOff size={14} aria-label="Hidden from players" />}
-            </li>
-          ))}
-      </ul>
-    </section>
-  );
-
   return (
     <>
       <div className="tokens-tab">
-        {group("Pc", "PCs", "PC")}
-        {group("Npc", "NPCs", "NPC")}
+        <TokenList
+          mirror={mirror}
+          selected={selected === null ? [] : [selected]}
+          onClick={onShow}
+          onStartPlace={onStartPlace}
+          onAdd={{ Pc: () => add(newCharacter(mirror, "Pc")), Npc: () => add(newCharacter(mirror, "Npc")) }}
+          board={board}
+          end={(c) => c.hidden && <EyeOff size={14} aria-label="Hidden from players" />}
+        />
         {!mirror.characters.length && <p className="note">Add the players' characters and everyone they can meet, then drag them onto the map.</p>}
       </div>
       {character && (
@@ -99,32 +66,4 @@ export function TokensTab({ mirror, selected, onSelect, onShow, onStartPlace, sn
       )}
     </>
   );
-}
-
-/** The area its token stands in. */
-function whereIs(mirror: MapMirror, { at, on }: Character): string {
-  if (!at) return on === null ? "not placed" : "on another map";
-  const area = mirror.areaAt(Math.floor(at[0]), Math.floor(at[1]));
-  return (area !== null && mirror.area(area)?.name) || "outside";
-}
-
-/** Calls `start` once a press has travelled; without travel it stays a click. */
-function dragToMap(e: ReactPointerEvent, start: () => void) {
-  e.preventDefault(); // no text selection while dragging
-  // It also keeps the cursor in a field; leaving it is what saves the text.
-  (document.activeElement as HTMLElement | null)?.blur();
-  const [x, y] = [e.clientX, e.clientY];
-  const move = (m: PointerEvent) => {
-    if (Math.hypot(m.clientX - x, m.clientY - y) < DRAG_PX) return;
-    end();
-    start();
-  };
-  const end = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", end);
-    window.removeEventListener("pointercancel", end);
-  };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", end);
-  window.addEventListener("pointercancel", end);
 }

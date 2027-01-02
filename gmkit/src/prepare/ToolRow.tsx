@@ -6,6 +6,7 @@ import { EditText } from "./EditText";
 import { Cut, RuleButton } from "./Fields";
 import { HandoutLinks, HandoutMenu } from "./Handout";
 import { withFiles } from "./handouts";
+import { useReadOnly } from "./readOnly";
 import { replace, without } from "./list";
 import { RADIO_RESULTS, READINGS, TOOLS, risingDice } from "./rules";
 
@@ -23,6 +24,7 @@ interface Props {
  * A point may use a tool in its own way; then the text alone counts.
  */
 export function ToolRow({ mirror, tool, onChange, onRemove, focusKey, run }: Props) {
+  const readOnly = useReadOnly();
   const [showRule, setShowRule] = useState(false);
   const [adding, setAdding] = useState(false);
   const known = TOOLS.find((t) => t.name === tool.name);
@@ -40,9 +42,11 @@ export function ToolRow({ mirror, tool, onChange, onRemove, focusKey, run }: Pro
           ) : (
             <EditText label="Tool" value={tool.name} onCommit={(name) => name && onChange((t) => ({ ...t, name }))} />
           )}
-          <button className="edge-add" title="Link a handout this tool gives" onClick={() => setAdding(true)}>
-            + Handout
-          </button>
+          {!readOnly && (
+            <button className="edge-add" title="Link a handout this tool gives" onClick={() => setAdding(true)}>
+              + Handout
+            </button>
+          )}
           {adding && (
             <HandoutMenu mirror={mirror} linked={tool.files} run={run} onClose={() => setAdding(false)} onPick={(files) => onChange((t) => ({ ...t, files: withFiles(t.files, files) }))} />
           )}
@@ -63,7 +67,7 @@ export function ToolRow({ mirror, tool, onChange, onRemove, focusKey, run }: Pro
           {known && showRule && (
             <div className="rule">
               <p>{known.rule}</p>
-              {known.setup && (
+              {known.setup && !readOnly && (
                 <button className="text-button" onClick={() => setSetup(own ? known.setup! : null)}>
                   {own ? "Voltar à mecânica padrão" : "Este ponto usa de outro jeito"}
                 </button>
@@ -86,12 +90,13 @@ const groups = (text: string) =>
 const line = (list: string[]) => list.join(" / ");
 
 function SetupFields({ setup, onChange }: { setup: ToolSetup; onChange(setup: ToolSetup): void }) {
+  const readOnly = useReadOnly();
   // The phrase being added isn't on the map until it has words.
   const [adding, setAdding] = useState(false);
   if ("Lab" in setup)
     return (
       <div className="fields">
-        <select aria-label="Number of dice" value={setup.Lab.dice} onChange={(e) => onChange({ Lab: { dice: Number(e.target.value) } })}>
+        <select aria-label="Number of dice" disabled={readOnly} value={setup.Lab.dice} onChange={(e) => onChange({ Lab: { dice: Number(e.target.value) } })}>
           {[4, 5, 6].map((n) => (
             <option key={n} value={n}>
               {n} dados
@@ -114,7 +119,7 @@ function SetupFields({ setup, onChange }: { setup: ToolSetup; onChange(setup: To
     return (
       <div className="segmented" role="group" aria-label="The point against the room">
         {READINGS.map(([reading, name]) => (
-          <button key={reading} aria-pressed={setup.Thermometer.reading === reading} className={setup.Thermometer.reading === reading ? "on" : ""} onClick={() => onChange({ Thermometer: { reading } })}>
+          <button key={reading} disabled={readOnly} aria-pressed={setup.Thermometer.reading === reading} className={setup.Thermometer.reading === reading ? "on" : ""} onClick={() => onChange({ Thermometer: { reading } })}>
             {name}
           </button>
         ))}
@@ -139,7 +144,7 @@ function SetupFields({ setup, onChange }: { setup: ToolSetup; onChange(setup: To
           </label>
         </div>
       ))}
-      {(adding || !phrases.length) && (
+      {(adding || (!phrases.length && !readOnly)) && (
         <div className="fields">
           <label className="wide">
             <b>Frase {phrases.length + 1}</b>
@@ -159,13 +164,15 @@ function SetupFields({ setup, onChange }: { setup: ToolSetup; onChange(setup: To
           </label>
         </div>
       )}
-      <div className="fields">
-        <label className="wide">
-          <b>Falsos</b>
-          <EditText multiline label="False word groups, with / between them" placeholder="nunca mais / o padre" value={line(decoys)} onCommit={(text) => set({ decoys: groups(text) })} />
-        </label>
-      </div>
-      {phrases.length > 0 && !adding && (
+      {(decoys.length > 0 || !readOnly) && (
+        <div className="fields">
+          <label className="wide">
+            <b>Falsos</b>
+            <EditText multiline label="False word groups, with / between them" placeholder="nunca mais / o padre" value={line(decoys)} onCommit={(text) => set({ decoys: groups(text) })} />
+          </label>
+        </div>
+      )}
+      {phrases.length > 0 && !adding && !readOnly && (
         <button className="text-button" onClick={() => setAdding(true)}>
           + Frase
         </button>

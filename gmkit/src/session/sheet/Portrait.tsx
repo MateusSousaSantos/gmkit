@@ -2,18 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ImagePlus, X, ZoomIn, ZoomOut } from "lucide-react";
+import type { Cast } from "../../map/cast";
 import type { Character, Crop, Picture } from "../../map/types";
 import { IMAGES } from "../../prepare/TokenCard";
 import { usePictureUrl } from "../../prepare/TokenFace";
 import { useFileDrop } from "../../prepare/useFileDrop";
-import type { SessionStore } from "../store";
 
 const MAX_ZOOM = 8;
 /** The wheel and the slider have no end: a pause this long saves what they did, ms. */
 const PAUSE = 400;
 
 interface Props {
-  store: SessionStore;
+  cast: Cast;
   character: Character;
   onPick(picture: Picture | null): void;
   onCrop(crop: Crop): void;
@@ -32,11 +32,11 @@ function seen({ center, zoom }: Pick<Crop, "center" | "zoom">, w: number, h: num
 }
 
 /** The character in a frame: drag moves the picture in it, the wheel or the slider zooms, out to the whole picture. */
-export function Portrait({ store, character, onPick, onCrop, run }: Props) {
+export function Portrait({ cast, character, onPick, onCrop, run }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const { picture } = character;
   const saved = character.sheet?.portrait ?? null;
-  const url = usePictureUrl(store, picture?.file ?? null);
+  const url = usePictureUrl(cast, picture?.file ?? null);
   const [size, setSize] = useState<{ url: string; w: number; h: number } | null>(null);
   /** While it is dragged or zoomed. */
   const [preview, setPreview] = useState<Crop | null>(null);
@@ -120,8 +120,8 @@ export function Portrait({ store, character, onPick, onCrop, run }: Props) {
   };
 
   const take = async (path: string) => {
-    const file = await store.importPicture(path);
-    const bitmap = await createImageBitmap(await store.readPicture(file));
+    const file = await cast.importPicture(path);
+    const bitmap = await createImageBitmap(await cast.readPicture(file));
     // The token shows the face, which in a tall picture is near the top.
     const tall = bitmap.height > bitmap.width * 1.2;
     bitmap.close();

@@ -1,13 +1,13 @@
 # Sessions
 
-Approved 2026-12-30. Built so far: steps 1 to 3 of the [build order](#build-order). A session is where the GM gathers a game: its maps, the players' sheets, its handouts, and a board to run it all from. From there he picks a map and plays it (Mateus 2026-12-30). This document covers the session's own screen; Play comes later and has its own document.
+Approved 2026-12-30. Built so far: steps 1 to 3 of the [build order](#build-order). A session is where the GM gathers a game: its maps, the players' sheets, its handouts, and a board to run it all from. From there he picks a map and plays it (Mateus 2026-12-30). This document covers the session's own screen; Play has [its own](play.md).
 
 ```mermaid
 flowchart LR
   Home -- Sessions --> S[Session screen: board + sidebar]
   Gallery[Maps gallery] -- "Add map: copies it" --> S
   S -- Edit, Prepare --> Map[The session's copy of the map]
-  S -. "Play, later" .-> Play[Play mode]
+  S -- Play --> Play[Play mode]
   Map -- Back --> S
 ```
 
@@ -43,7 +43,6 @@ The board fills the middle. The sidebar has three tabs, with the selected thing'
 |---|---|
 | A screen of its own, not a map mode | Modes work on one open map ([modes.md](modes.md)); a session has many, or none yet. |
 | A session's map gets a Back to session button in place of Home | You return to where you came from. |
-| Play is shown but disabled until Play exists | Its place is settled now. |
 | End scene, in the top bar, empties every scene counter on every sheet | The rules empty Ímpeto and Análise at the end of the scene, and "once per scene" starts over. One click instead of five sheets. |
 | Saved by itself after each change; Ctrl+Z works | Nobody presses Ctrl+S in the middle of a game. |
 | Undo starts over after adding, renaming or removing a map, and after coming back from one | Those change folders, or the characters from another screen; undoing across them could bring back a map that is gone. |
@@ -126,4 +125,4 @@ Each step can be used by itself.
 
 ## Later
 
-Play, sight and the player screen: designed earlier the same day, still valid except for its session board and build order, which this replaces. Also later: updating a map from its original, dice, initiative, online players.
+Play, sight and the player screen: [play.md](play.md). Also later: updating a map from its original, dice, initiative, online players.

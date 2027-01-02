@@ -73,6 +73,11 @@ fn redo(app: AppHandle, state: Shared<Editor>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn forget_history(state: Shared<Editor>) {
+    state.lock().unwrap().forget_history();
+}
+
+#[tauri::command]
 fn set_layer_view(view: LayerView, app: AppHandle, state: Shared<Editor>) -> Result<(), String> {
     let mut editor = state.lock().unwrap();
     let layer = editor.map.layer_mut(view.layer).ok_or("unknown layer")?;
@@ -489,6 +494,7 @@ pub fn run() {
             apply,
             undo,
             redo,
+            forget_history,
             set_layer_view,
             maps_dir,
             set_maps_dir,

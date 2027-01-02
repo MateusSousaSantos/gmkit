@@ -6,6 +6,7 @@ import type { MapMirror } from "../map/mirror";
 import { VariantsDialog } from "../tabs/Variants";
 import { Cut } from "./Fields";
 import { Menu } from "./Menu";
+import { useReadOnly } from "./readOnly";
 import { handoutList, handoutName, kindOf, pickHandouts } from "./handouts";
 
 type Run = (p: Promise<unknown>) => void;
@@ -174,15 +175,19 @@ export function HandoutsRow({ mirror, files, onChange, run }: LinksProps) {
   // Picking a file takes a while: what is linked by then counts.
   const latest = useRef({ files, onChange });
   latest.current = { files, onChange };
+  const readOnly = useReadOnly();
+  if (readOnly && !files.length) return null;
   return (
     <tbody className="handouts">
       <tr>
         <td className="name">Handouts</td>
         <td colSpan={2}>
           <HandoutLinks mirror={mirror} files={files} onChange={onChange} run={run} />
-          <button className="text-button" aria-haspopup="menu" onClick={() => setAdding(true)}>
-            + Handout
-          </button>
+          {!readOnly && (
+            <button className="text-button" aria-haspopup="menu" onClick={() => setAdding(true)}>
+              + Handout
+            </button>
+          )}
           {adding && (
             <HandoutMenu
               mirror={mirror}

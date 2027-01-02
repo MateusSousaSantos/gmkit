@@ -4,12 +4,15 @@ import { api } from "../map/api";
 import type { MapMirror } from "../map/mirror";
 import type { MapSettings, Precip, Weather } from "../map/types";
 import { CheckButton } from "../CheckButton";
+import { LooksSection } from "./LooksSection";
 import { WindDial } from "./WindDial";
 import { ShadowDial } from "./ShadowDial";
 import { TimeBar, isNight, skyAt } from "./TimeBar";
 
 interface Props {
   mirror: MapMirror;
+  /** In Edit, without Looks; in Play, without what makes the map rather than the moment (design/play.md). */
+  mode?: "edit" | "play";
   run(p: Promise<unknown>): void;
 }
 
@@ -18,7 +21,7 @@ interface Props {
  * weather (design/weather.md).
  * The sidebar's Config tab, so the map stays in view while settings change (design/editor-tools.md).
  */
-export function ConfigTab({ mirror, run }: Props) {
+export function ConfigTab({ mirror, mode, run }: Props) {
   const [settings, setSettings] = useState(mirror.settings);
   const [colorsOpen, setColorsOpen] = useState(false);
   // Last value Rust accepted; a rejected edit puts the preview back to it.
@@ -100,49 +103,55 @@ export function ConfigTab({ mirror, run }: Props) {
 
   return (
     <div className="dialog docked" aria-label="Map settings">
-      <section>
-        <h2>General</h2>
-        <label className="field">
-          <span className="prop">Name</span>
-          <input
-            key={settings.name}
-            defaultValue={settings.name}
-            onBlur={(e) => {
-              if (e.target.value.trim()) commit({ ...settings, name: e.target.value });
-              else e.target.value = settings.name;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") e.currentTarget.value = settings.name;
-              if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
-            }}
-          />
-        </label>
-        <div className="field" title="Seeds the noise pattern and which variant each tile gets">
-          <span className="prop">Seed</span>
-          <code>{settings.seed}</code>
-          <button onClick={reroll}>
-            <Dices size={14} /> Reroll
-          </button>
-        </div>
-      </section>
+      {mode !== "edit" && <LooksSection mirror={mirror} settings={settings} onPick={(set) => commit({ ...settings, ...set })} run={run} />}
 
-      <section>
-        <h2>Tile variety</h2>
-        <label className="field" title="Strength of the soft color patches on terrain layers">
-          <span className="prop">Noise</span>
-          {/* Moves preview live; release commits one undoable EditMap. */}
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={noise}
-            onChange={(e) => preview({ ...settings, variation: Number(e.target.value) / 100 })}
-            onPointerUp={() => commit(mirror.settings)}
-            onKeyUp={() => commit(mirror.settings)}
-          />
-          <span className="value">{noise}%</span>
-        </label>
-      </section>
+      {mode !== "play" && (
+        <>
+          <section>
+            <h2>General</h2>
+            <label className="field">
+              <span className="prop">Name</span>
+              <input
+                key={settings.name}
+                defaultValue={settings.name}
+                onBlur={(e) => {
+                  if (e.target.value.trim()) commit({ ...settings, name: e.target.value });
+                  else e.target.value = settings.name;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") e.currentTarget.value = settings.name;
+                  if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+                }}
+              />
+            </label>
+            <div className="field" title="Seeds the noise pattern and which variant each tile gets">
+              <span className="prop">Seed</span>
+              <code>{settings.seed}</code>
+              <button onClick={reroll}>
+                <Dices size={14} /> Reroll
+              </button>
+            </div>
+          </section>
+
+          <section>
+            <h2>Tile variety</h2>
+            <label className="field" title="Strength of the soft color patches on terrain layers">
+              <span className="prop">Noise</span>
+              {/* Moves preview live; release commits one undoable EditMap. */}
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={noise}
+                onChange={(e) => preview({ ...settings, variation: Number(e.target.value) / 100 })}
+                onPointerUp={() => commit(mirror.settings)}
+                onKeyUp={() => commit(mirror.settings)}
+              />
+              <span className="value">{noise}%</span>
+            </label>
+          </section>
+        </>
+      )}
 
       <section>
         <h2>Time of day</h2>
@@ -151,15 +160,17 @@ export function ConfigTab({ mirror, run }: Props) {
         </div>
       </section>
 
-      <section>
-        <h2>Shadows</h2>
-        <ShadowDial
-          time={settings.time}
-          north={settings.north}
-          onPreview={(north) => preview({ ...settings, north })}
-          onCommit={(north) => commit({ ...settings, north })}
-        />
-      </section>
+      {mode !== "play" && (
+        <section>
+          <h2>Shadows</h2>
+          <ShadowDial
+            time={settings.time}
+            north={settings.north}
+            onPreview={(north) => preview({ ...settings, north })}
+            onCommit={(north) => commit({ ...settings, north })}
+          />
+        </section>
+      )}
 
       <section>
         <div className="section-head">

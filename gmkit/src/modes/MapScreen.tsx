@@ -10,6 +10,9 @@ import type { OpenMap } from "./openMap";
 import { useMapKeys } from "./useMapKeys";
 import "../App.css";
 
+/** In a mode used at the table, a change is saved this long after the last one, ms. */
+const AUTOSAVE = 500;
+
 interface Props {
   /** Id of the mode it opens in; the first one if left out. */
   mode?: string;
@@ -44,6 +47,32 @@ export function MapScreen({ mode: first, back, onBack }: Props) {
   const openMap = useMemo<OpenMap>(() => ({ mirror, view, camera, picture, states: new Map(), run, setStatus }), [mirror, run]);
   const topBar = useCallback((node: ReactNode) => items && createPortal(node, items), [items]);
 
+  const autosave = useRef<number | null>(null);
+  useEffect(() => {
+    if (!mode.live) return;
+    const fail = (e: unknown) => setStatus(String(e));
+    // Undo in another mode must not walk a token back, nor undo here unbuild the map.
+    const forget = () => void api.settled().then(api.forgetHistory).catch(fail);
+    const saveNow = () => {
+      if (autosave.current !== null) clearTimeout(autosave.current);
+      autosave.current = null;
+      void api.save().catch(fail);
+    };
+    const off = mirror.subscribe({
+      applied: () => {
+        if (autosave.current !== null) clearTimeout(autosave.current);
+        autosave.current = window.setTimeout(saveNow, AUTOSAVE);
+      },
+    });
+    forget();
+    return () => {
+      off();
+      forget();
+      // Leaving the map has saved it.
+      if (autosave.current !== null) saveNow();
+    };
+  }, [mode, mirror]);
+
   // Saves map.ron, then the gallery picture (design/home.md).
   const save = async () => {
     // A field still being typed in commits when it loses focus.
@@ -51,6 +80,8 @@ export function MapScreen({ mode: first, back, onBack }: Props) {
     await api.settled();
     // The board has no map canvas: the last one left its picture.
     const thumb = await (view.current?.thumbnail() ?? picture.current);
+    if (autosave.current !== null) clearTimeout(autosave.current);
+    autosave.current = null;
     await api.save();
     // None was taken if the map closed before its art came: the saved one stays.
     if (view.current || picture.current) await api.saveThumbnail(thumb?.png ?? null);
@@ -71,7 +102,7 @@ export function MapScreen({ mode: first, back, onBack }: Props) {
         </button>
         <span className="divider" />
         <nav className="modes" aria-label="Mode">
-          {MODES.map((m) => (
+          {MODES.filter((m) => !m.live || back === "Session").map((m) => (
             <button
               key={m.id}
               className={`icon ${m === mode ? "on" : ""}`}

@@ -977,12 +977,17 @@ button.look-button:hover:not(:disabled) {
   height: 32px;
 }
 
-/* The button beside the selected object; canvas/ObjectButton.tsx moves it. */
-button.object-button {
+/* The buttons beside the selected object; canvas/ObjectButton.tsx moves them. */
+.object-buttons {
   position: absolute;
   top: 0;
   left: 0;
   z-index: 1;
+  display: grid;
+  gap: 4px;
+}
+
+button.object-button {
   display: grid;
   place-items: center;
   width: 28px;
@@ -992,6 +997,10 @@ button.object-button {
   border: 1px solid #5a5f6b;
   border-radius: 6px;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+}
+
+button.object-button.lit {
+  color: #ffcf70;
 }
 
 button.object-button:hover {
@@ -1597,4 +1606,61 @@ button.cell-tool.erase.on {
 
 .topbar .modes button.on {
   color: #e6e6e6;
+}
+
+/* Looks in the Config tab (tabs/LooksSection.tsx). */
+.map-looks {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.map-looks li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.map-looks li:hover {
+  background: #2c2f36;
+}
+
+.map-looks li.on {
+  background: #3a4a66;
+  cursor: default;
+}
+
+.map-looks i {
+  flex: none;
+  width: 28px;
+  height: 16px;
+}
+
+.map-looks .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-looks small {
+  margin-left: 6px;
+  color: #8b8f98;
+}
+
+.map-looks .on small {
+  color: #c0c8da;
+}
+
+.map-looks input {
+  flex: 1;
+  min-width: 0;
+}
+
+.map-looks li:not(:hover) .icon {
+  opacity: 0;
 }

@@ -5,13 +5,14 @@ import { MapThumb } from "../home/MapThumb";
 import { savedAgo } from "../home/thumbnail";
 import type { SessionMap } from "../map/api";
 import { Menu } from "../prepare/Menu";
+import type { MapModeId } from "./SessionScreen";
 
 interface Props {
   maps: SessionMap[];
   selected: number | null;
   onSelect(id: number): void;
   onAdd(): void;
-  onOpen(map: SessionMap, mode: "edit" | "prepare"): void;
+  onOpen(map: SessionMap, mode: MapModeId): void;
   onRename(map: SessionMap, name: string): void;
   onRemove(map: SessionMap): void;
   /** Copies the board made in Prepare. */
@@ -113,7 +114,7 @@ export function MapsTab({ maps, selected, onSelect, onAdd, onOpen, onRename, onR
               </div>
               {on && (
                 <div className="session-actions">
-                  <button disabled title="Coming later: play this map">
+                  <button title="Run the game on this map" onClick={() => onOpen(m, "play")}>
                     <Play size={15} />
                     <span>Play</span>
                   </button>

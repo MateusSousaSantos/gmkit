@@ -6,6 +6,7 @@ import type { Character, CharacterId, SessionCardOf } from "../map/types";
 import { TokenCard } from "../prepare/TokenCard";
 import { TokenFace } from "../prepare/TokenFace";
 import { onBoard } from "./edits";
+import { PoolCount } from "./sheet/PlayerStats";
 import type { SessionStore } from "./store";
 
 interface Props {
@@ -50,12 +51,8 @@ export function CharactersTab({ store, selected, onSelect, onOpenSheet, onPress,
       {!onBoard(store.data, { Character: c.id }) && <span className="tag not-placed">not on the board</span>}
       {c.kind === "Pc" && c.sheet ? (
         <>
-          <span className="pool-count">
-            PV <b>{c.sheet.pv.now}</b>/{c.sheet.pv.max}
-          </span>
-          <span className="pool-count">
-            PD <b>{c.sheet.pd.now}</b>/{c.sheet.pd.max}
-          </span>
+          <PoolCount name="PV" pool={c.sheet.pv} />
+          <PoolCount name="PD" pool={c.sheet.pd} />
         </>
       ) : (
         c.on !== null && <span className="tag">{store.map(c.on)?.name}</span>

@@ -62,4 +62,4 @@ Code: `canvas/trees.ts` (`TreePass`: meshes, shaders), `map/trees.ts` (placement
 
 ## Later
 
-Crowns opening in a circle around tokens (needs tokens, [play-mode.md](play-mode.md)); trunks that block light near a lamp.
+Crowns opening in a circle around tokens (needs tokens, [play.md](play.md)); trunks that block light near a lamp.

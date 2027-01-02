@@ -38,6 +38,8 @@ Settings live in the sidebar's Config tab ([editor-tools.md](editor-tools.md#sid
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | A sidebar tab instead of a centered modal | The whole map stays visible, so time of day, light and noise changes are seen as they're made. |
 
+Prepare and Play also have **Looks**: the time, colors and weather of a moment, saved under a name. Play hides what makes the map rather than the moment: name, seed, noise and shadow direction ([play.md](play.md)).
+
 ```
 Config tab
 General

@@ -40,40 +40,6 @@
   color: #fff;
 }
 
-.of-player .pools {
-  padding: 7px 8px 6px;
-  background: #0f1013;
-}
-
-.of-player .counter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  font-size: 14px;
-}
-
-.of-player .counter + .counter {
-  padding-top: 0;
-}
-
-.of-player .boxes {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.of-player .boxes button {
-  width: 19px;
-  height: 19px;
-  background: none;
-}
-
-.of-player .boxes .full {
-  background: var(--light);
-  border-color: var(--light);
-}
-
 .board-card .map-picture {
   display: grid;
   place-items: center;
@@ -95,18 +61,6 @@
 
 .session-characters .area-row {
   min-height: 38px;
-}
-
-.session-characters .pool-count {
-  flex: none;
-  min-width: 58px;
-  font-size: 12px;
-  text-align: right;
-  color: #8b8f98;
-}
-
-.session-characters .pool-count b {
-  color: #fff;
 }
 
 .app.session .handouts-tab section {

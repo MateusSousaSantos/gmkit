@@ -59,7 +59,7 @@ flowchart LR
 | [layers-ui.md](layers-ui.md) | Layers panel: cards, drag reorder, opacity, lock, rename |
 | [hierarchy.md](hierarchy.md) | Map objects (props, lights, props with lights) and the layer tree, prop shadows |
 | [rendering.md](rendering.md) | Pixi scene graph, chunk culling, camera |
-| [lighting.md](lighting.md) | Sun and sky, lights, banded light pass, shadows, light editing; play mode TBD |
+| [lighting.md](lighting.md) | Sun and sky, lights, banded light pass, shadows, light editing |
 | [normal-maps.md](normal-maps.md) | Prop normal maps: art convention, normal buffer, shading |
 | [particles.md](particles.md) | Placed particle effects (embers, smoke, fireflies…): presets, emitter part, rendering |
 | [weather.md](weather.md) | Map-wide rain, snow, fog and wind |
@@ -74,5 +74,5 @@ flowchart LR
 | [tokens.md](tokens.md) | PCs and NPCs prepared on a map: picture, light, effect, description, placing |
 | [session.md](session.md) | Sessions: a game's own maps, players, handouts and board |
 | [sheets.md](sheets.md) | Players' character sheets (fichas) |
-| [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |
+| [play.md](play.md) | Play: the GM's side, the player screen, sight, live settings |
 | [networking.md](networking.md) | Second screen window, local server, join flow |

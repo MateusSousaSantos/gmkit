@@ -341,7 +341,7 @@ export function EditScreen({ openMap, topBar }: ModeProps) {
           </div>
 
           <div className="tab" hidden={tab !== "config"}>
-            <ConfigTab mirror={mirror} run={run} />
+            <ConfigTab mirror={mirror} mode="edit" run={run} />
           </div>
         </div>
       </aside>

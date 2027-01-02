@@ -45,7 +45,7 @@ flowchart TD
 | Rust clamps scale to 0.25–8× and light radii to 60 tiles | Keeps values usable; the same limits apply to manifest lights. |
 | `Vec` order is draw order (no `z` field) | Same rule as layers. Lights ignore it; they add up in the light pass. |
 | Named `MapObject` (TS and Rust) | `Object` shadows the JS global. |
-| Tokens stay separate (play-mode.md) but reuse `ObjLight` | They have owners, vision and their own undo history; a token carrying a torch uses the same light part. |
+| Tokens stay separate ([tokens.md](tokens.md)) but reuse `ObjLight` | They stand over every layer and carry a ficha; a token carrying a torch uses the same light part. |
 
 ## Library defaults
 
@@ -62,7 +62,7 @@ Props come from the library's prop manifests ([library.md](library.md#prop-manif
 | `EditObject { layer, old: Option<MapObject>, new: Option<MapObject> }` | `EditLight`, planned `AddProp`/`RemoveProp`/`MoveProp` | Add, change, delete; same shape as today's `EditLight`. Rust assigns the id on add. |
 | `MoveObject { from_layer, from, to_layer, to }` | planned `z` edits | Drag in the hierarchy, within a layer or to another; keeps the id. `to` counts in the list after the removal. |
 
-`EditObject` carries the list index, so undoing a delete puts the object back at its place in the draw order. Erasing cells removes objects whose `pos` is on them, but not bare points. Locked layers reject both commands, except edits that only write about the map: a bare point, or an object's name and point ([prepare.md](prepare.md)).
+`EditObject` carries the list index, so undoing a delete puts the object back at its place in the draw order. Erasing cells removes objects whose `pos` is on them, but not bare points. Locked layers reject both commands, except edits that only write about the map: a bare point, or an object's name and point ([prepare.md](prepare.md)); and except switching a light or effect on or off ([play.md](play.md)).
 
 ## Hierarchy panel
 
@@ -126,7 +126,7 @@ A prop with `blocks_light` stops light at its outline: the convex hull of its im
 | Props standing on one another (a center inside the other's outline) don't shade each other, and one that doesn't block light is lit like the blocking prop it stands on | A plate on a table is as lit as the table. A rug under a bed is floor. |
 | A light ignores its own object's outline and any outline it stands inside | A brazier lights the room instead of being boxed in by itself. |
 | Default from the manifest (`castsShadows`, default on, per category or prop); toggled per object in the inspector (Sprite section, "Blocks light") | Most props stand on the floor; flat ones like rugs opt out. Each placed prop can still change it. |
-| Outlines live in TS next to the textures, not in Rust's light edges | Rust doesn't decode prop images; play-mode vision may move it to Rust later. |
+| Outlines live in TS next to the textures, not in Rust's light edges | Rust doesn't decode prop images; Props don't stop sight either ([play.md](play.md)). |
 | Hidden props block light in the editor too | Same as hidden lights: the editor previews the map as built. |
 | Hidden props draw see-through in the editor; a hidden light's icon is hollow | The GM sees what players won't. |
 

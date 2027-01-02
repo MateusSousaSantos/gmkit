@@ -45,11 +45,11 @@ export function cardForNew({ board, characters }: SessionData, c: Character): Se
 }
 
 /** Empties the boxes of every ability, as the rules do when a scene ends. */
-export const endScene = (characters: Character[]): SessionCommand[] =>
+export const endScene = (characters: Character[]): { old: Character; new: Character }[] =>
   characters.flatMap((old) => {
     if (!old.sheet?.abilities.some((a) => a.counter?.now)) return [];
     const abilities = old.sheet.abilities.map((a) => (a.counter ? { ...a, counter: { ...a.counter, now: 0 } } : a));
-    return [{ type: "EditCharacter", old, new: { ...old, sheet: { ...old.sheet, abilities } } } as const];
+    return [{ old, new: { ...old, sheet: { ...old.sheet, abilities } } }];
   });
 
 /** A handout on the board; undefined once its map lost it. */

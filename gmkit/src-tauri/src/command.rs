@@ -1,7 +1,7 @@
 //! Every map change is a `Command`. See design/commands.md.
 
 use crate::board::{self, Card, Line};
-use crate::map::{Ambient, Area, AreaId, ChallengeKind, Character, EdgeCoord, EdgeWall, Handout, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, ObjLight, ObjParticles, Opening, PICTURE_ZOOM, PlantType, PlantTypeId, Side, SlotCoord, TOKEN_SIZES, Terrain, TerrainId, TileCoord, ToolSetup};
+use crate::map::{Ambient, Area, AreaId, ChallengeKind, Character, EdgeCoord, EdgeWall, Handout, Layer, LayerId, Look, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, ObjLight, ObjParticles, Opening, PICTURE_ZOOM, PlantType, PlantTypeId, Side, SlotCoord, TOKEN_SIZES, Terrain, TerrainId, TileCoord, ToolSetup, Weather};
 use crate::sheet::Sheet;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -87,6 +87,8 @@ pub enum Command {
     /// Adds (`old: None`), changes, places, moves or deletes (`new: None`) a PC or NPC (design/tokens.md).
     /// Its picture's file stays, so undo brings it back.
     EditCharacter { old: Option<Character>, new: Option<Character> },
+    /// Adds (`old: None`), changes or deletes (`new: None`) a look (design/play.md, Looks).
+    EditLook { old: Option<Look>, new: Option<Look> },
     /// Puts a card on the board (`old: None`), changes it or takes it off (`new: None`) (design/board.md).
     EditCard { old: Option<Card>, new: Option<Card> },
     /// Draws, changes or removes a line on the board.
@@ -156,9 +158,6 @@ impl Command {
             }
             Self::PaintEdges { layer, edges } => {
                 let target = map.layer(layer).ok_or("unknown layer")?;
-                if target.locked {
-                    return Err("layer is locked".into());
-                }
                 let mut index: HashMap<EdgeCoord, usize> = HashMap::new();
                 let mut merged: Vec<EdgeChange> = Vec::with_capacity(edges.len());
                 for EdgeChange { edge, mut new, .. } in edges {
@@ -177,6 +176,9 @@ impl Command {
                 merged.retain(|e| e.old != e.new);
                 if merged.is_empty() {
                     return Ok(None);
+                }
+                if target.locked && !merged.iter().all(only_turns) {
+                    return Err("layer is locked".into());
                 }
                 Self::PaintEdges { layer, edges: merged }
             }
@@ -257,14 +259,7 @@ impl Command {
                 new.sun &= 0xffffff;
                 new.barrier_color &= 0xffffff;
                 new.sun_level = new.sun_level.clamp(0.0, 1.0);
-                let w = &mut new.weather;
-                if ![w.amount, w.fog, w.wind, w.wind_dir].iter().all(|v| v.is_finite()) {
-                    return Err("weather has a bad value".into());
-                }
-                w.amount = w.amount.clamp(0.0, 1.0);
-                w.fog = w.fog.clamp(0.0, 1.0);
-                w.wind = w.wind.clamp(0.0, 1.0);
-                w.wind_dir = w.wind_dir.rem_euclid(360.0);
+                clean_weather(&mut new.weather)?;
                 if map.settings == new {
                     return Ok(None);
                 }
@@ -274,7 +269,7 @@ impl Command {
                 let target = map.layer(layer).ok_or("unknown layer")?;
                 let mut new = new.map(clean_object).transpose()?;
                 let current = old.as_ref().and_then(|o| target.object_index(o.id)).map(|i| &target.objects[i]);
-                if target.locked && !only_describes(current, new.as_ref()) {
+                if target.locked && !only_uses(current, new.as_ref()) {
                     return Err("layer is locked".into());
                 }
                 if let Some(p) = new.as_mut().and_then(|o| o.point.as_mut()).filter(|p| p.number == 0) {
@@ -458,6 +453,14 @@ impl Command {
                 }
                 Self::EditCharacter { old, new }
             }
+            Self::EditLook { old, new } => {
+                let new = new.map(clean_look).transpose()?;
+                let old = swap_by_id(old, new.as_ref(), |l| l.id, |id| map.looks.iter().find(|l| l.id == id))?;
+                if old == new {
+                    return Ok(None);
+                }
+                Self::EditLook { old, new }
+            }
             Self::EditCard { old, new } => {
                 let new = new.map(|c| board::clean_card(map, c)).transpose()?;
                 let old = swap_by_id(old, new.as_ref(), |c| c.id, |id| map.board.card(id))?;
@@ -564,6 +567,7 @@ impl Command {
                 (None, None) => {}
             },
             Self::EditCharacter { old, new } => put(&mut map.characters, old, new, |c| c.id),
+            Self::EditLook { old, new } => put(&mut map.looks, old, new, |l| l.id),
             Self::EditCard { old, new } => put(&mut map.board.cards, old, new, |c| c.id),
             Self::EditLine { old, new } => put(&mut map.board.lines, old, new, |l| l.id),
         }
@@ -596,6 +600,7 @@ impl Command {
             },
             Self::EditHandout { old, new } => Self::EditHandout { old: new, new: old },
             Self::EditCharacter { old, new } => Self::EditCharacter { old: new, new: old },
+            Self::EditLook { old, new } => Self::EditLook { old: new, new: old },
             Self::EditCard { old, new } => Self::EditCard { old: new, new: old },
             Self::EditLine { old, new } => Self::EditLine { old: new, new: old },
             Self::PaintPlayArea { cells } => Self::PaintPlayArea {
@@ -638,6 +643,35 @@ fn clean_opening(o: Opening, edge: EdgeCoord, layer: &Layer) -> Result<Opening, 
         Motion::Slide => (true, false, true),
     };
     Ok(Opening { ty: o.ty, hinge_end: hinged && o.hinge_end, outward: turns && o.outward, open: if opens { o.open.min(MAX_OPEN) } else { 0 } })
+}
+
+fn clean_weather(w: &mut Weather) -> Result<(), String> {
+    if ![w.amount, w.fog, w.wind, w.wind_dir].iter().all(|v| v.is_finite()) {
+        return Err("weather has a bad value".into());
+    }
+    w.amount = w.amount.clamp(0.0, 1.0);
+    w.fog = w.fog.clamp(0.0, 1.0);
+    w.wind = w.wind.clamp(0.0, 1.0);
+    w.wind_dir = w.wind_dir.rem_euclid(360.0);
+    Ok(())
+}
+
+fn clean_look(mut l: Look) -> Result<Look, String> {
+    l.name = l.name.trim().to_owned();
+    if l.name.is_empty() {
+        return Err("a look needs a name".into());
+    }
+    let m = &mut l.set;
+    if ![m.time, m.sun_level, m.ambient_level].iter().all(|v| v.is_finite()) {
+        return Err("look has a bad value".into());
+    }
+    m.time = m.time.clamp(0.0, 24.0);
+    m.sun &= 0xffffff;
+    m.sun_level = m.sun_level.clamp(0.0, 1.0);
+    m.ambient &= 0xffffff;
+    m.ambient_level = m.ambient_level.clamp(0.0, 1.0);
+    clean_weather(&mut m.weather)?;
+    Ok(l)
 }
 
 fn clean_light(l: &mut ObjLight) -> Result<(), String> {
@@ -758,13 +792,29 @@ fn unlink_handout(map: &Map, file: &str) -> Vec<Command> {
     objects.chain(areas).collect()
 }
 
-/// Whether an object edit only writes about the map: a bare point, or an object whose name and point alone
-/// change. A layer's lock allows it (design/prepare.md).
-fn only_describes(old: Option<&MapObject>, new: Option<&MapObject>) -> bool {
+/// Whether an object edit only uses the map and doesn't build it: a bare point, or an object whose name or point
+/// changes, or whose light or effect is switched on or off. A layer's lock allows it (design/prepare.md, design/play.md).
+fn only_uses(old: Option<&MapObject>, new: Option<&MapObject>) -> bool {
     match (old, new) {
-        (Some(o), Some(n)) if !o.bare_point() => *o == MapObject { name: o.name.clone(), point: o.point.clone(), ..n.clone() },
+        (Some(o), Some(n)) if !o.bare_point() => {
+            let mut same = MapObject { name: o.name.clone(), point: o.point.clone(), ..n.clone() };
+            if let (Some(a), Some(b)) = (&mut same.light, &o.light) {
+                a.on = b.on;
+            }
+            if let (Some(a), Some(b)) = (&mut same.particles, &o.particles) {
+                a.on = b.on;
+            }
+            *o == same
+        }
         _ => [old, new].into_iter().flatten().all(MapObject::bare_point),
     }
+}
+
+/// Whether a wall edit only opens or shuts a door, which a layer's lock allows too.
+fn only_turns(e: &EdgeChange) -> bool {
+    let (Some(old), Some(new)) = (e.old, e.new) else { return false };
+    let (Some(from), Some(to)) = (old.opening, new.opening) else { return false };
+    new == EdgeWall { opening: Some(Opening { open: to.open, outward: to.outward, ..from }), ..old }
 }
 
 /// One change per place, with what grows there now as `old`; places that stay the same are dropped.

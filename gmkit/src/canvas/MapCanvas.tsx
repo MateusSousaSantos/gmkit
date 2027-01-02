@@ -46,8 +46,11 @@ export interface Brush {
 
 /** PCs and NPCs on the map, in modes that work with them (design/tokens.md). */
 export interface TokenInput {
-  selected: CharacterId | null;
-  onSelect(id: CharacterId): void;
+  selected: CharacterId[];
+  /** `add`: it joins the others, or leaves them. */
+  onSelect(id: CharacterId, add: boolean): void;
+  /** Shift + click selects several, which then move together. */
+  several?: boolean;
   snap: boolean;
   /** The one being dragged in from the list; dropping it on the map places it there. */
   placing: CharacterId | null;
@@ -103,6 +106,11 @@ interface Props {
   onStatus(message: string): void;
   /** How points of interest are marked (design/prepare.md). */
   points?: PointStyle;
+  /** At the table (design/play.md): doors on locked layers open too, and opening one keeps the selection. */
+  playing?: boolean;
+  /** Whether the selected object's light or effect is on; it then gets a switch beside it. */
+  lit?: boolean;
+  onSwitch?(): void;
   /** Left out: tokens are not shown. */
   tokens?: TokenInput;
   /** The camera starts here, and is left here for the next mode (design/modes.md). */
@@ -133,7 +141,7 @@ const paintsBarrier = (b: Brush) => b.target === "barrier" && b.shape !== "none"
 
 /** Hosts the Pixi app and turns pointer input into camera moves and paint strokes. */
 export function MapCanvas(props: Props) {
-  const { mirror, brush, showEdges = false, showAreas = false, outlineAreas = false, points = "small", showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, roofs, showBarrier, crowns, optionsFor, optionsOpen, onToggleOptions, tokens } = props;
+  const { mirror, brush, showEdges = false, showAreas = false, outlineAreas = false, points = "small", showGrid, lighting, effects, selectedObject, onSelectObject, placing, onPlaceEnd, roofs, showBarrier, crowns, optionsFor, optionsOpen, onToggleOptions, lit, onSwitch, tokens } = props;
   const propsRef = useRef(props);
   propsRef.current = props;
   const host = useRef<HTMLDivElement>(null);
@@ -185,7 +193,7 @@ export function MapCanvas(props: Props) {
         v.setSelectedObject(selectedRef.current);
         v.setPointStyle(points);
         v.setTokens(!!propsRef.current.tokens);
-        v.setSelectedToken(propsRef.current.tokens?.selected ?? null);
+        v.setSelectedTokens(propsRef.current.tokens?.selected ?? []);
         const camera = propsRef.current.cameraRef;
         if (camera?.current) v.setCamera(camera.current);
         const input = attachInput(
@@ -203,6 +211,7 @@ export function MapCanvas(props: Props) {
           (id) => propsRef.current.onDetectArea?.(id),
           (msg) => propsRef.current.onStatus(msg),
           () => propsRef.current.tokens,
+          () => !!propsRef.current.playing,
         );
         v.setAreaOverlay(propsRef.current.showAreas ?? false, propsRef.current.brush.area, !propsRef.current.outlineAreas);
         v.setRoofs(propsRef.current.roofs);
@@ -242,7 +251,8 @@ export function MapCanvas(props: Props) {
   useEffect(() => view.current?.setEffects(effects), [effects]);
   useEffect(() => view.current?.setCrowns(crowns), [crowns]);
   useEffect(() => view.current?.setSelectedObject(selectedObject), [selectedObject]);
-  useEffect(() => view.current?.setSelectedToken(tokens?.selected ?? null), [tokens?.selected]);
+  const selectedTokens = tokens?.selected.join();
+  useEffect(() => view.current?.setSelectedTokens(propsRef.current.tokens?.selected ?? []), [selectedTokens]);
   useEffect(() => updateCursor.current?.(), [brush.shape, brush.layer, brush.target, brush.area, brush.erase]);
   useEffect(() => view.current?.setAreaOverlay(showAreas, brush.area, !outlineAreas), [showAreas, brush.area, outlineAreas]);
   useEffect(() => view.current?.setRoofs(roofs), [roofs]);
@@ -291,7 +301,7 @@ export function MapCanvas(props: Props) {
 
   return (
     <div ref={host} className="map-canvas">
-      {optionsFor !== null && <ObjectButton view={view} id={optionsFor} open={optionsOpen} onToggle={onToggleOptions} />}
+      {optionsFor !== null && <ObjectButton view={view} id={optionsFor} open={optionsOpen} onToggle={onToggleOptions} lit={lit} onSwitch={onSwitch} />}
     </div>
   );
 }
@@ -332,6 +342,7 @@ function attachInput(
   onDetectArea: (id: AreaId) => void,
   onStatus: (message: string) => void,
   getTokens: () => TokenInput | undefined,
+  playing: () => boolean,
 ) {
   let spaceHeld = false;
   let panning = false;
@@ -390,8 +401,8 @@ function attachInput(
   /** Moving an object (`grab`: pointer minus its position), turning or scaling a prop by its handles,
    * or dragging one of its light's radius rings. */
   let objectDrag: { layer: LayerId; orig: MapObject; part: "move" | "rotate" | "scale" | "bright" | "dim" | "radius"; grab: [number, number]; moved: boolean } | null = null;
-  /** Moving a token, or dragging a radius ring of what it carries. */
-  let tokenDrag: { orig: Character; part: "move" | RingPart; grab: [number, number]; moved: boolean } | null = null;
+  /** Moving a token and the `others` selected with it, or dragging a radius ring of what it carries. */
+  let tokenDrag: { orig: Character; others: Character[]; part: "move" | RingPart; grab: [number, number]; moved: boolean } | null = null;
   /** Set after placing an object: the next object Rust adds gets selected. */
   let selectNextAdded = false;
   const objectIds = () => new Set(mirror.allObjects().map(({ object }) => object.id));
@@ -509,8 +520,8 @@ function attachInput(
 
   // Tokens (design/tokens.md).
   const selectedToken = () => {
-    const id = getTokens()?.selected ?? null;
-    const c = id === null ? undefined : mirror.character(id);
+    const ids = getTokens()?.selected ?? [];
+    const c = ids.length === 1 ? mirror.character(ids[0]) : undefined;
     return c?.at ? c : undefined;
   };
   /** The radius ring of what the selected token carries under the pointer. */
@@ -535,8 +546,14 @@ function attachInput(
     const token = hit ?? ring?.token;
     if (!token?.at) return false;
     const [x, y] = view.screenToWorld(e.offsetX, e.offsetY);
-    if (hit) tokens.onSelect(hit.id);
-    tokenDrag = { orig: token, part: ring?.part ?? "move", grab: [x - token.at[0], y - token.at[1]], moved: false };
+    const there = tokens.selected.includes(token.id);
+    const add = !!tokens.several && e.shiftKey;
+    // One of several that are selected takes them along; without a drag the click picks it alone (tokenUp).
+    if (hit && (add || !there)) tokens.onSelect(hit.id, add);
+    if (hit && add && there) return true;
+    const group = hit && (add || there) ? tokens.selected : [];
+    const others = group.flatMap((id) => (id === token.id ? [] : (mirror.character(id) ?? []))).filter((c) => c.at);
+    tokenDrag = { orig: token, others, part: ring?.part ?? "move", grab: [x - token.at[0], y - token.at[1]], moved: false };
     return true;
   };
 
@@ -550,7 +567,7 @@ function attachInput(
       canvas.style.cursor = hit ? "move" : "ew-resize";
       return true;
     }
-    const { orig, part, grab } = tokenDrag;
+    const { orig, others, part, grab } = tokenDrag;
     const cur = mirror.character(orig.id);
     if (!cur?.at) return true;
     const [x, y] = view.screenToWorld(e.offsetX, e.offsetY);
@@ -561,6 +578,11 @@ function attachInput(
       if (!tokenDrag.moved && Math.hypot(to[0] - orig.at![0], to[1] - orig.at![1]) < 0.12) return true;
       tokenDrag.moved = true;
       mirror.setCharacter(orig.id, { ...cur, at });
+      for (const o of others) {
+        const now = mirror.character(o.id);
+        const to: [number, number] = [o.at![0] + at[0] - orig.at![0], o.at![1] + at[1] - orig.at![1]];
+        if (now) mirror.setCharacter(o.id, { ...now, at: tokens.snap ? snapToken(o.size, to) : to });
+      }
       return true;
     }
     const resized = dragRing(tokenObject(cur), part, [x, y], tokens.snap);
@@ -569,11 +591,15 @@ function attachInput(
     return true;
   };
 
-  const tokenUp = () => {
-    const { orig, moved } = tokenDrag!;
+  const tokenUp = (e: PointerEvent) => {
+    const { orig, others, part, moved } = tokenDrag!;
     tokenDrag = null;
-    const cur = mirror.character(orig.id);
-    if (moved && cur) void mirror.saveCharacter(orig, cur).catch((err) => onStatus(String(err)));
+    if (!moved) return others.length && !e.shiftKey && part === "move" ? getTokens()?.onSelect(orig.id, false) : undefined;
+    const edits = [orig, ...others].flatMap((old) => {
+      const now = mirror.character(old.id);
+      return now ? [{ old, new: now }] : [];
+    });
+    void mirror.saveCharacters(edits).catch((err) => onStatus(String(err)));
   };
 
   /** Where a token dropped at a window point would stand, or null outside the map. */
@@ -796,10 +822,10 @@ function attachInput(
   const openingUnder = (layer: LayerMirror, at: [number, number]) =>
     openingAt((e) => mirror.getWall(layer, e), (ty) => layer.opening_types.find((t) => t.id === ty)?.motion, at);
 
-  /** The topmost door (not a window) under a position on a visible layer that isn't locked. */
-  const doorUnder = (at: [number, number]) => {
+  /** The topmost door (not a window) under a position on a visible layer, which the lock holds unless `locked`. */
+  const doorUnder = (at: [number, number], locked = playing()) => {
     for (const layer of [...mirror.layers].reverse()) {
-      if (!layer.visible || layer.locked) continue;
+      if (!layer.visible || (layer.locked && !locked)) continue;
       const hit = openingUnder(layer, at);
       const motion = hit && mirror.openingType(layer, hit.wall)?.motion;
       if (hit && motion && motion !== "fixed") return { layer, hit, motion };
@@ -904,7 +930,7 @@ function attachInput(
   const flipHinges = () => {
     const b = getBrush();
     if (!pointer || openingStroke || (b.target !== "openings" && b.shape !== "none")) return;
-    const found = doorUnder(pointer);
+    const found = doorUnder(pointer, false);
     if (!found || found.motion === "double") return;
     const { edge, wall } = found.hit;
     openingStroke = { layer: found.layer.id, edges: new Map(), last: pointer, erase: false };
@@ -996,7 +1022,7 @@ function attachInput(
     if (brush.shape === "none") {
       if (e.button !== 0) return;
       if (tokenDown(e)) return;
-      if (!view.objectAt(e.offsetX, e.offsetY) && doorDown(view.screenToWorld(e.offsetX, e.offsetY))) return onSelectObject(null);
+      if (!view.objectAt(e.offsetX, e.offsetY) && doorDown(view.screenToWorld(e.offsetX, e.offsetY))) return playing() ? undefined : onSelectObject(null);
       return objectDown(e);
     }
     // Any object can be selected; editing checks the object's own layer.
@@ -1144,7 +1170,7 @@ function attachInput(
     stroke.last = tile;
   };
 
-  const onUp = () => {
+  const onUp = (e: PointerEvent) => {
     if (panning) {
       panning = false;
       updateCursor();
@@ -1156,7 +1182,7 @@ function attachInput(
       return commitWalls();
     }
     if (openingStroke) return openingUp();
-    if (tokenDrag) return tokenUp();
+    if (tokenDrag) return tokenUp(e);
     if (objectDrag) return objectUp();
     if (plantStroke) return commitPlants();
     if (areaStroke) {
@@ -1211,7 +1237,7 @@ function attachInput(
   const listeners: [EventTarget, string, EventListener][] = [
     [canvas, "pointerdown", onDown as EventListener],
     [canvas, "pointermove", onMove as EventListener],
-    [canvas, "pointerup", onUp],
+    [canvas, "pointerup", onUp as EventListener],
     [
       canvas,
       "pointerleave",

@@ -133,7 +133,7 @@ A covered area's roof sits at wall height (1 tile). Its shadow is the area's cel
 | Player | Drawn except over open rooms and open buildings. |
 | GM in play mode | Drawn faded. |
 
-Hiding a roof when a token walks in waits for play mode and token vision ([play-mode.md](play-mode.md)).
+Hiding a roof when a token walks in comes with sight ([play.md](play.md)).
 
 ## Editor
 

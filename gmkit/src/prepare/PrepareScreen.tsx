@@ -186,7 +186,7 @@ export function PrepareScreen({ openMap }: ModeProps) {
             onToggleOptions={() => dispatch({ type: "options" })}
             placing={placing}
             onPlaceEnd={placeEnd}
-            tokens={{ selected: state.token, onSelect: (id) => dispatch({ type: "token", id }), snap: tokenSnap, placing: placingToken, onPlaceEnd: placeEnd }}
+            tokens={{ selected: state.token === null ? [] : [state.token], onSelect: (id) => dispatch({ type: "token", id }), snap: tokenSnap, placing: placingToken, onPlaceEnd: placeEnd }}
           />
           <div className="canvas-hint">
             {placing

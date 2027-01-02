@@ -1,6 +1,6 @@
 # Lighting
 
-The map is lit by one sun (or moon) whose light walls shadow, plus lights placed on layers. Everything renders as a banded light texture multiplied over the layers. This doc covers the editor; play mode (token vision, fog of war) is decided later.
+The map is lit by one sun (or moon) whose light walls shadow, plus lights placed on layers. Everything renders as a banded light texture multiplied over the layers. This doc covers the light; what players see of it is in [play.md](play.md).
 
 ## Model
 
@@ -160,6 +160,6 @@ Layers                         Lights
 
 The settings panel is the object inspector, shared with props and effects ([hierarchy.md](hierarchy.md#selection-and-tabs)); Hidden belongs to the object. Light icons always show in the editor; rings show for the selected light only. Neither is drawn in the player view. Drags and sliders preview in the mirror and commit one `EditObject` on release.
 
-## Play mode (to be decided)
+## In Play
 
-Token vision (line of sight and light, darkvision), lights carried by tokens, fog of war (visible / explored / unknown), what Rust strips from player data, and the GM's view during play.
+A lamp, or all lamps of an area, can be switched while playing. Line of sight, `dark_sight` and what players see of it all: [play.md](play.md).

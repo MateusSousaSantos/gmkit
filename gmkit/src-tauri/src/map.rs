@@ -894,6 +894,9 @@ pub struct Map {
     /// PCs and NPCs, on the map or not placed yet (design/tokens.md).
     #[serde(default)]
     pub characters: Vec<Character>,
+    /// Times, colors and weathers to go to in one click (design/play.md, Looks).
+    #[serde(default)]
+    pub looks: Vec<Look>,
     /// The GM's plan of the story (design/board.md). GM only.
     #[serde(default)]
     pub board: Board,
@@ -905,6 +908,29 @@ pub struct Handout {
     pub file: String,
     /// What the GM calls it.
     pub name: String,
+}
+
+/// Unique in the map; chosen by the view.
+pub type LookId = u32;
+
+/// A moment of the story, prepared: the part of `MapSettings` that changes during play (design/play.md, Looks).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    pub id: LookId,
+    pub name: String,
+    pub set: Moment,
+}
+
+/// The fields mean the same as in `MapSettings`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    pub time: f32,
+    pub custom_sky: bool,
+    pub sun: u32,
+    pub sun_level: f32,
+    pub ambient: u32,
+    pub ambient_level: f32,
+    pub weather: Weather,
 }
 
 /// Unique in the map; chosen by the view, like board ids (board.rs, `CardId`).
@@ -1011,6 +1037,7 @@ impl Map {
             play_area: HashMap::new(),
             handouts: Vec::new(),
             characters: Vec::new(),
+            looks: Vec::new(),
             board: Board::default(),
         }
     }

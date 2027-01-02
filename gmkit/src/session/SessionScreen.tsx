@@ -22,6 +22,9 @@ import "../App.css";
 import "../prepare/prepare.css";
 import "./session.css";
 
+/** The map mode a session opens a map in (modes/modes.ts). */
+export type MapModeId = "edit" | "prepare" | "play";
+
 interface Props {
   /** The session's folder. */
   dir: string;
@@ -29,7 +32,7 @@ interface Props {
   initial: number | null;
   onHome(): void;
   /** One of the session's maps was loaded into the editor. */
-  onOpenMap(id: number, mode: "edit" | "prepare"): void;
+  onOpenMap(id: number, mode: MapModeId): void;
 }
 
 /** Reads the session, then shows it. */
@@ -111,7 +114,7 @@ function OpenSession({ store, dir, initial, onHome, onOpenMap }: Props & { store
   const map = maps.find((m) => m.id === mapId) ?? maps[0];
   const nameOf = (o: MapObject) => objectName(o, o.sprite ? library[o.sprite]?.name : undefined, o.particles ? library[o.particles.effect]?.name : undefined);
 
-  const openMap = (m: SessionMap, mode: "edit" | "prepare") => {
+  const openMap = (m: SessionMap, mode: MapModeId) => {
     // A field still being typed in commits when it loses focus.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     run(
@@ -150,7 +153,7 @@ function OpenSession({ store, dir, initial, onHome, onOpenMap }: Props & { store
           className="icon end-scene"
           disabled={!scene.length}
           title={scene.length ? "Empties the boxes of every ability on every ficha (Ímpeto, Análise, once per scene)" : "No ability has boxes filled"}
-          onClick={() => run(store.apply(scene))}
+          onClick={() => run(store.apply(scene.map((e) => ({ type: "EditCharacter", ...e }))))}
         >
           <RotateCcw size={16} />
           <span>End scene</span>
@@ -246,7 +249,7 @@ function OpenSession({ store, dir, initial, onHome, onOpenMap }: Props & { store
           c?.sheet && (
             <SheetWindow
               key={id}
-              store={store}
+              cast={store}
               character={c}
               skills={skills}
               place={place}

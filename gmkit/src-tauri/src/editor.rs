@@ -115,6 +115,12 @@ impl Editor {
         Some(cmd)
     }
 
+    /// Starts an empty history: play and the other modes never undo each other's edits (design/play.md).
+    pub fn forget_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
     /// Writes `<dir>/map.ron` via a temp file and atomic rename.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         maps::write(&self.map, dir)
@@ -741,5 +747,48 @@ mod tests {
         ed.save(&dir).unwrap();
         ed.load(&dir).unwrap();
         assert_eq!(get(&ed).unwrap().open, 90, "saved");
+    }
+
+    #[test]
+    fn a_locked_layer_can_still_be_played_on() {
+        use crate::command::EdgeChange;
+        use crate::map::{EdgeCoord, EdgeWall, MapObject, ObjLight, Opening};
+        let mut ed = Editor::new(crate::map::test_terrains()).with_walls(crate::map::test_wall_types()).with_openings(crate::map::test_opening_types());
+        let shut = Opening { ty: 0, hinge_end: false, outward: false, open: 0 };
+        let set = |opening| Command::PaintEdges { layer: 1, edges: vec![EdgeChange { edge: EdgeCoord::top(2, 2), old: None, new: Some(EdgeWall { ty: 0, opening }) }] };
+        ed.apply(set(Some(shut))).unwrap();
+        ed.apply(Command::EditObject { layer: 1, index: 0, old: None, new: Some(torch()) }).unwrap();
+        ed.map.layers[0].locked = true;
+
+        ed.apply(set(Some(Opening { open: 90, outward: true, ..shut }))).expect("doors open");
+        assert!(ed.apply(set(Some(Opening { hinge_end: true, ..shut }))).is_err(), "hinges stay");
+        assert!(ed.apply(set(None)).is_err(), "doors stay");
+
+        let lit = ed.map.layers[0].objects[0].clone();
+        let light = lit.light.clone().unwrap();
+        let edit = |new: MapObject| Command::EditObject { layer: 1, index: 0, old: Some(lit.clone()), new: Some(new) };
+        ed.apply(edit(MapObject { light: Some(ObjLight { on: false, ..light.clone() }), ..lit.clone() })).expect("lamps switch off");
+        assert!(ed.apply(edit(MapObject { light: Some(ObjLight { dim: 2.0, ..light }), ..lit.clone() })).is_err(), "but are not changed");
+        assert!(ed.apply(edit(MapObject { light: None, ..lit.clone() })).is_err());
+    }
+
+    #[test]
+    fn looks_are_cleaned_saved_and_undone() {
+        use crate::map::{Look, Moment, Weather};
+        let set = Moment { time: 30.0, custom_sky: false, sun: 0xff123456, sun_level: 2.0, ambient: 0, ambient_level: 0.5, weather: Weather { fog: 3.0, ..Weather::default() } };
+        let look = |id, name: &str| Look { id, name: name.into(), set: set.clone() };
+        let mut ed = Editor::new(crate::map::test_terrains());
+        assert!(ed.apply(Command::EditLook { old: None, new: Some(look(1, " ")) }).is_err(), "needs a name");
+        ed.apply(Command::EditLook { old: None, new: Some(look(1, " Noite ")) }).unwrap();
+        assert!(ed.apply(Command::EditLook { old: None, new: Some(look(1, "Tarde")) }).is_err(), "id taken");
+        let saved = &ed.map.looks[0];
+        assert_eq!((saved.name.as_str(), saved.set.time, saved.set.sun, saved.set.sun_level, saved.set.weather.fog), ("Noite", 24.0, 0x123456, 1.0, 1.0));
+        let dir = std::env::temp_dir().join("gmkit-test-looks");
+        ed.save(&dir).unwrap();
+        assert_eq!(maps::read(&dir).unwrap().looks, ed.map.looks);
+        ed.undo();
+        assert!(ed.map.looks.is_empty());
+        ed.forget_history();
+        assert!(ed.redo().is_none(), "nothing left to bring back");
     }
 }

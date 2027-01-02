@@ -18,7 +18,7 @@ enum Command {
   EditHandout { old: Option<Handout>, new: Option<Handout> },  // prepare.md
   EditCharacter { old: Option<Character>, new: Option<Character> },  // tokens.md
   EditCard    { old: Option<Card>, new: Option<Card> }, EditLine { old: Option<Line>, new: Option<Line> },  // board.md
-  MoveToken   { id, from, to },                       // planned, play-mode.md
+  EditLook    { old: Option<Look>, new: Option<Look> },     // play.md
   Batch       { commands: Vec<Command> },   // e.g. erasing cells and the props on them as one step
 }
 fn apply(&self, map: &mut Map); fn revert(&self, map: &mut Map);
@@ -57,7 +57,7 @@ flowchart LR
 |---|---|
 | Undo is broadcast as the inverse command | Views only ever "apply"; they never need their own history. |
 | One history per map, cleared on load | Simple; matches user expectation for a single editor. |
-| Token moves in play mode go on a separate history | GM undoing a map edit must not rewind player positions. |
+| The history is emptied when Play starts and ends | Undoing a map edit must not walk a token back ([play.md](play.md)). |
 
 ## Open questions
 

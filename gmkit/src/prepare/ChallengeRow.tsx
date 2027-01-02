@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Challenge, ChallengeKind, Question } from "../map/types";
 import { EditText } from "./EditText";
 import { Cut, NumField, RuleButton } from "./Fields";
+import { useReadOnly } from "./readOnly";
 import { replace, without } from "./list";
 import { CHALLENGES, SECURITY, challengeName, risingDice } from "./rules";
 
@@ -37,6 +38,7 @@ export function ChallengeRow({ challenge, onChange, onRemove, focusKey }: Props)
 const plus3 = (dt: number | null) => (dt === null ? "" : ` (DT ${dt + 3})`);
 
 function KindFields({ kind, onChange }: { kind: ChallengeKind; onChange(kind: ChallengeKind): void }) {
+  const readOnly = useReadOnly();
   if (kind === "Balance") return null;
   if ("Lock" in kind) {
     const l = kind.Lock;
@@ -46,12 +48,12 @@ function KindFields({ kind, onChange }: { kind: ChallengeKind; onChange(kind: Ch
         <div className="fields">
           <b>Destrancar</b>
           <span className="dice">
-            <select aria-label="Number of dice" value={l.dice} onChange={(e) => set({ dice: Number(e.target.value) })}>
+            <select aria-label="Number of dice" disabled={readOnly} value={l.dice} onChange={(e) => set({ dice: Number(e.target.value) })}>
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
                 <option key={n}>{n}</option>
               ))}
             </select>
-            <select aria-label="Die" value={l.die} onChange={(e) => set({ die: Number(e.target.value) })}>
+            <select aria-label="Die" disabled={readOnly} value={l.die} onChange={(e) => set({ die: Number(e.target.value) })}>
               {[4, 6, 8, 10, 12].map((n) => (
                 <option key={n} value={n}>
                   d{n}
@@ -100,7 +102,7 @@ function KindFields({ kind, onChange }: { kind: ChallengeKind; onChange(kind: Ch
         <b>Técnico</b>
         <label>
           Segurança
-          <select value={h.dice} title={risingDice(h.dice)} onChange={(e) => onChange({ Hack: { ...h, dice: Number(e.target.value) } })}>
+          <select disabled={readOnly} value={h.dice} title={risingDice(h.dice)} onChange={(e) => onChange({ Hack: { ...h, dice: Number(e.target.value) } })}>
             {SECURITY.map(([n, name]) => (
               <option key={n} value={n}>
                 {name}, {n} dados
@@ -111,9 +113,11 @@ function KindFields({ kind, onChange }: { kind: ChallengeKind; onChange(kind: Ch
       </div>
       <div className="fields">
         <b>Social</b>
-        <button className="text-button" onClick={() => setQuestions([...h.questions, { ask: "", answer: "" }])}>
-          + Pergunta
-        </button>
+        {!readOnly && (
+          <button className="text-button" onClick={() => setQuestions([...h.questions, { ask: "", answer: "" }])}>
+            + Pergunta
+          </button>
+        )}
       </div>
       {h.questions.length > 0 && (
         <ol className="questions">

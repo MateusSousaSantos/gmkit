@@ -279,7 +279,7 @@ export class MapView {
   /** PCs and NPCs (design/tokens.md). */
   private tokens: TokenLayer;
   private tokensShown = false;
-  private selectedToken: CharacterId | null = null;
+  private selectedTokens: CharacterId[] = [];
   private tokenGhost: Character | null = null;
   /** The camera last set, and where it put the world. */
   private placed: { camera: Camera; x: number; y: number } | null = null;
@@ -686,9 +686,8 @@ export class MapView {
     this.syncTokens();
   }
 
-  setSelectedToken(id: CharacterId | null) {
-    if (id === this.selectedToken) return;
-    this.selectedToken = id;
+  setSelectedTokens(ids: CharacterId[]) {
+    this.selectedTokens = ids;
     this.syncTokens();
   }
 
@@ -702,8 +701,8 @@ export class MapView {
   /** Redraws the tokens and what they carry. A hidden one's light and effect are off, as players will see it. */
   private syncTokens() {
     const ghost = this.tokenGhost;
-    // The selected one is on top, so it can be dragged out from under another.
-    const selected = (c: Character) => Number(c.id === this.selectedToken);
+    // The selected ones are on top, so they can be dragged out from under another.
+    const selected = (c: Character) => Number(this.selectedTokens.includes(c.id));
     const placed = this.mirror.characters.filter((c) => c.at && c.id !== ghost?.id).sort((a, b) => selected(a) - selected(b));
     const shown = !this.tokensShown ? [] : ghost ? [...placed, ghost] : placed;
     this.tokens.sync(shown, ghost?.id ?? null);
@@ -875,19 +874,21 @@ export class MapView {
     this.tokens.placeLabels(this.world);
     const g = this.gizmos.clear();
     const px = 1 / this.world.scale.x; // one screen pixel in world units
-    // The selected token: a ring around it, and those of its light and effect.
-    const token = this.tokensShown && this.selectedToken !== null ? this.mirror.character(this.selectedToken) : undefined;
-    if (token?.at && !this.tokenGhost) {
+    // A ring around each selected token; one alone also shows those of its light and effect.
+    for (const id of this.tokensShown && !this.tokenGhost ? this.selectedTokens : []) {
+      const token = this.mirror.character(id);
+      if (!token?.at) continue;
       const o = tokenObject(token);
       const [x, y] = [token.at[0] * TILE_SIZE, token.at[1] * TILE_SIZE];
       const r = (token.size * TILE_SIZE) / 2 + 3 * px;
       g.circle(x, y, r).stroke({ color: 0x000000, width: 4 * px }).circle(x, y, r).stroke({ color: 0xffffff, width: 2 * px });
-      const l = token.hidden ? null : lightOf(o);
+      if (token.hidden || this.selectedTokens.length > 1) continue;
+      const l = lightOf(o);
       if (l) {
         g.circle(x, y, l.dim * TILE_SIZE).stroke({ color: l.color, alpha: 0.9, width: px });
         if (l.bright > 0) g.circle(x, y, l.bright * TILE_SIZE).stroke({ color: l.color, alpha: 0.9, width: 2 * px });
       }
-      const p = token.hidden ? null : token.particles;
+      const p = token.particles;
       // A smaller one is under the token, where it can't be dragged.
       if (p && p.radius > token.size / 2) g.circle(x, y, p.radius * TILE_SIZE).stroke({ color: this.propTextures.entry(p.effect)?.color ?? 0xffffff, alpha: 0.9, width: px });
     }

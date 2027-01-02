@@ -13,6 +13,7 @@ import { SkillMenu } from "./SkillMenu";
 import { ToolRow } from "./ToolRow";
 import { editObject, editPoint, renumber } from "./edits";
 import { linkObject } from "./handouts";
+import { useReadOnly } from "./readOnly";
 import { replace, without } from "./list";
 import { CHALLENGES, TOOLS, passiveDie } from "./rules";
 import type { ChallengeName } from "./rules";
@@ -38,6 +39,7 @@ const NO_COLOR = 0xb4b6ba;
 export function PointCard({ mirror, object, fallback, skills, onSkills, run }: Props) {
   const id = object.id;
   const point = object.point!;
+  const readOnly = useReadOnly();
   const root = useRef<HTMLDivElement>(null);
   /** The + Add menu, or the row it started: that row isn't on the map until it has a name. */
   const [adding, setAdding] = useState<"menu" | "skill" | "access" | "tool" | "handout" | null>(null);
@@ -165,9 +167,13 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
               <tr key={j}>
                 {j === 0 && (
                   <td className="name" rowSpan={s.checks.length}>
-                    <button className="pick" title={`${attributeOf(s.name)}Change the perícia`} onClick={() => setPicking(picking === i ? null : i)}>
-                      {s.name}
-                    </button>
+                    {readOnly ? (
+                      <span title={attributeOf(s.name)}>{s.name}</span>
+                    ) : (
+                      <button className="pick" title={`${attributeOf(s.name)}Change the perícia`} onClick={() => setPicking(picking === i ? null : i)}>
+                        {s.name}
+                      </button>
+                    )}
                     {picking === i && (
                       <SkillMenu
                         skills={skills}
@@ -190,7 +196,7 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
                     value={c.dt === null ? "" : String(c.dt)}
                     onCommit={(v) => editSkill(i, (cur) => ({ ...cur, checks: replace(cur.checks, j, (k) => ({ ...k, dt: v ? Number(v) : null })) }))}
                   />
-                  {j === s.checks.length - 1 && (
+                  {!readOnly && j === s.checks.length - 1 && (
                     <button className="edge-add" title={`Add a DT to ${s.name}`} onClick={() => addCheck(i)}>
                       + DT
                     </button>
@@ -285,37 +291,41 @@ export function PointCard({ mirror, object, fallback, skills, onSkills, run }: P
           </tbody>
         )}
 
-        <tbody className="notes">
-          <tr>
-            <td className="name">Descrição contextual</td>
-            <td colSpan={2}>
-              <EditText multiline label="Only for the GM" placeholder="Só para você: o que há aqui, o que ajuda e o que machuca" value={point.notes} onCommit={(notes) => edit((p) => ({ ...p, notes }))} />
-            </td>
-          </tr>
-        </tbody>
+        {(point.notes || !readOnly) && (
+          <tbody className="notes">
+            <tr>
+              <td className="name">Descrição contextual</td>
+              <td colSpan={2}>
+                <EditText multiline label="Only for the GM" placeholder="Só para você: o que há aqui, o que ajuda e o que machuca" value={point.notes} onCommit={(notes) => edit((p) => ({ ...p, notes }))} />
+              </td>
+            </tr>
+          </tbody>
+        )}
       </table>
 
-      <div className="add-row">
-        <button aria-haspopup="menu" aria-expanded={adding === "menu"} onClick={() => setAdding("menu")}>
-          <Plus size={14} /> Add
-        </button>
-        {adding === "menu" && (
-          <Menu onClose={() => setAdding(null)}>
-            <button role="menuitem" onClick={() => setAdding("skill")}>
-              Perícia
-            </button>
-            <button role="menuitem" onClick={() => setAdding("tool")}>
-              Ferramenta
-            </button>
-            <button role="menuitem" onClick={() => setAdding("access")}>
-              Desafio de acesso
-            </button>
-            <button role="menuitem" onClick={() => setAdding("handout")}>
-              Handout
-            </button>
-          </Menu>
-        )}
-      </div>
+      {!readOnly && (
+        <div className="add-row">
+          <button aria-haspopup="menu" aria-expanded={adding === "menu"} onClick={() => setAdding("menu")}>
+            <Plus size={14} /> Add
+          </button>
+          {adding === "menu" && (
+            <Menu onClose={() => setAdding(null)}>
+              <button role="menuitem" onClick={() => setAdding("skill")}>
+                Perícia
+              </button>
+              <button role="menuitem" onClick={() => setAdding("tool")}>
+                Ferramenta
+              </button>
+              <button role="menuitem" onClick={() => setAdding("access")}>
+                Desafio de acesso
+              </button>
+              <button role="menuitem" onClick={() => setAdding("handout")}>
+                Handout
+              </button>
+            </Menu>
+          )}
+        </div>
+      )}
     </div>
   );
 }

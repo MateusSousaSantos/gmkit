@@ -3,7 +3,7 @@ import type { Cast } from "./cast";
 import { SLOT_SIDE } from "./grass";
 import { decodeSlots } from "./slots";
 import { CHUNK_SIZE, chunkKey, parseKey, splitTile } from "./types";
-import type { Area, AreaId, Board, Card, Character, CharacterId, Command, EdgeCoord, EdgeWall, Handout, Layer, LayerId, LayerView, Light, Line, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
+import type { Area, AreaId, Board, Card, Character, CharacterId, Command, EdgeCoord, EdgeWall, Handout, Layer, LayerId, LayerView, Light, Line, Look, MapData, MapObject, MapSettings, ObjectId, OpeningType, PlantTypeId, SlotCoord, Terrain, TerrainId, TileCoord, Weather } from "./types";
 
 /** Frontend copy of the map. Rust owns the truth; this only applies what Rust sends. */
 export interface LayerMirror extends Omit<Layer, "tiles" | "walls" | "grass" | "trees"> {
@@ -57,6 +57,8 @@ export interface MirrorListener {
   area?(id: AreaId | null): void;
   /** The playable area changed. */
   playArea?(): void;
+  /** A Look was added, changed or removed. */
+  looks?(): void;
   /** The list of handouts changed. */
   handouts?(): void;
   /** A PC or NPC was added, changed, moved or deleted (`null` = all, e.g. on load). */
@@ -95,6 +97,8 @@ export class MapMirror implements Cast {
   playVersion = 0;
   /** Files the GM can hand to players (design/prepare.md, Handouts). */
   handouts: Handout[] = [];
+  /** Saved moments: time, colors and weather (design/play.md). */
+  looks: Look[] = [];
   /** PCs and NPCs, oldest first (design/tokens.md). */
   characters: Character[] = [];
   /** The GM's plan of the story (design/board.md). */
@@ -119,6 +123,7 @@ export class MapMirror implements Cast {
     this.playChunks = new Map(map.play_area.map(([[cx, cy], rows]) => [chunkKey(cx, cy), Uint32Array.from(rows)]));
     this.playVersion++;
     this.handouts = map.handouts;
+    this.looks = [...map.looks].sort((a, b) => a.id - b.id);
     this.characters = [...map.characters].sort((a, b) => a.id - b.id);
     this.board = map.board;
     this.notify("structure");
@@ -391,6 +396,16 @@ export class MapMirror implements Cast {
     });
   }
 
+  /** Changes several characters as one undo step; shown at once and put back if Rust refuses. */
+  saveCharacters(edits: { old: Character; new: Character }[]): Promise<unknown> {
+    if (!edits.length) return Promise.resolve();
+    for (const e of edits) this.setCharacter(e.old.id, e.new);
+    return api.apply({ type: "Batch", commands: edits.map((e) => ({ type: "EditCharacter", ...e })) }).catch((err) => {
+      for (const e of edits) this.setCharacter(e.old.id, e.old);
+      throw err;
+    });
+  }
+
   readonly readPicture = api.readCharacterPicture;
   readonly importPicture = api.importCharacterPicture;
 
@@ -491,6 +506,12 @@ export class MapMirror implements Cast {
         this.listeners.forEach((s) => s.handouts?.());
         break;
       }
+      case "EditLook": {
+        const look = cmd.new ?? cmd.old;
+        if (look) this.looks = swap(this.looks, look.id, cmd.new);
+        this.listeners.forEach((s) => s.looks?.());
+        break;
+      }
       case "EditCharacter": {
         const c = cmd.new ?? cmd.old;
         if (c) this.setCharacter(c.id, cmd.new);
@@ -513,7 +534,7 @@ export class MapMirror implements Cast {
         for (const c of cmd.cells) this.setPlayable(c.pos[0], c.pos[1], c.new);
         break;
     }
-    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea", "EditHandout", "EditCharacter", "EditCard", "EditLine"];
+    const local = ["PaintCells", "PaintEdges", "PaintPlants", "EditLayer", "EditMap", "EditObject", "MoveObject", "EditArea", "PaintAreas", "PaintPlayArea", "EditHandout", "EditLook", "EditCharacter", "EditCard", "EditLine"];
     return !local.includes(cmd.type);
   }
 

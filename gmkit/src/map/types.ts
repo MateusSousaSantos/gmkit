@@ -150,6 +150,17 @@ export interface MapSettings {
   barrier_color: number;
 }
 
+/** The part of the map settings that changes during play (design/play.md, Looks). */
+export type Moment = Pick<MapSettings, "time" | "custom_sky" | "sun" | "sun_level" | "ambient" | "ambient_level" | "weather">;
+
+/** A moment of the story, prepared: one click goes to it. */
+export interface Look {
+  /** Chosen by the view: any free one. */
+  id: number;
+  name: string;
+  set: Moment;
+}
+
 export type Precip = "None" | "Rain" | "Snow";
 
 /** Map-wide weather, part of `MapSettings` (design/weather.md). */
@@ -540,6 +551,7 @@ export interface MapData {
   play_area: [ChunkCoord, number[]][];
   handouts: Handout[];
   characters: Character[];
+  looks: Look[];
   board: Board;
 }
 
@@ -612,6 +624,7 @@ export type Command =
   | { type: "PaintPlayArea"; cells: PlayCell[] }
   /** Add (`old: null`), change, place, move or delete (`new: null`) a PC or NPC. */
   | { type: "EditCharacter"; old: Character | null; new: Character | null }
+  | { type: "EditLook"; old: Look | null; new: Look | null }
   | BoardCommand
   /** Several commands as one undo step (e.g. erasing cells and the props on them). */
   | { type: "Batch"; commands: Command[] };

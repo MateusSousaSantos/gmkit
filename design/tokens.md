@@ -83,6 +83,7 @@ Sessions first had characters only created in the session; this changes it.
 | Adding a map moves its copied characters into the session, standing where they were placed | What was prepared is ready to play. |
 | A PC whose name is already in the session is the same PC: the session's stays as it is | The party walks from map to map; it must not be doubled. |
 | NPCs are always added | Two maps can each have a "Policial". |
+| In Play several tokens can be selected and moved as one step | The party walks together ([play.md](play.md)). |
 | `Character` is this one plus `dark_sight` and the map it stands on | One type, one card, in Prepare and in Play. |
 
 ## Under the hood

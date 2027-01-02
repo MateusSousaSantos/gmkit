@@ -370,6 +370,23 @@
   outline: 0;
 }
 
+/* On a read-only card. */
+div.edit-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.num-field div.edit-text {
+  display: inline-block;
+}
+
+.point-card select:disabled {
+  appearance: none;
+  background: none;
+  color: inherit;
+  opacity: 1;
+}
+
 .edit-text::placeholder {
   color: inherit;
   font-weight: 400;

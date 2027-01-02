@@ -13,8 +13,7 @@ import { EditText } from "../prepare/EditText";
 import { TokenFace } from "../prepare/TokenFace";
 import { hex } from "../tabs/LightsTab";
 import { FRAME_SIZE, MAP_W, PLAYER_W, drawCommands, handoutLinks, handoutOf, isThere, kindName, rowOf } from "./edits";
-import { Boxes } from "./sheet/Boxes";
-import { PoolBar } from "./sheet/PoolBar";
+import { PlayerStats } from "./sheet/PlayerStats";
 import type { SessionStore } from "./store";
 
 export type SessionBoardHandle = CanvasHandle<SessionCardOf>;
@@ -129,12 +128,8 @@ export function SessionBoard({ store, skills, nameOf, states, onSelect, onOpenCh
   );
 }
 
-/** PV, PD and the boxes of a player's abilities, all changed right here. */
+/** Who it is, with PV, PD and the boxes of its abilities, all changed right here. */
 function PlayerBody({ store, character, sheet, run }: { store: SessionStore; character: Character; sheet: Sheet; run(p: Promise<unknown>): void }) {
-  const edit = (change: Partial<Sheet>) => {
-    const old = store.character(character.id);
-    if (old?.sheet) run(store.saveCharacter(old, { ...old, sheet: { ...old.sheet, ...change } }));
-  };
   const role = [sheet.profile, sheet.vocation].filter(Boolean).join(", ") || character.role || sheet.player;
   return (
     <>
@@ -145,19 +140,7 @@ function PlayerBody({ store, character, sheet, run }: { store: SessionStore; cha
           {role && <p>{role}</p>}
         </div>
       </div>
-      <div className="pools">
-        <PoolBar name="PV" pool={sheet.pv} size="small" onChange={(pv) => edit({ pv })} />
-        <PoolBar name="PD" pool={sheet.pd} size="small" onChange={(pd) => edit({ pd })} />
-      </div>
-      {sheet.abilities.map(
-        (a, i) =>
-          a.counter && (
-            <div key={i} className="counter">
-              <span>{a.name}</span>
-              <Boxes {...a.counter} label={a.name} onChange={(now) => edit({ abilities: sheet.abilities.map((b, j) => (j === i ? { ...b, counter: { ...a.counter!, now } } : b)) })} />
-            </div>
-          ),
-      )}
+      <PlayerStats cast={store} character={character} sheet={sheet} run={run} />
       <Ports sides={[...ALL_SIDES]} />
     </>
   );

@@ -1,0 +1,46 @@
+/* PV, PD and ability boxes outside the ficha: on a player's card of the board, and in Play. */
+.player-stats .pools {
+  padding: 7px 8px 6px;
+  background: #0f1013;
+}
+
+.player-stats .counter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 14px;
+}
+
+.player-stats .counter + .counter {
+  padding-top: 0;
+}
+
+.player-stats .boxes {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.player-stats .boxes button {
+  width: 19px;
+  height: 19px;
+  background: none;
+}
+
+.player-stats .boxes .full {
+  background: var(--light);
+  border-color: var(--light);
+}
+
+.pool-count {
+  flex: none;
+  min-width: 58px;
+  font-size: 12px;
+  text-align: right;
+  color: #8b8f98;
+}
+
+.pool-count b {
+  color: #fff;
+}

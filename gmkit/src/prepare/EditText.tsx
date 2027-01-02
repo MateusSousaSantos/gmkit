@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useReadOnly } from "./readOnly";
 
 interface Props {
   value: string;
@@ -18,8 +19,17 @@ interface Props {
   onLeave?(): void;
 }
 
-/** Text that is edited where it is read: grows with its lines, commits when left, Esc puts it back. */
-export function EditText({ value, onCommit, label, placeholder, className = "", multiline, digits, focusKey, autoFocus, onLeave }: Props) {
+/** Text that is edited where it is read; on a read-only card, only the text. */
+export function EditText(props: Props) {
+  const { value, placeholder, className = "" } = props;
+  if (!useReadOnly()) return <TextField {...props} />;
+  // A title always says what it is of.
+  const text = value || (className === "title" && placeholder);
+  return text ? <div className={`edit-text ${className}`}>{text}</div> : null;
+}
+
+/** Grows with its lines, commits when left, Esc puts it back. */
+function TextField({ value, onCommit, label, placeholder, className = "", multiline, digits, focusKey, autoFocus, onLeave }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const text = draft ?? value;
