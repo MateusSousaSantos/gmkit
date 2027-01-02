@@ -406,6 +406,79 @@ export interface Character {
   notes: string;
   light: ObjLight | null;
   particles: ObjParticles | null;
+  /** In a session: the map it stands on. In a map of the session, only set while that is another one. */
+  on: SessionMapId | null;
+  /** A player's ficha; only in a session. */
+  sheet: Sheet | null;
+}
+
+/** Stays when the map is renamed. */
+export type SessionMapId = number;
+
+export const DICE = ["D4", "D6", "D8", "D10", "D12", "D20"] as const;
+export type Die = (typeof DICE)[number];
+
+/** Points or boxes: what is left (or filled) now, and the most there can be. */
+export interface Pool {
+  now: number;
+  max: number;
+}
+
+export const PROFILES = ["Executor", "Analista", "Vigilante"] as const;
+export type Profile = (typeof PROFILES)[number];
+
+/** A player's ficha (design/sheets.md). */
+export interface Sheet {
+  /** Who plays it. */
+  player: string;
+  concept: string;
+  profile: Profile | null;
+  vocation: string;
+  age: string;
+  level: number;
+  /** Físico, Mente, Emoção. */
+  attributes: [Die, Die, Die];
+  /** By the perícia's name; one that is missing is a d4. */
+  skills: Record<string, Die>;
+  pv: Pool;
+  pd: Pool;
+  abilities: Ability[];
+  items: Item[];
+  story: string;
+  sin: string;
+  relations: Relation[];
+  /** How the picture sits in its frame; null = around the token's face. */
+  portrait: Crop | null;
+}
+
+/** The square of one picture that is seen in the ficha's frame. */
+export interface Crop {
+  file: string;
+  /** Middle of the square, 0–1 across the image. */
+  center: [number, number];
+  /** 1 = as large as fits in the image, less shows more than that; at most 8. */
+  zoom: number;
+}
+
+export interface Ability {
+  name: string;
+  text: string;
+  /** Boxes that fill as it is used; End scene empties them. */
+  counter: Pool | null;
+  /** PD to use it. */
+  cost: number | null;
+}
+
+export interface Item {
+  name: string;
+  spaces: number;
+}
+
+/** 0 to 3 points toward another player. */
+export interface Relation {
+  to: CharacterId;
+  points: number;
+  text: string;
 }
 
 /** The square of an image that fills a token. */
@@ -422,20 +495,20 @@ export interface Picture {
 
 export const TOKEN_SIZES = [0.5, 1, 2, 3, 4];
 
-/** The GM's plan of the story (design/board.md). GM only. */
-export interface Board {
-  cards: Card[];
+/** The GM's plan of the story (design/board.md). GM only. `Of` is what a card can stand for: a session's board has more kinds. */
+export interface Board<Of = CardOf> {
+  cards: Card<Of>[];
   lines: Line[];
 }
 
-export interface Card {
+export interface Card<Of = CardOf> {
   /** Chosen by the view: any free one. Later cards are drawn on top. */
   id: number;
   /** Top left corner, px at zoom 1. */
   pos: [number, number];
   /** Null = its own size. The height counts only for areas. */
   size: [number, number] | null;
-  of: CardOf;
+  of: Of;
 }
 
 /** What a card stands for; `Handout` holds its file, `Note` its text. */
@@ -515,6 +588,8 @@ export interface LayerView {
   locked: boolean;
 }
 
+export type BoardCommand<Of = CardOf> = { type: "EditCard"; old: Card<Of> | null; new: Card<Of> | null } | { type: "EditLine"; old: Line | null; new: Line | null };
+
 export type Command =
   | { type: "PaintCells"; layer: LayerId; cells: Cell[] }
   | { type: "PaintEdges"; layer: LayerId; edges: EdgeChange[] }
@@ -537,8 +612,7 @@ export type Command =
   | { type: "PaintPlayArea"; cells: PlayCell[] }
   /** Add (`old: null`), change, place, move or delete (`new: null`) a PC or NPC. */
   | { type: "EditCharacter"; old: Character | null; new: Character | null }
-  | { type: "EditCard"; old: Card | null; new: Card | null }
-  | { type: "EditLine"; old: Line | null; new: Line | null }
+  | BoardCommand
   /** Several commands as one undo step (e.g. erasing cells and the props on them). */
   | { type: "Batch"; commands: Command[] };
 
@@ -616,3 +690,16 @@ export function splitTile(x: number, y: number) {
   const index = (y - cy * CHUNK_SIZE) * CHUNK_SIZE + (x - cx * CHUNK_SIZE);
   return { cx, cy, key: chunkKey(cx, cy), index };
 }
+
+/** What a card of a session's board stands for (design/session.md); a handout without a map is the session's own. */
+export type SessionCardOf =
+  | { Character: CharacterId }
+  | { Map: SessionMapId }
+  | { Handout: { map: SessionMapId | null; file: string } }
+  | { Area: { map: SessionMapId; id: AreaId } }
+  | { Point: { map: SessionMapId; id: ObjectId } }
+  | { Note: string }
+  | { Frame: string };
+
+/** An edit of a session: `old: null` adds, `new: null` removes. */
+export type SessionCommand = { type: "EditCharacter"; old: Character | null; new: Character | null } | { type: "EditHandout"; old: Handout | null; new: Handout | null } | BoardCommand<SessionCardOf>;

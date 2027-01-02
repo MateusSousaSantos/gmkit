@@ -8,8 +8,8 @@ import { characterName, editCharacter } from "../map/characters";
 import { barePoint, objectName } from "../map/mirror";
 import type { AreaId, CardOf, CharacterId, MapObject, ObjectId, SkillType } from "../map/types";
 import { VIEW_KEYS, ViewToggles } from "../modes/ViewToggles";
-import { useModeState } from "../modes/session";
-import type { ModeProps } from "../modes/session";
+import { useModeState } from "../modes/openMap";
+import type { ModeProps } from "../modes/openMap";
 import { isTyping } from "../modes/useMapKeys";
 import { ConfigTab } from "../tabs/ConfigTab";
 import { useLibrary } from "../tabs/ObjectInspector";
@@ -37,9 +37,9 @@ const TABS = [
 ] as const;
 
 /** Prepare mode: a finished map gets its points of interest and is set up for play (design/prepare.md). */
-export function PrepareScreen({ session }: ModeProps) {
-  const { mirror, run, setStatus } = session;
-  const [state, dispatch] = useModeState(session, "prepare", reduce, initialState, resume);
+export function PrepareScreen({ openMap }: ModeProps) {
+  const { mirror, run, setStatus } = openMap;
+  const [state, dispatch] = useModeState(openMap, "prepare", reduce, initialState, resume);
   const { tab, snap, tokenSnap, placing, placingToken, view } = state;
   const board = useRef<BoardHandle>(null);
   const library = useLibrary();
@@ -95,19 +95,19 @@ export function PrepareScreen({ session }: ModeProps) {
     select(id);
     if (state.board) return board.current?.show({ Point: id });
     const o = mirror.object(id);
-    if (o) session.view.current?.centerOn(o.pos);
+    if (o) openMap.view.current?.centerOn(o.pos);
   };
   const showArea = (id: AreaId) => {
     dispatch({ type: "area", id });
     if (state.board) return board.current?.show({ Area: id });
     const center = areaCenter(mirror, id);
-    if (center) session.view.current?.centerOn(center);
+    if (center) openMap.view.current?.centerOn(center);
   };
   const showToken = (id: CharacterId) => {
     dispatch({ type: "token", id });
     if (state.board) return board.current?.show({ Character: id });
     const at = mirror.character(id)?.at;
-    if (at) session.view.current?.centerOn(at);
+    if (at) openMap.view.current?.centerOn(at);
   };
   const area = state.area === null ? undefined : mirror.area(state.area);
   /** The selected area if it has no space on the map: new points can't land in it, so they are put in it. */
@@ -141,7 +141,7 @@ export function PrepareScreen({ session }: ModeProps) {
         <Board
           ref={board}
           mirror={mirror}
-          session={session}
+          openMap={openMap}
           skills={skills}
           nameOf={nameOf}
           selectedObject={state.object}
@@ -176,9 +176,9 @@ export function PrepareScreen({ session }: ModeProps) {
             effects={view.effects}
             crowns={view.crowns}
             onStatus={setStatus}
-            viewRef={session.view}
-            cameraRef={session.camera}
-            pictureRef={session.picture}
+            viewRef={openMap.view}
+            cameraRef={openMap.camera}
+            pictureRef={openMap.picture}
             selectedObject={state.object}
             onSelectObject={select}
             optionsFor={hasOptions ? object.id : null}

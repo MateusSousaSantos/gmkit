@@ -1,6 +1,6 @@
 # Tokens
 
-Built 2026-12-30, except [In a session](#in-a-session), which waits for sessions. In [Prepare](prepare.md) the GM creates the PCs and NPCs, says what each one is, gives them a light, an effect and a description, and places them on the map (Mateus 2026-12-30). A token shows a picture, or a placeholder if it has none.
+Built 2026-12-30. In [Prepare](prepare.md) the GM creates the PCs and NPCs, says what each one is, gives them a light, an effect and a description, and places them on the map (Mateus 2026-12-30). A token shows a picture, or a placeholder if it has none.
 
 ```mermaid
 flowchart LR
@@ -76,7 +76,7 @@ On the [board](board.md), a character is one more card: picture, name and role, 
 
 ## In a session
 
-Not built. Sessions first had characters only created in the session; this changes it.
+Sessions first had characters only created in the session; this changes it.
 
 | Decision | Why |
 |---|---|
@@ -96,4 +96,4 @@ Not built. Sessions first had characters only created in the session; this chang
 
 ## Left for later
 
-Perícia tables on an NPC (what questioning it gives), copying a character from another map, top-down figures without the ring, sheets and HP.
+Perícia tables on an NPC (what questioning it gives), copying a character from another map, top-down figures without the ring.

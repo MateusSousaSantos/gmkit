@@ -15,7 +15,7 @@ flowchart TD
 
 ## The shell
 
-`MapScreen` owns what every mode shares and hands it over as a `MapSession`:
+`MapScreen` owns what every mode shares and hands it over as an `OpenMap`:
 
 | Part | Shared because |
 |---|---|
@@ -24,14 +24,14 @@ flowchart TD
 | `picture`: the whole map, taken when a canvas closes | Screens without a map canvas can show and save it ([board.md](board.md)). |
 | `states`: each mode's own state, by mode id | A mode comes back as it was left (tool, tab, selection). |
 | `run`, `setStatus` | One place for errors. |
-| Top bar: Home, name, Save, one button per mode, then the mode's own items | Always in the same place. |
+| Top bar: Home (or Session, if it was opened from [one](session.md)), name, Save, one button per mode, then the mode's own items | Always in the same place. |
 | Ctrl+S, Ctrl+Z, Ctrl+Y | They mean the same everywhere. |
 
 ## A mode
 
 ```ts
 interface MapMode { id, label, icon, title, Screen }   // one entry in src/modes/modes.ts
-Screen({ session, topBar })                            // fills the grid areas tools, canvas, panels
+Screen({ openMap, topBar })                            // fills the grid areas tools, canvas, panels
 ```
 
 To add one: write its folder (`src/<mode>/`) with a screen and a small reducer, and add its entry to `MODES`.
@@ -44,4 +44,4 @@ To add one: write its folder (`src/<mode>/`) with a screen and a small reducer, 
 | Buttons for all modes in the top bar, not one "next" button | It still works with four modes, and shows where you are. |
 | What a mode may change is decided by what it offers; Rust accepts any valid command from the GM | One edit pipeline; limits for players come with networking. |
 
-Code: `src/modes/` (MapScreen, modes, session, useMapKeys, ViewToggles), `src/editor/`, `src/prepare/`.
+Code: `src/modes/` (MapScreen, modes, openMap, useMapKeys, ViewToggles), `src/editor/`, `src/prepare/`.

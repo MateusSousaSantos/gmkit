@@ -1,11 +1,10 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
-import type { CardOf } from "../../map/types";
 
 /** Pointer travel (px) before a press becomes a drag. */
 export const DRAG_PX = 4;
 
 /** Drags something from the sidebar onto the board, its name beside the pointer. A press without travel stays a click. */
-export function dragToBoard(e: ReactPointerEvent, of: CardOf, name: string, drop: (of: CardOf, x: number, y: number) => void) {
+export function dragToBoard<Of>(e: ReactPointerEvent, of: Of, name: string, drop: (of: Of, x: number, y: number) => void) {
   if (e.button !== 0) return;
   const [x0, y0] = [e.clientX, e.clientY];
   let ghost: HTMLElement | null = null;

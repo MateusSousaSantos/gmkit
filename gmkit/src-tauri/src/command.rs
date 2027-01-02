@@ -2,6 +2,7 @@
 
 use crate::board::{self, Card, Line};
 use crate::map::{Ambient, Area, AreaId, ChallengeKind, Character, EdgeCoord, EdgeWall, Handout, Layer, LayerId, MAX_LIGHT_RADIUS, MAX_OPEN, MAX_PARTICLE_RADIUS, Map, MapObject, MapSettings, Motion, OBJECT_SCALE, ObjLight, ObjParticles, Opening, PICTURE_ZOOM, PlantType, PlantTypeId, Side, SlotCoord, TOKEN_SIZES, Terrain, TerrainId, TileCoord, ToolSetup};
+use crate::sheet::Sheet;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -605,7 +606,7 @@ impl Command {
 }
 
 /// What is on the board, or in the list of characters, now for an edit from a view: an added item needs a free id, a changed one must exist and keep its id.
-fn swap_by_id<'a, T: Clone + 'a>(old: Option<T>, new: Option<&T>, id: impl Fn(&T) -> u32, get: impl Fn(u32) -> Option<&'a T>) -> Result<Option<T>, String> {
+pub fn swap_by_id<'a, T: Clone + 'a>(old: Option<T>, new: Option<&T>, id: impl Fn(&T) -> u32, get: impl Fn(u32) -> Option<&'a T>) -> Result<Option<T>, String> {
     match (old.as_ref().map(&id), new.map(&id)) {
         (None, Some(n)) if n == 0 || get(n).is_some() => Err("that id is taken".into()),
         (None, _) => Ok(None),
@@ -614,7 +615,7 @@ fn swap_by_id<'a, T: Clone + 'a>(old: Option<T>, new: Option<&T>, id: impl Fn(&T
     }
 }
 
-fn put<T: Clone>(list: &mut Vec<T>, old: &Option<T>, new: &Option<T>, id: impl Fn(&T) -> u32) {
+pub fn put<T: Clone>(list: &mut Vec<T>, old: &Option<T>, new: &Option<T>, id: impl Fn(&T) -> u32) {
     match (old, new) {
         (_, Some(n)) => match list.iter_mut().find(|t| id(t) == id(n)) {
             Some(slot) => *slot = n.clone(),
@@ -664,7 +665,7 @@ fn clean_particles(p: &mut ObjParticles) -> Result<(), String> {
 }
 
 /// Checks a PC or NPC from a view and clamps its values (design/tokens.md).
-fn clean_character(mut c: Character) -> Result<Character, String> {
+pub fn clean_character(mut c: Character) -> Result<Character, String> {
     c.name = c.name.trim().to_owned();
     c.role = c.role.trim().to_owned();
     c.color &= 0xffffff;
@@ -683,6 +684,7 @@ fn clean_character(mut c: Character) -> Result<Character, String> {
     }
     c.light.as_mut().map_or(Ok(()), clean_light)?;
     c.particles.as_mut().map_or(Ok(()), clean_particles)?;
+    c.sheet = c.sheet.map(Sheet::clean);
     Ok(c)
 }
 

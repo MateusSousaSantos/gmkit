@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ChevronRight, Copy, Eye, EyeOff, ImagePlus, Plus, Trash2 } from "lucide-react";
-import { api } from "../map/api";
-import { copyOf, editCharacter, setCharacter, snapToken } from "../map/characters";
-import type { MapMirror } from "../map/mirror";
+import { copyOf, editCharacter, snapToken } from "../map/characters";
+import type { Cast } from "../map/cast";
 import { cropOf } from "../map/pictures";
 import { TOKEN_SIZES } from "../map/types";
 import type { Character, Picture } from "../map/types";
@@ -17,16 +15,17 @@ import { EditText } from "./EditText";
 import { Cut } from "./Fields";
 import { Menu } from "./Menu";
 import { TokenFace, usePicture } from "./TokenFace";
+import { useFileDrop } from "./useFileDrop";
 
 /** File types a token's picture can be (maps.rs, PICTURE_TYPES). */
-const IMAGES = ["png", "jpg", "jpeg", "webp", "gif"];
+export const IMAGES = ["png", "jpg", "jpeg", "webp", "gif"];
 const FACE_PX = 56;
 const MAX_ZOOM = 8;
 /** The wheel has no end: a pause this long commits what it did, ms. */
 const WHEEL_PAUSE = 400;
 
 interface Props {
-  mirror: MapMirror;
+  cast: Cast;
   character: Character;
   /** Just added: the cursor goes in its name. */
   fresh: boolean;
@@ -37,25 +36,25 @@ interface Props {
 }
 
 /** A PC or NPC as one table, edited in place like a point of interest (design/tokens.md, Screen). */
-export function TokenCard({ mirror, character: c, fresh, snap, onCopy, onDelete, run }: Props) {
+export function TokenCard({ cast, character: c, fresh, snap, onCopy, onDelete, run }: Props) {
   const library = useLibrary();
   const effects = effectEntries(library);
   const [adding, setAdding] = useState(false);
   /** The row whose settings are open. */
   const [opened, setOpened] = useState<"light" | "effect" | null>(null);
 
-  // What Rust has: sliders and the picture's frame preview in the mirror, and commit on release.
+  // What Rust has: sliders and the picture's frame preview in the cast, and commit on release.
   const committed = useRef(c);
-  useEffect(() => mirror.subscribe({ applied: () => (committed.current = mirror.character(c.id) ?? committed.current) }), [mirror, c.id]);
+  useEffect(() => cast.subscribe({ applied: () => (committed.current = cast.character(c.id) ?? committed.current) }), [cast, c.id]);
   const preview = (change: Partial<Character>) => {
-    const now = mirror.character(c.id);
-    if (now) mirror.setCharacter(c.id, { ...now, ...change });
+    const now = cast.character(c.id);
+    if (now) cast.setCharacter(c.id, { ...now, ...change });
   };
   const commit = (change: Partial<Character> = {}) => {
-    const now = mirror.character(c.id);
-    if (now) run(setCharacter(mirror, committed.current, { ...now, ...change }));
+    const now = cast.character(c.id);
+    if (now) run(cast.saveCharacter(committed.current, { ...now, ...change }));
   };
-  const edit = (change: Partial<Character>) => run(editCharacter(mirror, c.id, change));
+  const edit = (change: Partial<Character>) => run(editCharacter(cast, c.id, change));
 
   const effect = c.particles && library[c.particles.effect];
   const toggle = (row: "light" | "effect") => setOpened(opened === row ? null : row);
@@ -71,7 +70,7 @@ export function TokenCard({ mirror, character: c, fresh, snap, onCopy, onDelete,
           <tr>
             <td colSpan={2}>
               <div className="who">
-                <PictureFrame mirror={mirror} character={c} onPreview={(picture) => preview({ picture })} onCommit={() => commit()} onPick={(picture) => edit({ picture })} run={run} />
+                <PictureFrame cast={cast} character={c} onPreview={(picture) => preview({ picture })} onCommit={() => commit()} onPick={(picture) => edit({ picture })} run={run} />
                 <div>
                   <EditText className="title" label="Name" placeholder="Name" autoFocus={fresh} value={c.name} onCommit={(name) => edit({ name })} />
                   <EditText label="What it is, in a few words" placeholder="Who or what it is" value={c.role} onCommit={(role) => edit({ role })} />
@@ -124,7 +123,7 @@ export function TokenCard({ mirror, character: c, fresh, snap, onCopy, onDelete,
                   {c.hidden ? <EyeOff size={14} /> : <Eye size={14} />} {c.hidden ? "Hidden from players" : "Players can see it"}
                 </button>
                 <span className="ends">
-                  <button className="icon" title="Duplicate" onClick={() => onCopy(copyOf(mirror, c))}>
+                  <button className="icon" title="Duplicate" onClick={() => onCopy(copyOf(cast, c))}>
                     <Copy size={14} />
                   </button>
                   <button className="icon delete" title="Delete this character. Del only takes it off the map" onClick={onDelete}>
@@ -265,7 +264,7 @@ const OnButton = ({ on, onToggle }: { on: boolean; onToggle(): void }) => (
 );
 
 interface FrameProps {
-  mirror: MapMirror;
+  cast: Cast;
   character: Character;
   /** While its frame is dragged or zoomed. */
   onPreview(picture: Picture): void;
@@ -275,27 +274,19 @@ interface FrameProps {
 }
 
 /** The token's picture: click to choose it, or drop an image file on it; then drag and wheel frame it. */
-function PictureFrame({ mirror, character, onPreview, onCommit, onPick, run }: FrameProps) {
+function PictureFrame({ cast, character, onPreview, onCommit, onPick, run }: FrameProps) {
   const el = useRef<HTMLButtonElement>(null);
   const { picture } = character;
-  const image = usePicture(mirror, picture?.file ?? null);
-  const [dropping, setDropping] = useState(false);
-  const now = useRef({ picture, image, onPreview, onCommit, onPick, run });
-  now.current = { picture, image, onPreview, onCommit, onPick, run };
+  const image = usePicture(cast, picture?.file ?? null);
+  const { importPicture } = cast;
+  const now = useRef({ picture, image, importPicture, onPreview, onCommit, onPick, run });
+  now.current = { picture, image, importPicture, onPreview, onCommit, onPick, run };
   /** This press framed the picture, so it is not a click. */
   const framed = useRef(false);
 
-  const take = (path: string) => now.current.run(api.importCharacterPicture(path).then((file) => now.current.onPick({ file, center: [0.5, 0.5], zoom: 1, border: now.current.picture?.border ?? true })));
+  const take = (path: string) => now.current.run(now.current.importPicture(path).then((file) => now.current.onPick({ file, center: [0.5, 0.5], zoom: 1, border: now.current.picture?.border ?? true })));
 
-  // Files dropped from the system come from the window, not the page.
-  useEffect(() => {
-    const over = ({ x, y }: { x: number; y: number }) => !!el.current?.contains(document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio));
-    const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
-      setDropping(payload.type !== "leave" && payload.type !== "drop" && over(payload.position));
-      if (payload.type === "drop" && payload.paths.length && over(payload.position)) take(payload.paths[0]);
-    });
-    return () => void stop.then((f) => f());
-  }, []);
+  const dropping = useFileDrop(el, take);
 
   // The wheel zooms (React's own listener can't stop the panel from scrolling).
   useEffect(() => {
@@ -359,7 +350,7 @@ function PictureFrame({ mirror, character, onPreview, onCommit, onPick, run }: F
           run(open({ filters: [{ name: "Images", extensions: IMAGES }] }).then((path) => path && take(path)));
         }}
       >
-        <TokenFace mirror={mirror} character={character} size={FACE_PX} />
+        <TokenFace cast={cast} character={character} size={FACE_PX} />
         {!picture && <ImagePlus size={16} />}
       </button>
       {picture && <Cut title="Remove the picture" onClick={() => onPick(null)} />}

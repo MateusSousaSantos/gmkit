@@ -10,6 +10,8 @@ use std::{
 
 pub const MAP_FILE: &str = "map.ron";
 pub const THUMB_FILE: &str = "thumb.png";
+/// Holds the sessions, beside the maps (design/session.md); no map's folder may have this name.
+pub const SESSIONS_DIR: &str = "sessions";
 const SETTINGS_FILE: &str = "settings.json";
 
 /// App-wide settings, kept in `<app config dir>/settings.json`.
@@ -45,27 +47,36 @@ pub struct MapEntry {
 
 /// Every subfolder of `root` holding a map, newest save first.
 pub fn list(root: &Path) -> Result<Vec<MapEntry>, String> {
-    let mut maps = Vec::new();
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
-        let dir = entry.path();
-        let file = dir.join(MAP_FILE);
-        if !file.is_file() {
-            continue;
-        }
-        // The whole map is parsed for its painted size; fine while maps stay small.
-        let (name, size) = match read(&dir) {
-            Ok(map) => (map.settings.name.clone(), map.painted_size()),
-            Err(_) => (dir.file_name().unwrap_or_default().to_string_lossy().into_owned(), None),
-        };
-        let saved = fs::metadata(&file)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as u64);
-        maps.push(MapEntry { thumb: png_size(&dir.join(THUMB_FILE)), dir, name, saved, size });
-    }
+    let folders = fs::read_dir(root).map_err(|e| e.to_string())?;
+    let mut maps: Vec<_> = folders.flatten().filter_map(|e| entry(&e.path())).collect();
     maps.sort_by(|a, b| b.saved.cmp(&a.saved));
     Ok(maps)
+}
+
+/// The map in `dir`, if it holds one.
+pub fn entry(dir: &Path) -> Option<MapEntry> {
+    entry_and_map(dir).map(|(entry, _)| entry)
+}
+
+/// Also the map itself; `None` in its place if the file can't be read.
+pub fn entry_and_map(dir: &Path) -> Option<(MapEntry, Option<Map>)> {
+    let file = dir.join(MAP_FILE);
+    if !file.is_file() {
+        return None;
+    }
+    // The whole map is parsed for its painted size; fine while maps stay small.
+    let map = read(dir).ok();
+    let (name, size) = match &map {
+        Some(map) => (map.settings.name.clone(), map.painted_size()),
+        None => (dir.file_name().unwrap_or_default().to_string_lossy().into_owned(), None),
+    };
+    Some((MapEntry { thumb: png_size(&dir.join(THUMB_FILE)), dir: dir.into(), name, saved: modified(&file), size }, map))
+}
+
+/// When a file was last written, in ms since the Unix epoch; 0 if unknown.
+pub fn modified(file: &Path) -> u64 {
+    let time = fs::metadata(file).and_then(|m| m.modified()).ok();
+    time.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Width and height from a PNG's header (IHDR is always the first chunk).
@@ -90,20 +101,27 @@ pub fn free_dir(root: &Path, name: &str, current: Option<&Path>) -> PathBuf {
     let base = folder_name(name);
     let mut dir = root.join(&base);
     let mut n = 2;
-    while dir.exists() && Some(dir.as_path()) != current {
+    // Windows ignores case in file names.
+    let reserved = base.eq_ignore_ascii_case(SESSIONS_DIR);
+    while (dir.exists() || (reserved && n == 2)) && Some(dir.as_path()) != current {
         dir = root.join(format!("{base}_{n}"));
         n += 1;
     }
     dir
 }
 
-/// Writes `map` to `<dir>/map.ron` through a temp file.
+/// Writes `map` to `<dir>/map.ron`.
 pub fn write(map: &Map, dir: &Path) -> Result<(), String> {
-    let text = ron::ser::to_string_pretty(map, Default::default()).map_err(|e| e.to_string())?;
+    write_ron(map, dir, MAP_FILE)
+}
+
+/// Writes `value` to `<dir>/<file>` through a temp file.
+pub fn write_ron<T: Serialize>(value: &T, dir: &Path, file: &str) -> Result<(), String> {
+    let text = ron::ser::to_string_pretty(value, Default::default()).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{MAP_FILE}.tmp"));
+    let tmp = dir.join(format!("{file}.tmp"));
     fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, dir.join(MAP_FILE)).map_err(|e| e.to_string())
+    fs::rename(&tmp, dir.join(file)).map_err(|e| e.to_string())
 }
 
 pub fn read(dir: &Path) -> Result<Map, String> {
@@ -147,11 +165,23 @@ pub fn import_character_picture(dir: &Path, path: &Path) -> Result<String, Strin
     import(&dir.join(CHARACTERS_DIR), path, &PICTURE_TYPES).ok_or("a token's picture must be an image")?
 }
 
+fn character_picture_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(CHARACTERS_DIR).join(name)
+}
+
+/// Copies a character's picture from a map to its session; returns its name there.
+pub fn copy_character_picture(from: &Path, to: &Path, name: &str) -> Result<String, String> {
+    if !plain_file_name(name) {
+        return Err("bad file name".into());
+    }
+    import_character_picture(to, &character_picture_path(from, name))
+}
+
 pub fn read_character_picture(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
     if !plain_file_name(name) {
         return Err("bad file name".into());
     }
-    fs::read(dir.join(CHARACTERS_DIR).join(name)).map_err(|e| format!("{name}: {e}"))
+    fs::read(character_picture_path(dir, name)).map_err(|e| format!("{name}: {e}"))
 }
 
 /// Copies a file into `folder`; returns its name there (`_2`, `_3`… if another file has it; the same file

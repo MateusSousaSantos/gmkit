@@ -13,8 +13,16 @@ type Run = (p: Promise<unknown>) => void;
 /** Stops whatever is playing: one sound at a time. */
 let stopCurrent: (() => void) | null = null;
 
+/** Where handouts are read from; the same object on every render. */
+export interface HandoutFiles {
+  read(file: string): Promise<Blob>;
+  /** Shows a PDF in the system's reader. */
+  open(file: string): Promise<void>;
+}
+const OPEN_MAP: HandoutFiles = { read: api.readHandout, open: api.openHandout };
+
 /** Shows a handout to the GM: plays a sound, shows an image, opens a PDF in the system's reader. `view` goes in the page. */
-export function useHandout(file: string, name: string, run: Run) {
+export function useHandout(file: string, name: string, run: Run, from = OPEN_MAP) {
   const kind = kindOf(file);
   /** Blob URL of the image being shown or the sound being played. */
   const [url, setUrl] = useState<string | null>(null);
@@ -64,9 +72,9 @@ export function useHandout(file: string, name: string, run: Run) {
   }, [url]);
 
   const toggle = () => {
-    if (kind === "pdf") return run(api.openHandout(file));
+    if (kind === "pdf") return run(from.open(file));
     if (url) return setUrl(null);
-    run(api.readHandout(file).then((blob) => alive.current && setUrl(URL.createObjectURL(blob))));
+    run(from.read(file).then((blob) => alive.current && setUrl(URL.createObjectURL(blob))));
   };
   const view: ReactNode = kind === "image" && url && (
     <VariantsDialog title={name} className="handout-dialog" onClose={() => setUrl(null)}>
@@ -83,21 +91,21 @@ export function useHandout(file: string, name: string, run: Run) {
 }
 
 /** The picture of an image handout. */
-export function useThumb(file: string) {
+export function useThumb(file: string, from = OPEN_MAP) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (kindOf(file) !== "image") return;
     let made: string | null = null;
     let alive = true;
-    api
-      .readHandout(file)
+    from
+      .read(file)
       .then((blob) => alive && setUrl((made = URL.createObjectURL(blob))))
       .catch(() => {}); // the icon stays; opening it says what is wrong
     return () => {
       alive = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [file]);
+  }, [file, from]);
   return url;
 }
 

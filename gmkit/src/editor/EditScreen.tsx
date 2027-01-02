@@ -33,8 +33,8 @@ import {
 import { useEditorKeys } from "./useEditorKeys";
 import { barePoint } from "../map/mirror";
 import { ViewToggles } from "../modes/ViewToggles";
-import { useModeState } from "../modes/session";
-import type { ModeProps } from "../modes/session";
+import { useModeState } from "../modes/openMap";
+import type { ModeProps } from "../modes/openMap";
 import type { LayerMirror } from "../map/mirror";
 import type { ObjectDraft, ObjectId } from "../map/types";
 
@@ -48,11 +48,11 @@ const TABS = [
 ] as const;
 
 /** Edit mode: building the map (design/editor-tools.md). */
-export function EditScreen({ session, topBar }: ModeProps) {
-  const { mirror, run, setStatus } = session;
+export function EditScreen({ openMap, topBar }: ModeProps) {
+  const { mirror, run, setStatus } = openMap;
   const [layers, setLayers] = useState<LayerMirror[]>(() => [...mirror.layers]);
   // Tool, draw target, tab and selections: one state machine (design/editor-state.md).
-  const [state, dispatch] = useModeState(session, "edit", reduce, initialState, resume);
+  const [state, dispatch] = useModeState(openMap, "edit", reduce, initialState, resume);
   const {
     mode,
     target,
@@ -178,9 +178,9 @@ export function EditScreen({ session, topBar }: ModeProps) {
           setStatus("");
         }}
         onStatus={setStatus}
-        viewRef={session.view}
-        cameraRef={session.camera}
-        pictureRef={session.picture}
+        viewRef={openMap.view}
+        cameraRef={openMap.camera}
+        pictureRef={openMap.picture}
         showEdges={view.edges}
         showGrid={view.grid}
         lighting={view.lighting}

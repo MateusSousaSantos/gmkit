@@ -129,19 +129,19 @@
   line-height: 1.1;
 }
 
-/* An area is a frame: only its title, clues, border and corner can be grabbed; the rest is the board. */
-.board-card.of-area {
+/* A frame: only its title, clues, border and corner can be grabbed; the rest is the board. */
+.board-card.frame {
   border: 1.5px solid var(--area-color);
   background: color-mix(in srgb, var(--area-color) 6%, transparent);
   box-shadow: none;
   pointer-events: none;
 }
 
-.board-card.of-area > * {
+.board-card.frame > * {
   pointer-events: auto;
 }
 
-.board-card.of-area .head {
+.board-card.frame .head {
   display: flex;
   align-items: center;
   gap: 7px;

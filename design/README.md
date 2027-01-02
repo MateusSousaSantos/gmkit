@@ -33,7 +33,9 @@ flowchart LR
 flowchart LR
   Home[Homepage: list / create maps] --> Editor[Map editor: tiles, props, lighting]
   Editor <--> Prepare[Prepare: points of interest]
-  Prepare --> Play{Play mode}
+  Home <--> Session[Session: a game's maps, players, board]
+  Session <--> Editor
+  Session --> Play{Play mode}
   Play --> Screen[Second screen]
   Play --> Host[Host server]
 ```
@@ -70,5 +72,7 @@ flowchart LR
 | [prepare.md](prepare.md) | Prepare mode: points of interest, skills, handout files |
 | [board.md](board.md) | Prepare's second canvas: cards for areas, points, clues, characters and handouts, joined by lines |
 | [tokens.md](tokens.md) | PCs and NPCs prepared on a map: picture, light, effect, description, placing |
+| [session.md](session.md) | Sessions: a game's own maps, players, handouts and board |
+| [sheets.md](sheets.md) | Players' character sheets (fichas) |
 | [play-mode.md](play-mode.md) | Tokens, GM vs player view, movement |
 | [networking.md](networking.md) | Second screen window, local server, join flow |

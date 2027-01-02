@@ -27,14 +27,20 @@ const stem = (file: string) => file.slice(0, file.lastIndexOf("."));
 /** What a linked file is called; its file name if it isn't in the list. */
 export const handoutName = (mirror: MapMirror, file: string) => mirror.handouts.find((h) => h.file === file)?.name ?? stem(file);
 
-/** Copies picked files into the map and lists them; resolves to their file names. */
-export async function pickHandouts(): Promise<string[]> {
+/** Copies picked files in; resolves to them, named after their files. */
+export async function pickFiles(copy: (path: string) => Promise<string>): Promise<Handout[]> {
   const paths = await open({ multiple: true, filters: FILTERS });
   const files: string[] = [];
   // One at a time: two files of one name must not take the same free name.
-  for (const path of paths ?? []) files.push(await api.importHandout(path));
-  if (files.length) await api.apply({ type: "Batch", commands: files.map((file) => ({ type: "EditHandout", old: null, new: { file, name: stem(file) } })) });
-  return files;
+  for (const path of paths ?? []) files.push(await copy(path));
+  return files.map((file) => ({ file, name: stem(file) }));
+}
+
+/** Copies picked files into the map and lists them; resolves to their file names. */
+export async function pickHandouts(): Promise<string[]> {
+  const added = await pickFiles(api.importHandout);
+  if (added.length) await api.apply({ type: "Batch", commands: added.map((h) => ({ type: "EditHandout", old: null, new: h })) });
+  return added.map((h) => h.file);
 }
 
 export const renameHandout = (h: Handout, name: string) => api.apply({ type: "EditHandout", old: h, new: { ...h, name } });

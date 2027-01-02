@@ -1,6 +1,6 @@
 # Home
 
-The first screen: every map in the maps folder as a masonry gallery (Pinterest style) on the right, and a menu on the left. Clicking a map opens the editor; the editor's Home button comes back.
+The first screen: every map in the maps folder as a masonry gallery (Pinterest style) on the right, and a menu on the left. Clicking a map opens the editor; the editor's Home button comes back. A second gallery holds the [sessions](session.md).
 
 ## Maps folder
 
@@ -14,6 +14,7 @@ Every map lives in one folder the user picks the first time the app opens.
     handouts/      # audio and images of its points of interest, prepare.md
   Harbor Town/
     ...
+  sessions/        # one folder per session, session.md
   skills.json      # perícias shared by all maps, prepare.md
 ```
 
@@ -28,9 +29,9 @@ Every map lives in one folder the user picks the first time the app opens.
 ## Gallery
 
 ```
-New map               | [ crypt ] [ harbor        ]
-Start session         | [ tall  ] [ cave ] [ town ]
-...                   | [       ]
+Maps                  | [ crypt ] [ harbor        ]
+Sessions              | [ tall  ] [ cave ] [ town ]
++ New map             | [       ]
 Maps folder  [Change] |
 ```
 
@@ -48,11 +49,12 @@ Maps folder  [Change] |
 
 ## Menu
 
-Left side, 260 px, fixed (Mateus moved it from the right): New map (name typed in place, Enter creates), Start session (disabled until play mode), and at the bottom the maps folder path with Change folder.
+Left side, 260 px, fixed (Mateus moved it from the right): Maps and Sessions switch the gallery; under them New map, or New session (name typed in place, Enter creates); and at the bottom the maps folder path with Change folder.
 
 | Decision | Why |
 |---|---|
 | A menu, not cards or a header, holds app-level actions | Room for session hosting and more later without crowding the gallery. |
+| A session's card is three columns wide and shows its first three maps side by side; how many it has and the last save show on hover | Told apart from a map at a glance. |
 | New map lives only in the menu (no New map card) | One place for it. |
 
 ## Leaving the editor
@@ -82,6 +84,6 @@ flowchart TD
 | `new_map(name) -> dir` | Fresh map in a new folder, saved |
 | `save_map() -> dir` | Saves to the open map's folder (renaming it if the name changed) |
 | `save_thumbnail(raw png)` / `read_thumbnail(dir)` | Raw bytes, no JSON; an empty body removes the picture (empty map) |
-| `rename_map(dir, name)`, `delete_map(dir)` | Gallery menu actions; only folders directly inside the maps folder are accepted |
+| `rename_map(dir, name)`, `delete_map(dir)` | Gallery menu actions; only map folders directly inside the maps folder, or in a session, are accepted |
 
-Code: `src-tauri/src/maps.rs`, `src/home/` (Root picks the screen, Welcome, Home), `MapView.thumbnail()`.
+Code: `src-tauri/src/maps.rs`, `src/home/` (Root picks the screen, Welcome, Home, Gallery), `MapView.thumbnail()`.

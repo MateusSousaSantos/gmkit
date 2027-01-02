@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { EyeOff, Plus } from "lucide-react";
-import { characterName, newCharacter, setCharacter } from "../map/characters";
+import { characterName, newCharacter } from "../map/characters";
 import type { MapMirror } from "../map/mirror";
 import type { Character, CharacterId } from "../map/types";
 import { DRAG_PX, dragToBoard } from "./board/drag";
@@ -30,7 +30,7 @@ export function TokensTab({ mirror, selected, onSelect, onShow, onStartPlace, sn
   const character = selected === null ? undefined : mirror.character(selected);
 
   const add = (c: Character) => {
-    run(setCharacter(mirror, null, c));
+    run(mirror.saveCharacter(null, c));
     setAdded(c.id);
     onSelect(c.id);
   };
@@ -59,7 +59,7 @@ export function TokensTab({ mirror, selected, onSelect, onShow, onStartPlace, sn
               onPointerDown={(e) => press(e, c)}
               onClick={() => onShow(c.id)}
             >
-              <TokenFace mirror={mirror} character={c} size={24} />
+              <TokenFace cast={mirror} character={c} size={24} />
               <span className="name">
                 {characterName(c)}
                 {c.role && <span className="role">{c.role}</span>}
@@ -82,17 +82,17 @@ export function TokensTab({ mirror, selected, onSelect, onShow, onStartPlace, sn
       {character && (
         <TokenCard
           key={character.id}
-          mirror={mirror}
+          cast={mirror}
           character={character}
           fresh={character.id === added}
           snap={snap}
           onCopy={(copy) => {
-            run(setCharacter(mirror, null, copy));
+            run(mirror.saveCharacter(null, copy));
             onSelect(copy.id);
           }}
           onDelete={() => {
             onSelect(null);
-            run(setCharacter(mirror, character, null));
+            run(mirror.saveCharacter(character, null));
           }}
           run={run}
         />
@@ -102,8 +102,8 @@ export function TokensTab({ mirror, selected, onSelect, onShow, onStartPlace, sn
 }
 
 /** The area its token stands in. */
-function whereIs(mirror: MapMirror, { at }: Character): string {
-  if (!at) return "not placed";
+function whereIs(mirror: MapMirror, { at, on }: Character): string {
+  if (!at) return on === null ? "not placed" : "on another map";
   const area = mirror.areaAt(Math.floor(at[0]), Math.floor(at[1]));
   return (area !== null && mirror.area(area)?.name) || "outside";
 }

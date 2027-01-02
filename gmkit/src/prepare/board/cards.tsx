@@ -4,12 +4,13 @@ import type { CSSProperties, RefObject } from "react";
 import { Lock, Map as MapIcon } from "lucide-react";
 import type { MapPicture } from "../../canvas/MapView";
 import { characterName } from "../../map/characters";
+import type { Cast } from "../../map/cast";
 import type { MapMirror } from "../../map/mirror";
 import type { Area, Character, MapObject, ObjectId, SkillType } from "../../map/types";
 import { hex } from "../../tabs/LightsTab";
 import { EditText } from "../EditText";
 import { useHandout, useThumb } from "../Handout";
-import { handoutName } from "../handouts";
+import type { HandoutFiles } from "../Handout";
 import { TokenFace } from "../TokenFace";
 
 type Run = (p: Promise<unknown>) => void;
@@ -35,11 +36,11 @@ function Clue({ row, name, dt, text, color, tool, aim }: { row: string; name: st
   );
 }
 
-export function PointBody({ object, name, skills, aim }: { object: MapObject; name: string; skills: SkillType[]; aim: string | null }) {
+export function PointBody({ object, name, skills, aim, onOpen }: { object: MapObject; name: string; skills: SkillType[]; aim: string | null; onOpen?(): void }) {
   const point = object.point!;
   return (
     <>
-      <div className="head" data-row="head">
+      <div className="head" data-row="head" onDoubleClick={onOpen}>
         <div>
           <b>
             {name}
@@ -67,14 +68,14 @@ export function PointBody({ object, name, skills, aim }: { object: MapObject; na
   );
 }
 
-export function AreaBody({ area, color, aim }: { area: Area; color: string; aim: string | null }) {
+export function AreaBody({ area, color, aim, onOpen }: { area: Area; color: string; aim: string | null; onOpen?(): void }) {
   const clues = [
     ["Recap", "Recapitular", area.scene.recap],
     ["Share", "Compartilhar", area.scene.share],
   ].filter(([, , text]) => text);
   return (
     <>
-      <div className="head">
+      <div className="head" onDoubleClick={onOpen}>
         <span className="swatch-dot" style={{ background: color }} />
         <b>{area.name}</b>
       </div>
@@ -92,11 +93,11 @@ export function AreaBody({ area, color, aim }: { area: Area; color: string; aim:
   );
 }
 
-export function CharacterBody({ mirror, character }: { mirror: MapMirror; character: Character }) {
+export function CharacterBody({ cast, character }: { cast: Cast; character: Character }) {
   return (
     <>
       <div className="head">
-        <TokenFace mirror={mirror} character={character} size={40} />
+        <TokenFace cast={cast} character={character} size={40} />
         <div>
           <b>{characterName(character)}</b>
           {character.role && <p>{character.role}</p>}
@@ -107,10 +108,9 @@ export function CharacterBody({ mirror, character }: { mirror: MapMirror; charac
   );
 }
 
-export function HandoutBody({ mirror, file, run }: { mirror: MapMirror; file: string; run: Run }) {
-  const name = handoutName(mirror, file);
-  const h = useHandout(file, name, run);
-  const picture = useThumb(file);
+export function HandoutBody({ name, file, from, run }: { name: string; file: string; from?: HandoutFiles; run: Run }) {
+  const h = useHandout(file, name, run, from);
+  const picture = useThumb(file, from);
   return (
     <>
       {picture && <img src={picture} alt="" draggable={false} onDoubleClick={h.toggle} />}

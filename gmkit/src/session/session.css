@@ -1,0 +1,299 @@
+/* A session's own screen (design/session.md). */
+
+/* No toolbar on the left: the board takes its column too. */
+.app.session .board {
+  grid-column: 1 / 3;
+  grid-row: 2;
+}
+
+.end-scene {
+  margin-left: auto;
+}
+
+.topbar .status + .end-scene {
+  margin-left: 12px;
+}
+
+/* A player's card, in the color of its perfil (sheet/sheet.css) */
+.board-card.of-player {
+  background: #2c2f36;
+}
+
+.of-player .head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  font-size: 14px;
+  background: var(--color);
+  color: #ffffffe0;
+  overflow-wrap: anywhere;
+}
+
+.of-player .perfil {
+  border: 2px solid var(--color);
+}
+
+.of-player .head b {
+  font-size: 20px;
+  line-height: 1.2;
+  color: #fff;
+}
+
+.of-player .pools {
+  padding: 7px 8px 6px;
+  background: #0f1013;
+}
+
+.of-player .counter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 14px;
+}
+
+.of-player .counter + .counter {
+  padding-top: 0;
+}
+
+.of-player .boxes {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.of-player .boxes button {
+  width: 19px;
+  height: 19px;
+  background: none;
+}
+
+.of-player .boxes .full {
+  background: var(--light);
+  border-color: var(--light);
+}
+
+.board-card .map-picture {
+  display: grid;
+  place-items: center;
+  min-height: 90px;
+  color: #5c6069;
+  background: #1f2126;
+}
+
+.board-card .map-picture img {
+  max-height: 200px;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+.of-titled .head .empty {
+  font-weight: 400;
+  opacity: 0.55;
+}
+
+.session-characters .area-row {
+  min-height: 38px;
+}
+
+.session-characters .pool-count {
+  flex: none;
+  min-width: 58px;
+  font-size: 12px;
+  text-align: right;
+  color: #8b8f98;
+}
+
+.session-characters .pool-count b {
+  color: #fff;
+}
+
+.app.session .handouts-tab section {
+  margin-top: 16px;
+}
+
+.session-adds {
+  padding-top: 8px;
+  border-top: 1px solid #33363d;
+}
+
+.session-adds .board-adds {
+  margin: 0;
+}
+
+.session-maps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.session-maps .add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.session-maps ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-maps li.on {
+  background: #3a4a66;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  cursor: pointer;
+}
+
+.session-maps li:not(.on) .session-row:hover {
+  background: #2c2f36;
+}
+
+.session-thumb,
+.add-map-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  color: #5c6069;
+  background: #1f2126;
+}
+
+.session-thumb {
+  width: 92px;
+  height: 58px;
+}
+
+.session-thumb img,
+.add-map-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+.session-row-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.session-row-text b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-row-text small {
+  color: #8b8f98;
+}
+
+li.on .session-row-text small {
+  color: #c0c8da;
+}
+
+.session-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 8px;
+  font: inherit;
+  color: inherit;
+  background: #1b1d22;
+  border: 1px solid #8ab4ff;
+  border-radius: 4px;
+  outline: none;
+}
+
+.session-more {
+  position: relative;
+}
+
+.session-more .icon {
+  color: #c0c8da;
+}
+
+/* A press on it while the menu is open only closes the menu. */
+.session-more .icon.open {
+  pointer-events: none;
+}
+
+.session-more .card-menu button[role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-more .card-menu {
+  top: 100%;
+  right: 0;
+  z-index: 2;
+  min-width: 190px;
+}
+
+.session-actions {
+  display: flex;
+  gap: 6px;
+  padding: 0 6px 6px;
+}
+
+.session-actions button {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+}
+
+.session-actions button:not(:hover, :disabled) {
+  background: #2c2f36;
+}
+
+.add-map-dialog {
+  width: 640px;
+}
+
+.add-map-note {
+  margin: 0 0 12px;
+  color: #8b8f98;
+}
+
+.add-map-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.add-map-list button {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 0 6px;
+  overflow: hidden;
+}
+
+.add-map-list button:hover {
+  border-color: #8ab4ff;
+}
+
+.add-map-thumb {
+  height: 90px;
+}
+
+.add-map-name {
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

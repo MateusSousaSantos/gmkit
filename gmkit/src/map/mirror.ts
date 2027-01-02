@@ -1,3 +1,5 @@
+import { api } from "./api";
+import type { Cast } from "./cast";
 import { SLOT_SIDE } from "./grass";
 import { decodeSlots } from "./slots";
 import { CHUNK_SIZE, chunkKey, parseKey, splitTile } from "./types";
@@ -79,7 +81,7 @@ const toMirror = ({ tiles, walls, wall_types, opening_types, grass, grass_types,
   treeChunks: new Map((trees ?? []).map(([[cx, cy], t]) => [chunkKey(cx, cy), decodeSlots(t, CELLS)])),
 });
 
-export class MapMirror {
+export class MapMirror implements Cast {
   layers: LayerMirror[] = [];
   settings: MapSettings = { name: "", seed: 0, variation: 1, time: 12, north: 0, custom_sky: false, sun: 0xffffff, sun_level: 0.55, ambient: 0xc8d4f0, ambient_level: 0.45, weather: NO_WEATHER, barrier_color: 0x3c4454 };
   areas: Area[] = [];
@@ -380,6 +382,18 @@ export class MapMirror {
     this.listeners.forEach((s) => s.character?.(id));
   }
 
+  saveCharacter(old: Character | null, next: Character | null): Promise<unknown> {
+    const id = (next ?? old)!.id;
+    this.setCharacter(id, next);
+    return api.apply({ type: "EditCharacter", old, new: next }).catch((e) => {
+      this.setCharacter(id, old);
+      throw e;
+    });
+  }
+
+  readonly readPicture = api.readCharacterPicture;
+  readonly importPicture = api.importCharacterPicture;
+
   /** Puts `card` in place of the one with its id (adding it if new), or takes card `id` off the board. */
   setCard(id: number, card: Card | null) {
     this.board = { ...this.board, cards: swap(this.board.cards, id, card) };
@@ -510,7 +524,7 @@ export class MapMirror {
 }
 
 /** `list` with `item` in place of the one with its id, sorted by id; null takes `id` out. */
-const swap = <T extends { id: number }>(list: T[], id: number, item: T | null) => {
+export const swap = <T extends { id: number }>(list: T[], id: number, item: T | null) => {
   const rest = list.filter((t) => t.id !== id);
   return item ? [...rest, item].sort((a, b) => a.id - b.id) : rest;
 };

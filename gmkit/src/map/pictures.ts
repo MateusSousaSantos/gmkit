@@ -1,19 +1,18 @@
-// Pictures of tokens, read once per open map (design/tokens.md).
-import { api } from "./api";
-import type { MapMirror } from "./mirror";
+// Pictures of characters, read once per open map or session (design/tokens.md).
+import type { Cast } from "./cast";
 import type { Picture } from "./types";
 
-/** By open map: two maps can each have a `bruno.png`. */
-const loaded = new WeakMap<MapMirror, Map<string, Promise<ImageBitmap | null>>>();
+/** By what holds them: two maps can each have a `bruno.png`. */
+const loaded = new WeakMap<Cast, Map<string, Promise<ImageBitmap | null>>>();
 
-/** A picture of the open map; null if it is missing or broken. */
-export function pictureOf(mirror: MapMirror, file: string): Promise<ImageBitmap | null> {
-  let files = loaded.get(mirror);
-  if (!files) loaded.set(mirror, (files = new Map()));
+/** A character's picture; null if it is missing or broken. */
+export function pictureOf(cast: Cast, file: string): Promise<ImageBitmap | null> {
+  let files = loaded.get(cast);
+  if (!files) loaded.set(cast, (files = new Map()));
   let image = files.get(file);
   if (!image) {
-    image = api
-      .readCharacterPicture(file)
+    image = cast
+      .readPicture(file)
       .then(createImageBitmap)
       .catch((err) => {
         console.warn(`token picture ${file} unavailable:`, err);

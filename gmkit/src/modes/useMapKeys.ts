@@ -7,19 +7,19 @@ export function isTyping(target: EventTarget | null) {
   return target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
 }
 
-/** Shortcuts of every map mode: save, undo and redo. Buttons and dropdowns give the keyboard back after a click. */
-export function useMapKeys(save: () => void, run: (p: Promise<unknown>) => void) {
-  const ref = useRef({ save, run });
-  ref.current = { save, run };
+/** Shortcuts of every map mode and of a session: save, undo and redo. Buttons and dropdowns give the keyboard back after a click. */
+export function useMapKeys(save: () => void, run: (p: Promise<unknown>) => void, history: { undo(): Promise<unknown>; redo(): Promise<unknown> } = api) {
+  const ref = useRef({ save, run, history });
+  ref.current = { save, run, history };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey) return;
-      const { save, run } = ref.current;
+      const { save, run, history } = ref.current;
       const key = e.key.toLowerCase();
       if (key === "s") save();
       else if (isTyping(e.target)) return;
-      else if (key === "z") run(e.shiftKey ? api.redo() : api.undo());
-      else if (key === "y") run(api.redo());
+      else if (key === "z") run(e.shiftKey ? history.redo() : history.undo());
+      else if (key === "y") run(history.redo());
       else return;
       e.preventDefault();
       // A slider commits on key up; the shortcut's key up must not reach it.

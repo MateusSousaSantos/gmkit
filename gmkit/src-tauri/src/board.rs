@@ -13,20 +13,27 @@ pub type LineId = u32;
 /// Marks a check or tool of a point that a line is attached to; unique within the point, 0 = no line has needed it.
 pub type ClueId = u32;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Board {
-    pub cards: Vec<Card>,
+/// `Of` is what a card can stand for: a session's board has more kinds (sessions.rs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Board<Of = CardOf> {
+    pub cards: Vec<Card<Of>>,
     pub lines: Vec<Line>,
 }
 
+impl<Of> Default for Board<Of> {
+    fn default() -> Self {
+        Self { cards: Vec::new(), lines: Vec::new() }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Card {
+pub struct Card<Of = CardOf> {
     pub id: CardId,
     /// Top left corner, px at zoom 1.
     pub pos: (f32, f32),
     /// `None` = the card's own size. The height counts only for areas; the others are as tall as what is in them.
     pub size: Option<(f32, f32)>,
-    pub of: CardOf,
+    pub of: Of,
 }
 
 /// What a card stands for. All but a note only point to it, so its text is in one place.
@@ -71,8 +78,8 @@ pub enum Clue {
 
 const CARD_SIZE: (f32, f32) = (80.0, 10_000.0);
 
-impl Board {
-    pub fn card(&self, id: CardId) -> Option<&Card> {
+impl<Of> Board<Of> {
+    pub fn card(&self, id: CardId) -> Option<&Card<Of>> {
         self.cards.iter().find(|c| c.id == id)
     }
 
@@ -82,13 +89,8 @@ impl Board {
 }
 
 /// Checks a card from a view and clamps its size.
-pub fn clean_card(map: &Map, mut card: Card) -> Result<Card, String> {
-    let (w, h) = card.size.unwrap_or_default();
-    if ![card.pos.0, card.pos.1, w, h].iter().all(|v| v.is_finite()) {
-        return Err("card has a bad position or size".into());
-    }
-    let clamp = |v: f32| v.clamp(CARD_SIZE.0, CARD_SIZE.1);
-    card.size = card.size.map(|(w, h)| (clamp(w), clamp(h)));
+pub fn clean_card(map: &Map, card: Card) -> Result<Card, String> {
+    let card = clean_place(card)?;
     if !shows_something(map, &card.of) {
         return Err("a card needs something to show".into());
     }
@@ -96,6 +98,17 @@ pub fn clean_card(map: &Map, mut card: Card) -> Result<Card, String> {
     if !matches!(card.of, CardOf::Note(_)) && map.board.cards.iter().any(twin) {
         return Err("it is on the board already".into());
     }
+    Ok(card)
+}
+
+/// Checks where a card is and clamps its size.
+pub fn clean_place<Of>(mut card: Card<Of>) -> Result<Card<Of>, String> {
+    let (w, h) = card.size.unwrap_or_default();
+    if ![card.pos.0, card.pos.1, w, h].iter().all(|v| v.is_finite()) {
+        return Err("card has a bad position or size".into());
+    }
+    let clamp = |v: f32| v.clamp(CARD_SIZE.0, CARD_SIZE.1);
+    card.size = card.size.map(|(w, h)| (clamp(w), clamp(h)));
     Ok(card)
 }
 

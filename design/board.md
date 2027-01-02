@@ -78,13 +78,13 @@ Map and Board are two buttons at the top of the right sidebar, key B. The rest o
 
 ## Code
 
-Cards are HTML in one panned and zoomed element, with the lines in an SVG under them. Pixi is not used: this is text, which HTML draws sharply at any zoom. The canvas is our own, without a library: the gestures are few and must match the map's. It lives in `src/prepare/board/`; Prepare's state has a `board` flag, and the board keeps its own camera.
+Cards are HTML in one panned and zoomed element, with the lines in an SVG under them. Pixi is not used: this is text, which HTML draws sharply at any zoom. The canvas is our own, without a library: the gestures are few and must match the map's. It lives in `src/prepare/board/`, and [sessions](session.md) use the same `BoardCanvas`; Prepare's state has a `board` flag, and the board keeps its own camera.
 
 | Rust command | Does |
 |---|---|
 | `EditCard { old, new }` | Place, move, size, write or remove a card; removing takes its lines |
 | `EditLine { old, new }` | Draw, label or remove a line |
 
-The map card's picture is `MapView.thumbnail()`, taken whenever a map canvas closes and kept in the `MapSession` (skipped if the canvas closed before its art loaded). Saving from the Board writes that kept picture, since no map view is open to draw a new one.
+The map card's picture is `MapView.thumbnail()`, taken whenever a map canvas closes and kept in the `OpenMap` (skipped if the canvas closed before its art loaded). Saving from the Board writes that kept picture, since no map view is open to draw a new one.
 
 A gesture on several cards is one `Batch`, so it is one undo step.

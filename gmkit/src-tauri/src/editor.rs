@@ -125,7 +125,15 @@ impl Editor {
         let dir = self.dir.as_ref().ok_or("no map is open")?;
         let dir = maps::follow_name(dir, &self.map.settings.name)?;
         self.dir = Some(dir.clone());
-        self.save(&dir)?;
+        // In a session they are saved with it (sessions.rs, `keep_characters`).
+        if crate::sessions::session_of(&dir).is_some() {
+            let characters = std::mem::take(&mut self.map.characters);
+            let saved = self.save(&dir);
+            self.map.characters = characters;
+            saved?;
+        } else {
+            self.save(&dir)?;
+        }
         Ok(dir)
     }
 
@@ -546,7 +554,7 @@ mod tests {
         let mut ed = Editor::new(test_terrains());
         let picture = Picture { file: "bruno.png".into(), center: (0.5, 2.0), zoom: 0.1, border: false };
         let light = ObjLight { offset: (0.0, 0.0), bright: 9.0, dim: 3.0, color: 0xffb35c, intensity: 1.0, anim: LightAnim::Flicker, shadows: true, on: true };
-        let bruno = Character { id: 1, name: " Bruno ".into(), kind: CharacterKind::Npc, role: "O dono da casa".into(), picture: Some(picture), color: 0xf2c063, size: 1.0, at: None, hidden: false, description: String::new(), notes: String::new(), light: Some(light), particles: None };
+        let bruno = Character { id: 1, name: " Bruno ".into(), kind: CharacterKind::Npc, role: "O dono da casa".into(), picture: Some(picture), color: 0xf2c063, size: 1.0, at: None, hidden: false, description: String::new(), notes: String::new(), light: Some(light), particles: None, on: None, sheet: None };
         let edit = |old: Option<&Character>, new: Option<Character>| Command::EditCharacter { old: old.cloned(), new };
         ed.apply(edit(None, Some(bruno.clone()))).unwrap();
         let now = ed.map.characters[0].clone();

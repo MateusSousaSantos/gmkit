@@ -4,6 +4,8 @@ import type { MapMirror } from "../../map/mirror";
 import type { Area, Card, CardOf, Clue, Command, End, Line, MapObject, Point } from "../../map/types";
 import { pointArea } from "../edits";
 import { handoutList, kindOf } from "../handouts";
+import { nextId } from "./BoardCanvas";
+import type { Link, Spot } from "./BoardCanvas";
 import { around } from "./geometry";
 import type { Box, Vec } from "./geometry";
 
@@ -17,7 +19,8 @@ export const AREA_SIZE: Vec = [330, 220];
 /** Its own width when nothing else was dragged. */
 export const widthOf = (of: CardOf) => (of === "Map" ? MAP_W : "Area" in of ? AREA_SIZE[0] : "Point" in of ? POINT_W : "Handout" in of ? HANDOUT_W : "Character" in of ? CHARACTER_W : NOTE_W);
 
-const nextId = (list: { id: number }[]) => list.reduce((n, t) => Math.max(n, t.id), 0) + 1;
+/** A frame has a size of its own; the others are as tall as what is in them. */
+export const sizeOf = (of: CardOf): Vec | null => (of !== "Map" && "Area" in of ? AREA_SIZE : null);
 
 /** The card that stands for something; notes are never the same. */
 export const findCard = (mirror: MapMirror, of: CardOf) => (typeof of === "object" && "Note" in of ? undefined : mirror.board.cards.find((c) => JSON.stringify(c.of) === JSON.stringify(of)));
@@ -40,30 +43,15 @@ export function applyBoard(mirror: MapMirror, commands: Command[]): Promise<unkn
   });
 }
 
-export const changeCard = (old: Card, next: Partial<Card>): Command => ({ type: "EditCard", old, new: { ...old, ...next } });
-export const changeLine = (old: Line, next: Partial<Line>): Command => ({ type: "EditLine", old, new: { ...old, ...next } });
-
-export const newCard = (mirror: MapMirror, of: CardOf, pos: Vec, size: Vec | null = null): Card => ({
+const newCard = (mirror: MapMirror, of: CardOf, pos: Vec, size: Vec | null = null): Card => ({
   id: nextId(mirror.board.cards),
   pos: [Math.round(pos[0]), Math.round(pos[1])],
-  size: size ?? (typeof of === "object" && "Area" in of ? AREA_SIZE : null),
+  size: size ?? sizeOf(of),
   of,
 });
 
-/** Takes cards and lines off the board; what the cards stand for stays. Rust takes the cards' other lines too. */
-export const removeCommands = (mirror: MapMirror, cards: number[], lines: number[]): Command[] => [
-  ...mirror.board.lines.filter((l) => lines.includes(l.id)).map((old): Command => ({ type: "EditLine", old, new: null })),
-  ...mirror.board.cards.filter((c) => cards.includes(c.id)).map((old): Command => ({ type: "EditCard", old, new: null })),
-];
-
-/** A card, or a row of it by its `data-row`. */
-export interface Spot {
-  card: number;
-  row: string | null;
-}
-
 /** Rows of a point, in the order they are shown, with the id a line knows them by. */
-const pointRows = (p: Point) => [...p.skills.flatMap((s, i) => s.checks.map((c, j) => ({ row: `c${i}-${j}`, id: c.id }))), ...p.tools.map((t, i) => ({ row: `t${i}`, id: t.id }))];
+export const pointRows = (p: Point) => [...p.skills.flatMap((s, i) => s.checks.map((c, j) => ({ row: `c${i}-${j}`, id: c.id }))), ...p.tools.map((t, i) => ({ row: `t${i}`, id: t.id }))];
 
 const pointOf = (mirror: MapMirror, card: Card | undefined) => (card && typeof card.of === "object" && "Point" in card.of ? mirror.object(card.of.Point) : undefined);
 
@@ -112,13 +100,6 @@ export function drawCommands(mirror: MapMirror, from: Spot, to: Spot | Card): { 
   return { commands: [...a.before, ...b.before, { type: "EditLine", old: null, new: line }], line: line.id };
 }
 
-/** A dashed line: a handout and where it is linked. */
-export interface Link {
-  key: string;
-  from: Spot;
-  to: Spot;
-}
-
 /** The handout links between things on the board. */
 export function handoutLinks(mirror: MapMirror): Link[] {
   return handoutList(mirror).flatMap(({ handout, links }) => {
@@ -152,7 +133,7 @@ export function missing(mirror: MapMirror): CardOf[] {
 
 const lines = (text: string, perLine: number) => text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
 /** Room for a point's card, before it is drawn: a little more than it needs. */
-const pointHeight = (p: Point) =>
+export const pointHeight = (p: Point) =>
   40 + (p.summary ? lines(p.summary, 40) * 17 : 0) + [...p.skills.flatMap((s) => s.checks), ...p.tools].reduce((h, r) => h + Math.max(34, lines(r.info, 22) * 17 + 12), 0);
 
 /** Height of a handout's card, from its picture. */

@@ -9,7 +9,7 @@ import { ObjectButton } from "./ObjectButton";
 import { api } from "../map/api";
 import { barePoint, lightOf, objectPoint } from "../map/mirror";
 import type { LayerMirror, MapMirror } from "../map/mirror";
-import { editCharacter, setCharacter, snapToken } from "../map/characters";
+import { editCharacter, snapToken } from "../map/characters";
 import type { AreaCell, AreaId, Cell, Character, CharacterId, Command, EdgeChange, EdgeCoord, EdgeWall, LayerId, MapObject, ObjectDraft, ObjectId, Opening, OpeningType, OpeningTypeId, Plant, PlayCell, TerrainId } from "../map/types";
 import { PlantEdits, PlantStroke, plantAt } from "../map/plants";
 import type { PlantBrush } from "../map/plants";
@@ -573,7 +573,7 @@ function attachInput(
     const { orig, moved } = tokenDrag!;
     tokenDrag = null;
     const cur = mirror.character(orig.id);
-    if (moved && cur) void setCharacter(mirror, orig, cur).catch((err) => onStatus(String(err)));
+    if (moved && cur) void mirror.saveCharacter(orig, cur).catch((err) => onStatus(String(err)));
   };
 
   /** Where a token dropped at a window point would stand, or null outside the map. */

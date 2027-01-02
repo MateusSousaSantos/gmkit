@@ -45,6 +45,19 @@
   background: #33363d;
 }
 
+.home-menu-item.on,
+.home-menu-item.on:hover:not(:disabled) {
+  background: #3a4a66;
+}
+
+.home-views {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #33363d;
+}
+
 .home-menu-item.primary {
   justify-content: flex-start;
   height: 34px;
@@ -233,6 +246,30 @@ button.primary:hover {
   height: 100%;
   object-fit: cover;
   image-rendering: pixelated;
+}
+
+/* A session's card: its first maps side by side. */
+.session-pictures {
+  display: flex;
+  gap: 1px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.session-pictures > div {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  background: #1f2126;
+}
+
+.session-pictures img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 .map-picture input,

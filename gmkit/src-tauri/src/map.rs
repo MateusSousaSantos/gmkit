@@ -1,6 +1,7 @@
 //! Map data model. See design/map-data.md.
 
 use crate::board::{Board, ClueId};
+use crate::sheet::Sheet;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -933,7 +934,16 @@ pub struct Character {
     pub notes: String,
     pub light: Option<ObjLight>,
     pub particles: Option<ObjParticles>,
+    /// In a session (design/session.md): the map it stands on. In a map of the session, only set while that is another one.
+    #[serde(default)]
+    pub on: Option<SessionMapId>,
+    /// A player's ficha; only in a session.
+    #[serde(default)]
+    pub sheet: Option<Sheet>,
 }
+
+/// Unique in the session; stays when the map is renamed.
+pub type SessionMapId = u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CharacterKind {

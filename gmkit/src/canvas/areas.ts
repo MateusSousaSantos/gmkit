@@ -44,7 +44,7 @@ const shade = (c: number, f: number) => {
 const SHADES = [1.25, 0.7, 1.5, 0.5, 1.1, 0.85];
 
 /** Overlay color per area: its own, or for a room a shade of its building's. */
-export function areaColors(mirror: MapMirror) {
+export function areaColors(mirror: Pick<MapMirror, "areas" | "roomsOf">) {
   const colors = new Map<AreaId, number>();
   for (const a of mirror.areas) {
     if (a.parent === null) {

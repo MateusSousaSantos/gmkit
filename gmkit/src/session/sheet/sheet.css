@@ -1,0 +1,735 @@
+/* A player's ficha: the official sheet's layout with the color of its perfil as accent (design/sheets.md). */
+@font-face {
+  font-family: Skranji;
+  src: url("./font/skranji.woff2") format("woff2");
+}
+
+/* --color: the perfil's, as on the official sheets; the rest are shades of it. For the ficha and the player's card. */
+.perfil {
+  --color: #5a6374;
+  --light: #b9c2d2;
+  --soft: color-mix(in srgb, var(--light) 60%, #d5d8de);
+  --hover: color-mix(in srgb, var(--color) 82%, #fff);
+}
+
+.perfil.Executor {
+  --color: #ac2c12;
+  --light: #ff9486;
+}
+
+.perfil.Analista {
+  --color: #2c6fd0;
+  --light: #8ab4ff;
+}
+
+.perfil.Vigilante {
+  --color: #4a7c1f;
+  --light: #a8d47a;
+}
+
+.sheet-window {
+  position: fixed;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  width: min(1060px, 100vw - 20px);
+  height: min(846px, 100vh - 20px);
+  background: #23262d;
+  outline: 2px solid var(--color);
+  box-shadow: 0 12px 50px #000b;
+}
+
+.sheet-window > header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding-right: 10px;
+  background: var(--color);
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.sheet-window > header nav {
+  display: flex;
+  height: 100%;
+}
+
+.sheet-window > header nav button {
+  padding: 0 16px;
+  color: #ffffffd0;
+  border-radius: 0;
+}
+
+.sheet-window > header nav button:hover {
+  color: #fff;
+}
+
+.sheet-window > header nav .here {
+  color: #fff;
+  background: #23262d;
+}
+
+.sheet-window > header .icon {
+  color: #dbe3f0;
+}
+
+.sheet-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sheet-main {
+  display: grid;
+  grid-template-columns: 222px minmax(0, 1fr) 350px;
+  min-height: 100%;
+}
+
+.die {
+  font-family: Inter, system-ui, sans-serif;
+  display: block;
+  flex: none;
+}
+
+/* Perícias */
+.sheet-skills {
+  padding: 14px 0 20px 14px;
+}
+
+.sheet-skills h3 {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  margin: 10px 0 4px;
+  font: 400 27px/1.2 Skranji, sans-serif;
+  color: #fff;
+}
+
+.sheet-skill {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  height: 26px;
+  padding-right: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.sheet-skill.untrained {
+  font-weight: 400;
+  color: #9a9fa9;
+}
+
+.die-picker {
+  position: relative;
+}
+
+.die-picker > button {
+  display: block;
+  padding: 0;
+}
+
+.die-picker > button:hover {
+  filter: brightness(1.2);
+}
+
+.card-menu.dice-menu {
+  top: 50%;
+  left: calc(100% + 6px);
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  transform: translateY(-50%);
+}
+
+.dice-menu button {
+  padding: 4px;
+}
+
+.dice-menu button:hover {
+  background: #3a4a66;
+}
+
+.sheet-more {
+  position: relative;
+  padding-right: 40px;
+  text-align: right;
+}
+
+.sheet-more > button,
+.sheet-add {
+  padding: 4px 0;
+  color: #8b8f98;
+}
+
+.sheet-more > button:hover,
+.sheet-add:hover {
+  color: #fff;
+}
+
+.card-menu.aptitude-menu {
+  top: 100%;
+  right: 0;
+  width: 190px;
+}
+
+/* Name, PV and PD, habilidades */
+.sheet-center {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  padding: 18px 6px 24px 30px;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--color);
+}
+
+.edit-text.sheet-name {
+  width: auto;
+  min-width: 120px;
+  max-width: 270px;
+  field-sizing: content;
+  font: 400 46px/1.05 Skranji, sans-serif;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  color: #fff;
+}
+
+.sheet-profile {
+  position: relative;
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  font-weight: 700;
+  text-align: right;
+  color: #fff;
+}
+
+.sheet-profile .sheet-tag {
+  margin: 0;
+}
+
+.sheet-profile > .edit-text {
+  width: auto;
+  max-width: 150px;
+  field-sizing: content;
+}
+
+.sheet-profile .sheet-tag button {
+  padding: 3px 13px 4px;
+  font: inherit;
+  background: var(--color);
+  border-radius: 0;
+  clip-path: var(--torn);
+}
+
+.sheet-profile .sheet-tag button:hover {
+  background: var(--hover);
+}
+
+.card-menu.profile-menu {
+  top: 32px;
+  right: 0;
+  width: 130px;
+}
+
+.sheet-level {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+}
+
+.sheet-level svg {
+  position: absolute;
+  inset: 0;
+}
+
+.sheet-level .edit-text {
+  position: relative;
+  width: 30px;
+  font: 400 24px/1.1 Skranji, sans-serif;
+  text-align: center;
+  color: #15171b;
+}
+
+.sheet-tag {
+  --torn: polygon(0 6%, 30% 0, 62% 6%, 100% 1%, 98.5% 40%, 100% 74%, 98.5% 100%, 60% 95%, 28% 100%, 1% 95%, 2% 55%);
+  display: flex;
+  align-items: flex-start;
+  margin-top: 16px;
+  font: 400 17px/1.4 Skranji, sans-serif;
+  color: #fff;
+}
+
+.sheet-tag > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 13px 4px;
+  background: var(--color);
+  clip-path: var(--torn);
+}
+
+.sheet-tag > i {
+  flex: 1;
+  height: 2px;
+  margin-top: 2px;
+  background: var(--color);
+}
+
+.sheet-tag .edit-text {
+  width: auto;
+  min-width: 40px;
+  field-sizing: content;
+}
+
+.sheet-tag .edit-text::placeholder,
+.sheet-name::placeholder {
+  opacity: 0.4;
+}
+
+.boxes {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.boxes button {
+  width: 20px;
+  height: 14px;
+  padding: 0;
+  background: #fff3;
+  border: 1px solid var(--soft);
+  border-radius: 0;
+}
+
+.boxes button:hover {
+  border-color: #fff;
+}
+
+.boxes .full {
+  background: #fff;
+  border-color: #fff;
+}
+
+/* Seen only while the ability is pointed at or written. */
+.sheet-ability-options {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 0 8px;
+  font: 12px Inter, system-ui, sans-serif;
+  color: #8b8f98;
+}
+
+.sheet-ability:not(:hover, :focus-within) .sheet-ability-options {
+  width: 0;
+  margin-left: 0;
+  overflow: hidden;
+}
+
+.sheet-ability-options label {
+  display: flex;
+  gap: 4px;
+}
+
+.sheet-ability-options .edit-text {
+  width: 18px;
+  min-width: 0;
+  color: #fff;
+  text-align: center;
+  border-bottom: 1px solid #4a4f59;
+}
+
+.sheet-ability-options .cut {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sheet-spend {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 5px 0 0 8px;
+  padding: 2px 9px;
+  font: 12px Inter, system-ui, sans-serif;
+  border: 1px solid #6d7fa6;
+  border-radius: 0;
+}
+
+.sheet-spend:hover:not(:disabled) {
+  background: var(--color);
+}
+
+.rich-text {
+  margin-top: 6px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #d5d8de;
+  cursor: text;
+  overflow-wrap: anywhere;
+}
+
+.rich-text b {
+  color: #fff;
+}
+
+.rich-text .die,
+.rich-text .pool-symbol {
+  display: inline-block;
+  vertical-align: -4px;
+}
+
+.rich-text .pool-symbol {
+  vertical-align: -2px;
+}
+
+.rich-text .choice {
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 2px solid var(--light);
+}
+
+.sheet-add {
+  margin-top: 14px;
+}
+
+/* PV and PD */
+.pool {
+  position: relative;
+  width: max-content;
+  font-family: Skranji, sans-serif;
+  user-select: none;
+}
+
+.pool svg {
+  display: block;
+}
+
+.pool-number {
+  cursor: text;
+}
+
+.pool-point {
+  cursor: pointer;
+}
+
+.pool-point:hover {
+  stroke: var(--light, #8ab4ff);
+}
+
+.pool-steps {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 4%;
+  opacity: 0;
+}
+
+.pool-steps button {
+  flex: 1;
+  max-width: 48%;
+  height: 72%;
+  padding: 0;
+  font: 700 20px/1 Inter, system-ui, sans-serif;
+  background: #3a3e47;
+  border-radius: 0;
+}
+
+.pool.small .pool-steps button {
+  font-size: 13px;
+}
+
+.pool-steps button:hover {
+  background: var(--hover);
+}
+
+.pool:hover .pool-steps {
+  opacity: 1;
+}
+
+.pool:hover .pool-label {
+  opacity: 0;
+}
+
+.pool-input {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  padding: 0 4px;
+  font-family: Inter, system-ui, sans-serif;
+  font-weight: 700;
+  color: #15120c;
+  background: #e2bd85;
+  border: 0;
+  outline: none;
+}
+
+/* The character, in a frame that fits any picture */
+.sheet-side {
+  padding: 18px 18px 18px 8px;
+}
+
+/* Stays in view while a long sheet scrolls. */
+.sheet-portrait {
+  position: sticky;
+  top: 18px;
+  aspect-ratio: 1;
+}
+
+/* The opening of the frame, whose drawing is 284 wide. */
+.sheet-view,
+.sheet-figure {
+  position: absolute;
+  inset: calc(100% * 45 / 284);
+  width: calc(100% * 194 / 284);
+  height: calc(100% * 194 / 284);
+  background: #1a1c21;
+}
+
+.sheet-view {
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.sheet-view:active {
+  cursor: grabbing;
+}
+
+.sheet-view > img {
+  position: absolute;
+  max-width: none;
+}
+
+.sheet-frame {
+  position: absolute;
+  inset: 0;
+  fill: var(--color);
+  pointer-events: none;
+}
+
+.sheet-frame rect {
+  fill: none;
+  stroke: var(--color);
+  stroke-width: 6;
+}
+
+.sheet-portrait.dropping .sheet-frame {
+  fill: var(--light);
+}
+
+.sheet-portrait.dropping .sheet-frame rect {
+  stroke: var(--light);
+}
+
+.sheet-portrait-actions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  justify-content: center;
+  gap: 4px;
+  opacity: 0;
+}
+
+.sheet-portrait-actions label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0 45px 2px;
+  color: #aeb3bd;
+}
+
+.sheet-portrait-actions input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--light);
+}
+
+.sheet-portrait:hover .sheet-portrait-actions,
+.sheet-portrait-actions:focus-within {
+  opacity: 1;
+}
+
+.sheet-portrait-actions button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  background: #1b1d22;
+}
+
+.sheet-portrait-actions button:hover {
+  background: var(--color);
+}
+
+.sheet-figure {
+  padding: 0;
+  border-radius: 0;
+  overflow: hidden;
+  color: #fff;
+}
+
+.sheet-figure > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: #3a3e47;
+}
+
+.sheet-figure:hover > svg {
+  fill: #474c57;
+}
+
+.sheet-figure > span {
+  position: absolute;
+  bottom: 14px;
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+
+/* The other pages */
+.sheet-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 44px;
+  padding: 18px 34px 30px;
+}
+
+.sheet-load {
+  margin: 14px 0 8px;
+}
+
+.sheet-load b {
+  color: #fff;
+}
+
+.sheet-load small {
+  margin-left: 10px;
+  color: #8b8f98;
+}
+
+.sheet-load .over {
+  color: #ff8a80;
+}
+
+.sheet-cells {
+  display: flex;
+  gap: 3px;
+}
+
+.sheet-cells i {
+  flex: 1;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1px solid #6d7fa6;
+}
+
+.sheet-cells .slow {
+  border: 1px dashed #7a4a45;
+}
+
+.sheet-cells .full {
+  background: #fff;
+  border-color: #fff;
+}
+
+.sheet-cells .slow.full {
+  background: #e39a94;
+  border-color: #e39a94;
+}
+
+.sheet-items {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sheet-items li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 4px 9px 12px;
+  border-bottom: 1px solid #3a3e47;
+}
+
+.sheet-items .spaces {
+  width: 28px;
+  font-weight: 700;
+  text-align: right;
+  color: #fff;
+}
+
+.sheet-items li:hover .cut {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sheet-text {
+  margin: 10px 0 0;
+  line-height: 1.6;
+  color: #d5d8de;
+}
+
+.sheet-text.tall .edit-text {
+  min-height: 300px;
+}
+
+.sheet-text small {
+  display: block;
+  margin-top: 6px;
+  color: #8b8f98;
+}
+
+.sheet-fields label {
+  display: flex;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid #3a3e47;
+}
+
+.sheet-fields span {
+  flex: none;
+  width: 80px;
+  color: #8b8f98;
+}
+
+.sheet-relation {
+  padding: 12px 0;
+  border-bottom: 1px solid #3a3e47;
+}
+
+.sheet-relation > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: #fff;
+}

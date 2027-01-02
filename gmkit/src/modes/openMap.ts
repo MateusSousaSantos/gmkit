@@ -6,7 +6,7 @@ import type { Camera, MapPicture, MapView } from "../canvas/MapView";
 import type { MapMirror } from "../map/mirror";
 
 /** The open map, kept while the mode changes. */
-export interface MapSession {
+export interface OpenMap {
   mirror: MapMirror;
   /** The mode's map view while it is mounted. */
   view: RefObject<MapView | null>;
@@ -22,7 +22,7 @@ export interface MapSession {
 }
 
 export interface ModeProps {
-  session: MapSession;
+  openMap: OpenMap;
   /** Puts the mode's own buttons in the top bar. */
   topBar(items: ReactNode): ReactNode;
 }
@@ -39,9 +39,9 @@ export interface MapMode {
 }
 
 /** `useReducer` whose state outlives the mode's screen; `resume` drops what must not survive (held keys, drags). */
-export function useModeState<S, E>(session: MapSession, id: string, reduce: (s: S, e: E) => S, initial: S, resume: (s: S) => S) {
-  const kept = session.states.get(id) as S | undefined;
+export function useModeState<S, E>(openMap: OpenMap, id: string, reduce: (s: S, e: E) => S, initial: S, resume: (s: S) => S) {
+  const kept = openMap.states.get(id) as S | undefined;
   const [state, dispatch] = useReducer(reduce, kept, (k) => (k ? resume(k) : initial));
-  useEffect(() => void session.states.set(id, state), [session, id, state]);
+  useEffect(() => void openMap.states.set(id, state), [openMap, id, state]);
   return [state, dispatch] as const;
 }

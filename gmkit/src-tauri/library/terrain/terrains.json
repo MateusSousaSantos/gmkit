@@ -9,5 +9,9 @@
   { "id": "passeio_simples", "name": "Passeio Simples", "file": "passeio_simples.png", "tag": "city", "color": "#8a8d91" },
   { "id": "water-swap", "name":"Swamp", "file":"swamp_water.png","tag":"natural","color":"#2f6fb5"},
   { "id": "wood", "name":"Wood", "file":"wood.png","tag":"house","color":"#2f6fb5"},
-  { "id":"asphalt", "name":"Asphalt", "file":"asphalt.png", "tag":"city","color":"#2f6fb5"}
+  { "id":"asphalt", "name":"Asphalt", "file":"asphalt.png", "tag":"city","color":"#2f6fb5"},
+  { "id":"roof_top", "name":"Roof Top", "file":"roof_top.png", "tag":"city","color":"#2f6fb5"},
+  { "id":"square_brick_pavement", "name":"Square Brick Pavement", "file":"square_brick_pavement.png", "tag":"city","color":"#2f6fb5"},
+  { "id":"white_square_brick_pavement", "name":"White Square Brick Pavement", "file":"white_square_brick_pavement.png", "tag":"city","color":"#2f6fb5"},
+  { "id": "stone_brick","name":"Stone Brick","file":"stone_brick.png","tag":"city","color":"#4f9a48"}
 ]

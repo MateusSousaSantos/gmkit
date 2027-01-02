@@ -6,6 +6,9 @@ mod editor;
 mod library;
 mod map;
 mod maps;
+mod session;
+mod sessions;
+mod sheet;
 mod skills;
 
 use command::Command;
@@ -14,6 +17,8 @@ use editor::Editor;
 use library::{AssetKind, Library, LibraryEntry};
 use maps::{MapEntry, Settings};
 use map::{AreaId, ChunkCoord, LayerId, LibraryId, Map, TileCoord};
+use session::SessionCommand;
+use sessions::{OpenSession, SessionEntry, SessionView};
 use skills::SkillType;
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Response, path::BaseDirectory};
@@ -87,11 +92,21 @@ impl AppSettings {
         self.settings.maps_dir.as_ref().ok_or_else(|| "no maps folder chosen".into())
     }
 
-    /// `dir` if it is a map folder directly inside the maps folder; guards the gallery's file actions.
+    /// `dir` if it is a map folder in the maps folder or in one of its sessions; guards file actions.
     fn map_dir(&self, dir: &std::path::Path) -> Result<PathBuf, String> {
         let root = self.root()?;
-        if dir.parent() != Some(root.as_path()) || !dir.join(maps::MAP_FILE).is_file() {
+        let ours = dir.parent() == Some(root.as_path()) || sessions::session_of(dir).is_some_and(|s| self.session_dir(s).is_ok());
+        if !ours || !dir.join(maps::MAP_FILE).is_file() {
             return Err("not a map in the maps folder".into());
+        }
+        Ok(dir.to_path_buf())
+    }
+
+    /// `dir` if it is a session in the maps folder.
+    fn session_dir(&self, dir: &std::path::Path) -> Result<PathBuf, String> {
+        let folder = self.root()?.join(maps::SESSIONS_DIR);
+        if dir.parent() != Some(folder.as_path()) || !sessions::is_session(dir) {
+            return Err("not a session in the maps folder".into());
         }
         Ok(dir.to_path_buf())
     }
@@ -130,7 +145,14 @@ fn new_map(name: String, app: AppHandle, settings: Shared<AppSettings>, state: S
 /// Saves the open map to its folder; returns the folder (it follows the map's name).
 #[tauri::command]
 fn save_map(state: Shared<Editor>) -> Result<PathBuf, String> {
-    state.lock().unwrap().save_own()
+    let mut editor = state.lock().unwrap();
+    let from = editor.dir.clone();
+    let dir = editor.save_own()?;
+    if let Some(from) = from {
+        sessions::map_moved(&from, &dir)?;
+    }
+    sessions::keep_characters(&dir, &editor.map.characters)?;
+    Ok(dir)
 }
 
 /// Writes the open map's `thumb.png` from the raw request body; an empty body removes it.
@@ -160,14 +182,20 @@ fn read_thumbnail(dir: PathBuf, settings: Shared<AppSettings>) -> Result<Respons
 fn load_map(dir: PathBuf, app: AppHandle, settings: Shared<AppSettings>, state: Shared<Editor>) -> Result<(), String> {
     let dir = settings.lock().unwrap().map_dir(&dir)?;
     let mut editor = state.lock().unwrap();
+    let cast = sessions::cast(&dir)?;
     editor.load(&dir)?;
+    if let Some(cast) = cast {
+        editor.map.characters = cast;
+    }
     emit(&app, EV_SNAPSHOT, editor.map.clone())
 }
 
 #[tauri::command]
 fn rename_map(dir: PathBuf, name: String, settings: Shared<AppSettings>) -> Result<PathBuf, String> {
     let dir = settings.lock().unwrap().map_dir(&dir)?;
-    maps::rename(&dir, &name)
+    let to = maps::rename(&dir, &name)?;
+    sessions::map_moved(&dir, &to)?;
+    Ok(to)
 }
 
 /// Moves a map's folder to the OS trash.
@@ -175,6 +203,111 @@ fn rename_map(dir: PathBuf, name: String, settings: Shared<AppSettings>) -> Resu
 fn delete_map(dir: PathBuf, settings: Shared<AppSettings>) -> Result<(), String> {
     let dir = settings.lock().unwrap().map_dir(&dir)?;
     trash::delete(&dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_sessions(settings: Shared<AppSettings>) -> Result<Vec<SessionEntry>, String> {
+    sessions::list(settings.lock().unwrap().root()?)
+}
+
+/// Makes an empty session; returns its folder.
+#[tauri::command]
+fn new_session(name: String, settings: Shared<AppSettings>) -> Result<PathBuf, String> {
+    sessions::create(settings.lock().unwrap().root()?, &name)
+}
+
+/// Opens a session for its own screen. Its undo history starts empty.
+#[tauri::command]
+fn open_session(dir: PathBuf, settings: Shared<AppSettings>, open: Shared<Option<OpenSession>>) -> Result<SessionView, String> {
+    let dir = settings.lock().unwrap().session_dir(&dir)?;
+    let (session, view) = OpenSession::open(&dir)?;
+    *open.lock().unwrap() = Some(session);
+    Ok(view)
+}
+
+const NO_SESSION: &str = "no session is open";
+
+/// Applies edits to the open session as one step and saves it; returns what changed.
+#[tauri::command]
+fn apply_session(commands: Vec<SessionCommand>, open: Shared<Option<OpenSession>>) -> Result<Vec<SessionCommand>, String> {
+    open.lock().unwrap().as_mut().ok_or(NO_SESSION)?.apply(commands)
+}
+
+#[tauri::command]
+fn undo_session(open: Shared<Option<OpenSession>>) -> Result<Vec<SessionCommand>, String> {
+    open.lock().unwrap().as_mut().ok_or(NO_SESSION)?.undo()
+}
+
+#[tauri::command]
+fn redo_session(open: Shared<Option<OpenSession>>) -> Result<Vec<SessionCommand>, String> {
+    open.lock().unwrap().as_mut().ok_or(NO_SESSION)?.redo()
+}
+
+/// The open session's folder, or that of one of its maps.
+fn session_folder(map: Option<u32>, open: &Shared<Option<OpenSession>>) -> Result<PathBuf, String> {
+    let dir = open.lock().unwrap().as_ref().ok_or(NO_SESSION)?.dir.clone();
+    map.map_or(Ok(dir.clone()), |id| sessions::map_dir(&dir, id))
+}
+
+/// Copies a file into the open session as a handout of its own; returns its name there.
+#[tauri::command]
+fn import_session_handout(path: PathBuf, open: Shared<Option<OpenSession>>) -> Result<String, String> {
+    maps::import_handout(&session_folder(None, &open)?, &path)
+}
+
+/// A handout of the open session, or of one of its maps.
+#[tauri::command]
+fn read_session_handout(map: Option<u32>, name: String, open: Shared<Option<OpenSession>>) -> Result<Response, String> {
+    maps::read_handout(&session_folder(map, &open)?, &name).map(Response::new)
+}
+
+#[tauri::command]
+fn open_session_handout(map: Option<u32>, name: String, open: Shared<Option<OpenSession>>) -> Result<(), String> {
+    show_pdf(&session_folder(map, &open)?, &name)
+}
+
+/// Copies an image into the open session as a character's picture; returns its name there.
+#[tauri::command]
+fn import_session_picture(path: PathBuf, open: Shared<Option<OpenSession>>) -> Result<String, String> {
+    maps::import_character_picture(&session_folder(None, &open)?, &path)
+}
+
+#[tauri::command]
+fn read_session_picture(name: String, open: Shared<Option<OpenSession>>) -> Result<Response, String> {
+    maps::read_character_picture(&session_folder(None, &open)?, &name).map(Response::new)
+}
+
+#[tauri::command]
+fn rename_session(dir: PathBuf, name: String, settings: Shared<AppSettings>) -> Result<PathBuf, String> {
+    sessions::rename(&settings.lock().unwrap().session_dir(&dir)?, &name)
+}
+
+/// Moves a session's folder, with its copies of maps, to the OS trash.
+#[tauri::command]
+fn delete_session(dir: PathBuf, settings: Shared<AppSettings>) -> Result<(), String> {
+    let dir = settings.lock().unwrap().session_dir(&dir)?;
+    trash::delete(&dir).map_err(|e| e.to_string())
+}
+
+/// Copies a map into a session; returns its id there.
+#[tauri::command]
+fn add_session_map(dir: PathBuf, map: PathBuf, settings: Shared<AppSettings>) -> Result<u32, String> {
+    let (dir, map) = {
+        let settings = settings.lock().unwrap();
+        (settings.session_dir(&dir)?, settings.map_dir(&map)?)
+    };
+    sessions::add_map(&dir, &map)
+}
+
+/// Moves a session's copy of a map to the OS trash.
+#[tauri::command]
+fn remove_session_map(dir: PathBuf, id: u32, settings: Shared<AppSettings>) -> Result<(), String> {
+    let dir = settings.lock().unwrap().session_dir(&dir)?;
+    let map = sessions::map_dir(&dir, id)?;
+    if map.exists() {
+        trash::delete(&map).map_err(|e| e.to_string())?;
+    }
+    sessions::forget_map(&dir, id)
 }
 
 /// The skill list shared by every map in the maps folder (design/prepare.md).
@@ -224,25 +357,29 @@ fn read_handout(name: String, state: Shared<Editor>) -> Result<Response, String>
 #[tauri::command]
 fn import_character_picture(path: PathBuf, state: Shared<Editor>) -> Result<String, String> {
     let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
-    maps::import_character_picture(&dir, &path)
+    maps::import_character_picture(sessions::pictures_home(&dir), &path)
 }
 
 #[tauri::command]
 fn read_character_picture(name: String, state: Shared<Editor>) -> Result<Response, String> {
     let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
-    maps::read_character_picture(&dir, &name).map(Response::new)
+    maps::read_character_picture(sessions::pictures_home(&dir), &name).map(Response::new)
+}
+
+#[tauri::command]
+fn open_handout(name: String, state: Shared<Editor>) -> Result<(), String> {
+    let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
+    show_pdf(&dir, &name)
 }
 
 /// Shows a handout in the system's own app: PDFs have no view here. Never runs anything, whatever a map links to.
-#[tauri::command]
-fn open_handout(name: String, state: Shared<Editor>) -> Result<(), String> {
+fn show_pdf(dir: &std::path::Path, name: &str) -> Result<(), String> {
     if !name.to_lowercase().ends_with(".pdf") {
         return Err("only PDFs open outside".into());
     }
-    let dir = state.lock().unwrap().dir.clone().ok_or("no map is open")?;
-    let file = maps::handout_path(&dir, &name)?;
+    let file = maps::handout_path(dir, name)?;
     if !file.is_file() {
-        return Err(format!("{name} is missing from the map's handouts folder"));
+        return Err(format!("{name} is missing from the handouts folder"));
     }
     tauri_plugin_opener::open_path(file, None::<&str>).map_err(|e| e.to_string())
 }
@@ -341,6 +478,7 @@ pub fn run() {
                 .with_plants(library.default_grass(), library.default_trees());
             app.manage(Mutex::new(editor));
             app.manage(Mutex::new(library));
+            app.manage(Mutex::new(None::<OpenSession>));
             let config_dir = app.path().app_config_dir()?;
             let settings = Settings::load(&config_dir);
             app.manage(Mutex::new(AppSettings { config_dir, settings }));
@@ -362,6 +500,21 @@ pub fn run() {
             load_map,
             rename_map,
             delete_map,
+            list_sessions,
+            new_session,
+            open_session,
+            apply_session,
+            undo_session,
+            redo_session,
+            import_session_handout,
+            read_session_handout,
+            open_session_handout,
+            import_session_picture,
+            read_session_picture,
+            rename_session,
+            delete_session,
+            add_session_map,
+            remove_session_map,
             skills,
             set_skills,
             has_compendium,
